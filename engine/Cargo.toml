@@ -1,0 +1,21 @@
+[package]
+name = "labelplus-engine"
+version = "0.1.0"
+edition = "2024"
+description = "Cross-platform editing engine for LabelPlus (document session, undo/redo, change events, category colors, format adapters)"
+license = "AGPL-3.0-or-later"
+
+[lib]
+name = "labelplus_engine"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+labelplus-sdk = { path = "../../labelplus-sdk" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uniffi = { version = "0.29", features = ["cli"] }

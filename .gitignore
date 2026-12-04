@@ -1,0 +1,12 @@
+# Build outputs
+/engine/target/
+/macos/.build/
+/macos/.swiftpm/
+/macos/Packages/LabelPlusEngine/Artifacts/
+/macos/Packages/LabelPlusEngine/Sources/LabelPlusEngine/Generated/
+
+# Xcode & macOS
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+DerivedData/
+.DS_Store
