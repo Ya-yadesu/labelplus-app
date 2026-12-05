@@ -1,0 +1,262 @@
+import AppKit
+import Foundation
+@testable import LabelPlusApp
+import LabelPlusEngine
+import XCTest
+
+final class AppSettingsPhase1Tests: XCTestCase {
+    @MainActor
+    func testSettingsStorePersistenceLigatureExportTemplateAndShortcutConflicts() throws {
+        let suiteName = "com.labelplus.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = AppSettingsStore(userDefaults: defaults, storageKey: "test_settings")
+        // Default shortcuts must have zero conflicts
+        XCTAssertTrue(ShortcutConflictDetector.detectConflicts(in: store.shortcuts).isEmpty)
+
+        // Mutate settings and verify reload from UserDefaults
+        store.defaultSaveFormat = .meoJson
+        store.editorFontSize = 22
+        store.showStatsBar = false
+        store.presetGroups = [
+            PresetGroupItem(name: "台词", colorHex: "#123456", createOnNew: true),
+            PresetGroupItem(name: "注释", colorHex: "#AABBCC", createOnNew: false),
+            PresetGroupItem(name: "拟声", colorHex: "#654321", createOnNew: true),
+        ]
+        store.useExportNameTemplate = true
+        store.exportNameTemplate = "%PROJECT%_%FILE%:test*?"
+        store.inputModeDefaultViewMode = .group
+        store.labelModeDefaultViewMode = .index
+        store.newPictureScaleStrategy = .fitWindow
+        store.useWheelToScale = true
+        store.instantTranslate = true
+        store.labelRadius = 30
+        store.labelColorOpacity = 0.65
+        store.labelTextOpaque = true
+        store.labelSelectedStroke = false
+        store.flushPendingPersistence()
+
+        let reloaded = AppSettingsStore(userDefaults: defaults, storageKey: "test_settings")
+        XCTAssertEqual(reloaded.defaultSaveFormat, .meoJson)
+        XCTAssertEqual(reloaded.editorFontSize, 22)
+        XCTAssertFalse(reloaded.showStatsBar)
+        XCTAssertEqual(reloaded.engineCreationPresets.map(\.name), ["台词", "拟声"])
+        XCTAssertEqual(reloaded.engineColorMatchingPresets.map(\.name), ["台词", "注释", "拟声"])
+        // Illegal characters (:, *, ?) stripped automatically
+        XCTAssertEqual(reloaded.exportNameTemplate, "%PROJECT%_%FILE%test")
+        XCTAssertEqual(reloaded.inputModeDefaultViewMode, .group)
+        XCTAssertEqual(reloaded.labelModeDefaultViewMode, .index)
+        XCTAssertEqual(reloaded.newPictureScaleStrategy, .fitWindow)
+        XCTAssertTrue(reloaded.useWheelToScale)
+        XCTAssertTrue(reloaded.instantTranslate)
+        XCTAssertEqual(reloaded.labelRadius, 30)
+        XCTAssertEqual(reloaded.labelColorOpacity, 0.65, accuracy: 0.001)
+        XCTAssertTrue(reloaded.labelTextOpaque)
+        XCTAssertFalse(reloaded.labelSelectedStroke)
+
+        // Ligature engine matching
+        let text1 = "今天天气真好\\star" as NSString
+        let match1 = try XCTUnwrap(
+            LigatureEngine.matchReplacement(
+                in: text1,
+                caretLocation: text1.length,
+                rules: reloaded.ligatureRules
+            )
+        )
+        XCTAssertEqual(text1.replacingCharacters(in: match1.replaceRange, with: match1.replacement), "今天天气真好⭐")
+
+        let text2 = "\\(" as NSString
+        let match2 = try XCTUnwrap(
+            LigatureEngine.matchReplacement(
+                in: text2,
+                caretLocation: text2.length,
+                rules: reloaded.ligatureRules
+            )
+        )
+        XCTAssertEqual(text2.replacingCharacters(in: match2.replaceRange, with: match2.replacement), "「")
+
+        // Export template substitution
+        let exportBase = ExportTemplateFormatter.resolveBaseName(
+            useTemplate: true,
+            template: "%PROJECT% - %FILE% (%DIR%)",
+            currentFileURL: URL(fileURLWithPath: "/Work/Ep03/raw_trans.txt"),
+            imagesDirectoryURL: URL(fileURLWithPath: "/Work/MangaCh03")
+        )
+        XCTAssertEqual(exportBase, "MangaCh03 - raw_trans (Ep03)")
+
+        // Shortcut conflict detection: bare digit, system shortcut, duplicate, and unsafe global menu keys
+        XCTAssertFalse(reloaded.updateShortcut(.picPrevCanvas, to: KeyBinding(key: .character("3"))).isEmpty)
+        XCTAssertFalse(reloaded.updateShortcut(.picPrevCanvas, to: KeyBinding(key: .character("s"), command: true)).isEmpty)
+        XCTAssertFalse(reloaded.updateShortcut(.picNextCanvas, to: KeyBinding(key: .character("q"))).isEmpty)
+
+        // Review #2: Global menu shortcuts must reject bare keys, Shift+letter, Option+letter, and ⇧⌘M fallback
+        XCTAssertFalse(reloaded.updateShortcut(.labelPrev, to: KeyBinding(key: .space)).isEmpty)
+        XCTAssertFalse(reloaded.updateShortcut(.labelPrev, to: KeyBinding(key: .character("a"), shift: true)).isEmpty)
+        XCTAssertFalse(reloaded.updateShortcut(.labelPrev, to: KeyBinding(key: .character("a"), option: true)).isEmpty)
+        XCTAssertFalse(reloaded.updateShortcut(.labelPrev, to: KeyBinding(key: .character("m"), command: true, shift: true)).isEmpty)
+
+        // Safe global menu shortcuts succeed (⌃+key, ⌘+key, ⌥+nav key)
+        XCTAssertTrue(reloaded.updateShortcut(.labelPrev, to: KeyBinding(key: .character("p"), control: true)).isEmpty)
+        // Once modeToggle uses a safe menu shortcut (⌘K), ⇧⌘M fallback is released and usable
+        XCTAssertTrue(reloaded.updateShortcut(.modeToggle, to: KeyBinding(key: .character("k"), command: true)).isEmpty)
+        XCTAssertTrue(reloaded.updateShortcut(.exportCurrentPageLP, to: KeyBinding(key: .character("m"), command: true, shift: true)).isEmpty)
+
+        // Canvas-scoped single key remains allowed
+        XCTAssertTrue(reloaded.updateShortcut(.picPrevCanvas, to: KeyBinding(key: .character("a"))).isEmpty)
+        XCTAssertEqual(reloaded.binding(for: .picPrevCanvas), KeyBinding(key: .character("a")))
+    }
+
+    @MainActor
+    func testWorkspaceViewModelPresetGroupsModeSyncAndUndoSafeMarks() throws {
+        let suiteName = "com.labelplus.vmtests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = AppSettingsStore(userDefaults: defaults, storageKey: "vm_settings")
+        store.presetGroups = [
+            PresetGroupItem(name: "对白", colorHex: "AA0011", createOnNew: true),
+            PresetGroupItem(name: "旁白", colorHex: "22BB33", createOnNew: true),
+            PresetGroupItem(name: "后期", colorHex: "4455CC", createOnNew: false),
+        ]
+        store.defaultSaveFormat = .meoJson
+        store.inputModeDefaultViewMode = .index
+        store.labelModeDefaultViewMode = .group
+
+        let vm = WorkspaceViewModel(settingsStore: store)
+        vm.newDocument()
+        XCTAssertFalse(vm.snapshot.isDirty)
+        XCTAssertFalse(vm.snapshot.canUndo)
+        XCTAssertEqual(vm.snapshot.sourceFormat, .meoJson)
+        XCTAssertEqual(vm.snapshot.categories.map(\.name), ["对白", "旁白"])
+        XCTAssertEqual(vm.snapshot.categories.map(\.colorHex), ["AA0011", "22BB33"])
+
+        // Mode toggle syncs configured default viewMode
+        XCTAssertEqual(vm.workMode, .label)
+        XCTAssertEqual(vm.viewMode, .group)
+        vm.toggleWorkMode()
+        XCTAssertEqual(vm.workMode, .input)
+        XCTAssertEqual(vm.viewMode, .index)
+
+        // Digit group selection
+        XCTAssertTrue(vm.selectCategoryByNumber(2))
+        XCTAssertEqual(vm.activeCategoryIndex, 1)
+        XCTAssertFalse(vm.selectCategoryByNumber(9))
+
+        // Review #3: Mark #2 -> Delete #1 -> Undo delete #1 -> mark MUST remain strictly on #2 (not #1!)
+        vm.addPage(name: "p01.jpg")
+        vm.addLabel(x: 0.2, y: 0.2, categoryIndex: 0, translation: "第一条")
+        vm.addLabel(x: 0.4, y: 0.4, categoryIndex: 1, translation: "第二条")
+        let id1 = try XCTUnwrap(vm.currentPage?.labels[0].runtimeId)
+        let id2 = try XCTUnwrap(vm.currentPage?.labels[1].runtimeId)
+
+        vm.selectLabel(1)
+        vm.toggleMarkOnSelectedLabel()
+        XCTAssertFalse(vm.isLabelMarked(runtimeID: id1))
+        XCTAssertTrue(vm.isLabelMarked(runtimeID: id2))
+
+        // Delete #1: #2 shifts to index 0 and stays marked
+        vm.removeLabel(at: 0)
+        XCTAssertEqual(vm.currentPage?.labels.count, 1)
+        XCTAssertEqual(vm.currentPage?.labels[0].runtimeId, id2)
+        XCTAssertTrue(vm.isLabelMarked(runtimeID: id2))
+
+        // Undo delete #1: #1 returns at index 0 UNMARKED, #2 returns at index 1 MARKED
+        vm.undo()
+        XCTAssertEqual(vm.currentPage?.labels[0].runtimeId, id1)
+        XCTAssertEqual(vm.currentPage?.labels[1].runtimeId, id2)
+        XCTAssertFalse(vm.isLabelMarked(runtimeID: id1))
+        XCTAssertTrue(vm.isLabelMarked(runtimeID: id2))
+
+        // Delete marked #2 then undo -> mark on #2 is restored automatically
+        vm.removeLabel(at: 1)
+        vm.undo()
+        XCTAssertEqual(vm.currentPage?.labels[1].runtimeId, id2)
+        XCTAssertTrue(vm.isLabelMarked(runtimeID: id2))
+
+        // Reorder #2 to index 0, undo, redo -> mark follows #2 at every step
+        vm.selectLabel(1)
+        vm.moveSelectedLabelIndex(delta: -1)
+        XCTAssertEqual(vm.currentPage?.labels[0].runtimeId, id2)
+        XCTAssertTrue(vm.isLabelMarked(runtimeID: id2))
+        vm.undo()
+        XCTAssertEqual(vm.currentPage?.labels[1].runtimeId, id2)
+        XCTAssertTrue(vm.isLabelMarked(runtimeID: id2))
+        vm.redo()
+        XCTAssertEqual(vm.currentPage?.labels[0].runtimeId, id2)
+        XCTAssertTrue(vm.isLabelMarked(runtimeID: id2))
+
+        // Opening colorless LP file applies preset colors ("后期" -> 4455CC) without marking dirty
+        let tmpDir = FileManager.default.temporaryDirectory
+        let lpURL = tmpDir.appendingPathComponent("preset_color_\(UUID().uuidString).txt")
+        defer { try? FileManager.default.removeItem(at: lpURL) }
+
+        let lpContent = """
+        1,0
+        -
+        对白
+        后期
+        -
+        备注
+
+
+        >>>>>>>>[01.jpg]<<<<<<<<
+        ----------------[1]----------------[0.3000,0.4000,2]
+        嵌字说明
+
+        """
+        try lpContent.write(to: lpURL, atomically: true, encoding: .utf8)
+
+        vm.discardChangesAndReset()
+        vm.openFile(url: lpURL, skipUnsavedCheck: true)
+        XCTAssertFalse(vm.snapshot.isDirty)
+        XCTAssertFalse(vm.snapshot.canUndo)
+        XCTAssertEqual(vm.snapshot.categories[0].colorHex, "AA0011")
+        XCTAssertEqual(vm.snapshot.categories[1].colorHex, "4455CC")
+    }
+
+    @MainActor
+    func testWorkspaceWindowIsolationAndDigitSequencerTimeoutAndZeroGuard() {
+        // Review #1: Settings windows (regardless of localized dynamic tab titles like "快捷键") are never workspace windows
+        let delegate = AppDelegate()
+        let workspaceWin = NSWindow()
+        workspaceWin.title = "未命名翻译.txt - LabelPlus"
+        delegate.registerWorkspaceWindow(workspaceWin)
+        XCTAssertTrue(delegate.isWorkspaceWindow(workspaceWin))
+
+        let settingsWin = NSWindow()
+        settingsWin.title = "快捷键"
+        settingsWin.identifier = NSUserInterfaceItemIdentifier("com_apple_SwiftUI_Settings_window")
+        delegate.registerWorkspaceWindow(settingsWin)
+        XCTAssertFalse(delegate.isWorkspaceWindow(settingsWin))
+
+        let randomWin = NSWindow()
+        randomWin.title = "通用"
+        XCTAssertFalse(delegate.isWorkspaceWindow(randomWin))
+
+        // Review #4: CanvasDigitGroupSequencer timeout and repeated-zero safety
+        var seq = CanvasDigitGroupSequencer(timeout: 0.9)
+        let t0 = Date(timeIntervalSince1970: 1000)
+
+        // Rapid 0 -> 1 -> 2 selects group 12 and resets
+        XCTAssertNil(seq.receiveDigit(0, maxGroupCount: 12, now: t0))
+        XCTAssertEqual(seq.receiveDigit(1, maxGroupCount: 12, now: t0.addingTimeInterval(0.1)), 1)
+        XCTAssertEqual(seq.receiveDigit(2, maxGroupCount: 12, now: t0.addingTimeInterval(0.2)), 12)
+        XCTAssertEqual(seq.buffer, "")
+
+        // Timeout clears stale "01" buffer so later pressing "2" selects group 2, not 12
+        XCTAssertNil(seq.receiveDigit(0, maxGroupCount: 12, now: t0.addingTimeInterval(2.0)))
+        XCTAssertEqual(seq.receiveDigit(1, maxGroupCount: 12, now: t0.addingTimeInterval(2.1)), 1)
+        XCTAssertEqual(seq.buffer, "01")
+        XCTAssertEqual(seq.receiveDigit(2, maxGroupCount: 12, now: t0.addingTimeInterval(3.5)), 2)
+        XCTAssertEqual(seq.buffer, "")
+
+        // Repeated 0000... never stalls or overflows; subsequent 1 -> 2 still selects 12
+        for i in 0..<25 {
+            XCTAssertNil(seq.receiveDigit(0, maxGroupCount: 12, now: t0.addingTimeInterval(5.0 + Double(i) * 0.05)))
+            XCTAssertEqual(seq.buffer, "0")
+        }
+        XCTAssertEqual(seq.receiveDigit(1, maxGroupCount: 12, now: t0.addingTimeInterval(6.3)), 1)
+        XCTAssertEqual(seq.receiveDigit(2, maxGroupCount: 12, now: t0.addingTimeInterval(6.4)), 12)
+    }
+}

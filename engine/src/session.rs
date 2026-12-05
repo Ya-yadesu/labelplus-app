@@ -1,17 +1,23 @@
+use std::collections::HashSet;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
-use labelplus_sdk::model::{LabelData, ProjectData};
+use labelplus_sdk::model::{LabelData, PageData, ProjectData};
 
-use crate::command::{Command, EngineState};
+use crate::command::{
+    BatchTranslationEntry, Command, EngineState, SavedPageRecord, snapshot_saved_pages,
+};
 use crate::error::EngineError;
 use crate::format::{
     LoadedProject, export_lp_text, export_meo_json, export_sdk_json, load_file, load_lp_text,
     load_meo_json, load_sdk_json, write_file_for_format,
 };
 use crate::model::{
-    DocumentEvent, DocumentFormat, PageSnapshot, ProjectSnapshot, SessionEventListener,
-    build_categories_snapshot, default_color_for_index, normalize_color_hex, page_to_snapshot,
+    CategoryPreset, DocumentEvent, DocumentFormat, PageRenameEntry, PageSnapshot, ProjectSnapshot,
+    RestoreLabelInput, SessionEventListener, TranslationUpdate, build_categories_snapshot,
+    default_color_for_index, normalize_and_validate_category_name,
+    normalize_and_validate_page_name, normalize_color_hex, page_to_snapshot,
+    validate_comment_for_lp,
 };
 
 struct ListenerEntry {
@@ -25,6 +31,7 @@ struct SessionInner {
     undo_stack: Vec<Command>,
     redo_stack: Vec<Command>,
     saved_undo_depth: Option<usize>,
+    coalesce_open: bool,
     revision: u64,
     next_listener_token: u64,
     listeners: Vec<ListenerEntry>,
@@ -33,14 +40,12 @@ struct SessionInner {
 impl SessionInner {
     fn from_loaded(loaded: LoadedProject) -> Self {
         Self {
-            state: EngineState {
-                project: loaded.project,
-                category_colors: loaded.category_colors,
-            },
+            state: EngineState::new(loaded.project, loaded.category_colors),
             source_format: loaded.source_format,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             saved_undo_depth: Some(0),
+            coalesce_open: false,
             revision: 1,
             next_listener_token: 1,
             listeners: Vec::new(),
@@ -60,7 +65,13 @@ impl SessionInner {
             .enumerate()
             .map(|(idx, lock)| {
                 let guard = lock.read().unwrap_or_else(|e| e.into_inner());
-                page_to_snapshot(idx as u32, &guard)
+                let label_ids = self
+                    .state
+                    .page_label_ids
+                    .get(idx)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                page_to_snapshot(idx as u32, &guard, label_ids)
             })
             .collect();
 
@@ -102,7 +113,7 @@ impl SessionInner {
         self.redo_stack.clear();
 
         let is_saved_checkpoint = self.saved_undo_depth == Some(self.undo_stack.len());
-        let coalesced = if coalesce && !is_saved_checkpoint {
+        let coalesced = if coalesce && self.coalesce_open && !is_saved_checkpoint {
             if let Some(last) = self.undo_stack.last_mut() {
                 last.try_coalesce(&cmd)
             } else {
@@ -112,8 +123,14 @@ impl SessionInner {
             false
         };
 
-        if !coalesced {
+        if coalesced {
+            if self.undo_stack.last().is_some_and(Command::is_noop) {
+                self.undo_stack.pop();
+                self.coalesce_open = false;
+            }
+        } else {
             self.undo_stack.push(cmd);
+            self.coalesce_open = true;
         }
 
         let listeners = self.listeners.iter().map(|e| Arc::clone(&e.listener)).collect();
@@ -162,6 +179,65 @@ impl DocumentSession {
         Arc::new(Self {
             inner: Mutex::new(SessionInner::from_loaded(loaded)),
         })
+    }
+
+    #[uniffi::constructor]
+    pub fn with_presets(
+        presets: Vec<CategoryPreset>,
+        default_format: DocumentFormat,
+    ) -> Result<Arc<Self>, EngineError> {
+        Self::with_presets_and_pages(presets, Vec::new(), default_format)
+    }
+
+    #[uniffi::constructor]
+    pub fn with_presets_and_pages(
+        presets: Vec<CategoryPreset>,
+        page_names: Vec<String>,
+        default_format: DocumentFormat,
+    ) -> Result<Arc<Self>, EngineError> {
+        let mut project = ProjectData::new();
+        let colors: Vec<String>;
+        if presets.is_empty() {
+            colors = (0..project.categories.len())
+                .map(default_color_for_index)
+                .collect();
+        } else {
+            let mut valid_names = Vec::with_capacity(presets.len());
+            let mut valid_colors = Vec::with_capacity(presets.len());
+            let mut seen = HashSet::with_capacity(presets.len());
+            for (idx, preset) in presets.into_iter().enumerate() {
+                let name = normalize_and_validate_category_name(&preset.name)
+                    .map_err(|message| EngineError::InvalidArgument { message })?;
+                if !seen.insert(name.clone()) {
+                    return Err(EngineError::DuplicateCategory { name });
+                }
+                let color = normalize_color_hex(&preset.color_hex)
+                    .unwrap_or_else(|| default_color_for_index(idx));
+                valid_names.push(name);
+                valid_colors.push(color);
+            }
+            project.categories = valid_names;
+            colors = valid_colors;
+        }
+
+        let mut seen_pages = HashSet::with_capacity(page_names.len());
+        for raw_name in page_names {
+            let trimmed = normalize_and_validate_page_name(&raw_name)
+                .map_err(|message| EngineError::InvalidArgument { message })?;
+            if !seen_pages.insert(trimmed.clone()) {
+                return Err(EngineError::DuplicatePage { name: trimmed });
+            }
+            project.pages.push(Arc::new(RwLock::new(PageData::new(trimmed))));
+        }
+
+        let loaded = LoadedProject {
+            project,
+            category_colors: colors,
+            source_format: default_format,
+        };
+        Ok(Arc::new(Self {
+            inner: Mutex::new(SessionInner::from_loaded(loaded)),
+        }))
     }
 
     #[uniffi::constructor]
@@ -223,7 +299,13 @@ impl DocumentSession {
         let guard = inner.state.project.pages[idx]
             .read()
             .unwrap_or_else(|e| e.into_inner());
-        Ok(page_to_snapshot(page_index, &guard))
+        let label_ids = inner
+            .state
+            .page_label_ids
+            .get(idx)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        Ok(page_to_snapshot(page_index, &guard, label_ids))
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -242,6 +324,8 @@ impl DocumentSession {
     }
 
     pub fn set_comment(&self, comment: String) -> Result<(), EngineError> {
+        validate_comment_for_lp(&comment)
+            .map_err(|message| EngineError::InvalidArgument { message })?;
         let (event, listeners) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if inner.state.project.comment == comment {
@@ -262,12 +346,8 @@ impl DocumentSession {
         name: String,
         color_hex: Option<String>,
     ) -> Result<u32, EngineError> {
-        let normalized = ProjectData::normalize_category_name(&name);
-        if normalized.is_empty() {
-            return Err(EngineError::InvalidArgument {
-                message: "category name cannot be empty".into(),
-            });
-        }
+        let normalized = normalize_and_validate_category_name(&name)
+            .map_err(|message| EngineError::InvalidArgument { message })?;
         let (new_index, event, listeners) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if inner
@@ -282,7 +362,7 @@ impl DocumentSession {
             let idx = inner.state.project.categories.len();
             let color = match color_hex {
                 Some(raw) => normalize_color_hex(&raw).ok_or_else(|| EngineError::InvalidArgument {
-                    message: format!("invalid hex color '{raw}' (expected 6 hex digits)"),
+                    message: format!("invalid hex color '{raw}' (expected 6 or 8 hex digits)"),
                 })?,
                 None => default_color_for_index(idx),
             };
@@ -304,15 +384,11 @@ impl DocumentSession {
         name: String,
         color_hex: String,
     ) -> Result<(), EngineError> {
-        let normalized = ProjectData::normalize_category_name(&name);
-        if normalized.is_empty() {
-            return Err(EngineError::InvalidArgument {
-                message: "category name cannot be empty".into(),
-            });
-        }
+        let normalized = normalize_and_validate_category_name(&name)
+            .map_err(|message| EngineError::InvalidArgument { message })?;
         let normalized_color =
             normalize_color_hex(&color_hex).ok_or_else(|| EngineError::InvalidArgument {
-                message: format!("invalid hex color '{color_hex}' (expected 6 hex digits)"),
+                message: format!("invalid hex color '{color_hex}' (expected 6 or 8 hex digits)"),
             })?;
 
         let (event, listeners) = {
@@ -372,12 +448,8 @@ impl DocumentSession {
     }
 
     pub fn add_page(&self, name: String) -> Result<u32, EngineError> {
-        let trimmed = name.trim().to_string();
-        if trimmed.is_empty() {
-            return Err(EngineError::InvalidArgument {
-                message: "page name cannot be empty".into(),
-            });
-        }
+        let trimmed = normalize_and_validate_page_name(&name)
+            .map_err(|message| EngineError::InvalidArgument { message })?;
         let (new_idx, event, listeners) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let exists = inner.state.project.pages.iter().any(|p| {
@@ -402,12 +474,8 @@ impl DocumentSession {
     }
 
     pub fn rename_page(&self, page_index: u32, name: String) -> Result<(), EngineError> {
-        let trimmed = name.trim().to_string();
-        if trimmed.is_empty() {
-            return Err(EngineError::InvalidArgument {
-                message: "page name cannot be empty".into(),
-            });
-        }
+        let trimmed = normalize_and_validate_page_name(&name)
+            .map_err(|message| EngineError::InvalidArgument { message })?;
         let (event, listeners) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let idx = inner.state.validate_page_index(page_index)?;
@@ -461,10 +529,12 @@ impl DocumentSession {
                     .collect();
                 (page.name.clone(), labels)
             };
+            let label_ids = inner.state.page_label_ids[idx].clone();
             let cmd = Command::RemovePage {
                 index: idx,
                 name,
                 labels,
+                label_ids,
             };
             inner.commit_command(cmd, false)?
         };
@@ -508,10 +578,12 @@ impl DocumentSession {
                 .unwrap_or_else(|e| e.into_inner())
                 .labels
                 .len();
+            let label_id = inner.state.alloc_label_id();
             let cmd = Command::AddLabel {
                 page_index,
                 insert_index,
                 label: LabelData::new(x, y, category_index, translation),
+                label_id,
             };
             let (event, listeners) = inner.commit_command(cmd, false)?;
             (insert_index as u32, event, listeners)
@@ -542,10 +614,12 @@ impl DocumentSession {
                     .unwrap_or_else(|e| e.into_inner())
                     .clone()
             };
+            let label_id = inner.state.page_label_ids[p_idx][l_idx];
             let cmd = Command::RemoveLabel {
                 page_index,
                 label_index: l_idx,
                 label,
+                label_id,
             };
             inner.commit_command(cmd, false)?
         };
@@ -608,7 +682,7 @@ impl DocumentSession {
         let (event, listeners) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let p_idx = inner.state.validate_page_index(page_index)?;
-            let old_text = {
+            let (old_text, old_proofread_confirmed) = {
                 let page = inner.state.project.pages[p_idx]
                     .read()
                     .unwrap_or_else(|e| e.into_inner());
@@ -621,13 +695,12 @@ impl DocumentSession {
                         ),
                     });
                 }
-                page.labels[l_idx]
+                let lbl = page.labels[l_idx]
                     .read()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .translation
-                    .clone()
+                    .unwrap_or_else(|e| e.into_inner());
+                (lbl.translation.clone(), lbl.proofread_confirmed)
             };
-            if old_text == translation {
+            if old_text == translation && !old_proofread_confirmed {
                 return Ok(());
             }
             let cmd = Command::SetLabelTranslation {
@@ -635,6 +708,7 @@ impl DocumentSession {
                 label_index,
                 old_text,
                 new_text: translation,
+                old_proofread_confirmed,
             };
             inner.commit_command(cmd, coalesce)?
         };
@@ -771,6 +845,7 @@ impl DocumentSession {
             match cmd.revert(&mut inner.state, next_rev) {
                 Ok(event) => {
                     inner.revision = next_rev;
+                    inner.coalesce_open = false;
                     inner.redo_stack.push(cmd);
                     let listeners = inner
                         .listeners
@@ -798,6 +873,7 @@ impl DocumentSession {
             match cmd.apply(&mut inner.state, next_rev) {
                 Ok(event) => {
                     inner.revision = next_rev;
+                    inner.coalesce_open = false;
                     inner.undo_stack.push(cmd);
                     let listeners = inner
                         .listeners
@@ -820,9 +896,33 @@ impl DocumentSession {
         let (event, listeners) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.saved_undo_depth = Some(inner.undo_stack.len());
+            inner.coalesce_open = false;
             inner.revision += 1;
             let event = DocumentEvent::SavedStateChanged {
                 is_dirty: false,
+                revision: inner.revision,
+            };
+            let listeners = inner
+                .listeners
+                .iter()
+                .map(|e| Arc::clone(&e.listener))
+                .collect();
+            (event, listeners)
+        };
+        dispatch_event(event, listeners);
+    }
+
+    /// Marks a backup-recovered session as unsaved (`is_dirty == true`) and restores its target
+    /// save format so closing/quitting prompts to save and ⌘S / Save As writes the original format.
+    pub fn mark_recovered(&self, target_format: DocumentFormat) {
+        let (event, listeners) = {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.source_format = target_format;
+            inner.saved_undo_depth = None;
+            inner.coalesce_open = false;
+            inner.revision += 1;
+            let event = DocumentEvent::SavedStateChanged {
+                is_dirty: true,
                 revision: inner.revision,
             };
             let listeners = inner
@@ -840,9 +940,327 @@ impl DocumentSession {
         export_lp_text(&inner.state.project)
     }
 
+    pub fn apply_preset_colors(&self, presets: Vec<CategoryPreset>) {
+        let maybe_dispatch = {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut changed = false;
+            let state = &mut inner.state;
+            for (idx, cat_name) in state.project.categories.iter().enumerate() {
+                if let Some(preset) = presets.iter().find(|p| p.name.trim() == cat_name)
+                    && let Some(normalized) = normalize_color_hex(&preset.color_hex)
+                    && state.category_colors.get(idx) != Some(&normalized)
+                {
+                    if idx < state.category_colors.len() {
+                        state.category_colors[idx] = normalized;
+                    } else {
+                        state.category_colors.push(normalized);
+                    }
+                    changed = true;
+                }
+            }
+            if changed {
+                inner.revision += 1;
+                let event = DocumentEvent::CategoriesChanged {
+                    revision: inner.revision,
+                };
+                let listeners = inner
+                    .listeners
+                    .iter()
+                    .map(|e| Arc::clone(&e.listener))
+                    .collect::<Vec<_>>();
+                Some((event, listeners))
+            } else {
+                None
+            }
+        };
+        if let Some((event, listeners)) = maybe_dispatch {
+            dispatch_event(event, listeners);
+        }
+    }
+
+    pub fn batch_set_translations(
+        &self,
+        updates: Vec<TranslationUpdate>,
+        description: String,
+    ) -> Result<u32, EngineError> {
+        let mut seen = HashSet::with_capacity(updates.len());
+        let (applied_count, maybe_dispatch) = {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut entries = Vec::with_capacity(updates.len());
+            for upd in updates {
+                if !seen.insert((upd.page_index, upd.label_index)) {
+                    return Err(EngineError::InvalidArgument {
+                        message: format!(
+                            "duplicate target ({}, {}) in batch translation update",
+                            upd.page_index, upd.label_index
+                        ),
+                    });
+                }
+                let p_idx = inner.state.validate_page_index(upd.page_index)?;
+                let l_idx = upd.label_index as usize;
+                let (old_text, old_proofread_confirmed) = {
+                    let page = inner.state.project.pages[p_idx]
+                        .read()
+                        .unwrap_or_else(|e| e.into_inner());
+                    if l_idx >= page.labels.len() {
+                        return Err(EngineError::OutOfBounds {
+                            message: format!(
+                                "label index {} out of bounds (len {})",
+                                upd.label_index,
+                                page.labels.len()
+                            ),
+                        });
+                    }
+                    let lbl = page.labels[l_idx]
+                        .read()
+                        .unwrap_or_else(|e| e.into_inner());
+                    (lbl.translation.clone(), lbl.proofread_confirmed)
+                };
+                if old_text != upd.translation || old_proofread_confirmed {
+                    entries.push(BatchTranslationEntry {
+                        page_index: upd.page_index,
+                        label_index: upd.label_index,
+                        old_text,
+                        new_text: upd.translation,
+                        old_proofread_confirmed,
+                    });
+                }
+            }
+            if entries.is_empty() {
+                (0u32, None)
+            } else {
+                let count = entries.len() as u32;
+                let desc = if description.trim().is_empty() {
+                    "Batch Edit Translations".to_string()
+                } else {
+                    description
+                };
+                let cmd = Command::BatchSetTranslations {
+                    description: desc,
+                    entries,
+                };
+                let (event, listeners) = inner.commit_command(cmd, false)?;
+                (count, Some((event, listeners)))
+            }
+        };
+        if let Some((event, listeners)) = maybe_dispatch {
+            dispatch_event(event, listeners);
+        }
+        Ok(applied_count)
+    }
+
+    /// Atomically adds, removes, and reorders pages to match `desired_page_names` in ONE undoable step,
+    /// preserving all labels and stable `runtime_id`s on retained pages.
+    pub fn sync_pages(
+        &self,
+        desired_page_names: Vec<String>,
+        description: String,
+    ) -> Result<(), EngineError> {
+        let mut normalized = Vec::with_capacity(desired_page_names.len());
+        let mut seen = HashSet::with_capacity(desired_page_names.len());
+        for raw in desired_page_names {
+            let trimmed = normalize_and_validate_page_name(&raw)
+                .map_err(|message| EngineError::InvalidArgument { message })?;
+            if !seen.insert(trimmed.clone()) {
+                return Err(EngineError::DuplicatePage { name: trimmed });
+            }
+            normalized.push(trimmed);
+        }
+
+        let maybe_dispatch = {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let old_pages = snapshot_saved_pages(&inner.state);
+            let old_names: Vec<&str> = old_pages.iter().map(|p| p.name.as_str()).collect();
+            let new_names: Vec<&str> = normalized.iter().map(String::as_str).collect();
+            if old_names == new_names {
+                None
+            } else {
+                let mut by_name: std::collections::HashMap<String, SavedPageRecord> = old_pages
+                    .iter()
+                    .cloned()
+                    .map(|p| (p.name.clone(), p))
+                    .collect();
+                let mut new_pages = Vec::with_capacity(normalized.len());
+                for name in normalized {
+                    if let Some(existing) = by_name.remove(&name) {
+                        new_pages.push(existing);
+                    } else {
+                        new_pages.push(SavedPageRecord {
+                            name,
+                            labels: Vec::new(),
+                            label_ids: Vec::new(),
+                        });
+                    }
+                }
+                let desc = if description.trim().is_empty() {
+                    "Sync Pages".to_string()
+                } else {
+                    description
+                };
+                let cmd = Command::ReplacePagesState {
+                    description: desc,
+                    old_pages,
+                    new_pages,
+                };
+                Some(inner.commit_command(cmd, false)?)
+            }
+        };
+        if let Some((event, listeners)) = maybe_dispatch {
+            dispatch_event(event, listeners);
+        }
+        Ok(())
+    }
+
+    /// Atomically renames multiple pages (including direct swaps or cycles) in ONE undoable step
+    /// without ever exposing temporary placeholder names on the undo stack.
+    pub fn batch_rename_pages(
+        &self,
+        renames: Vec<PageRenameEntry>,
+        description: String,
+    ) -> Result<u32, EngineError> {
+        let (changed_count, maybe_dispatch) = {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let old_pages = snapshot_saved_pages(&inner.state);
+            let mut new_pages = old_pages.clone();
+            let mut changed = 0u32;
+
+            for entry in renames {
+                let idx = entry.page_index as usize;
+                if idx >= new_pages.len() {
+                    return Err(EngineError::OutOfBounds {
+                        message: format!(
+                            "page index {} out of bounds (len {})",
+                            entry.page_index,
+                            new_pages.len()
+                        ),
+                    });
+                }
+                let trimmed = normalize_and_validate_page_name(&entry.new_name)
+                    .map_err(|message| EngineError::InvalidArgument { message })?;
+                if new_pages[idx].name != trimmed {
+                    new_pages[idx].name = trimmed;
+                    changed += 1;
+                }
+            }
+
+            let mut seen = HashSet::with_capacity(new_pages.len());
+            for page in &new_pages {
+                if !seen.insert(page.name.clone()) {
+                    return Err(EngineError::DuplicatePage {
+                        name: page.name.clone(),
+                    });
+                }
+            }
+
+            if changed == 0 {
+                (0u32, None)
+            } else {
+                let desc = if description.trim().is_empty() {
+                    "Batch Rename Pages".to_string()
+                } else {
+                    description
+                };
+                let cmd = Command::ReplacePagesState {
+                    description: desc,
+                    old_pages,
+                    new_pages,
+                };
+                (changed, Some(inner.commit_command(cmd, false)?))
+            }
+        };
+        if let Some((event, listeners)) = maybe_dispatch {
+            dispatch_event(event, listeners);
+        }
+        Ok(changed_count)
+    }
+
+    /// Atomically appends a restored page along with all of its labels in ONE undoable step.
+    pub fn restore_page_with_labels(
+        &self,
+        page_name: String,
+        labels: Vec<RestoreLabelInput>,
+        description: String,
+    ) -> Result<u32, EngineError> {
+        let trimmed = normalize_and_validate_page_name(&page_name)
+            .map_err(|message| EngineError::InvalidArgument { message })?;
+        for lbl in &labels {
+            validate_coords(lbl.x, lbl.y)?;
+        }
+
+        let (new_page_idx, event, listeners) = {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            for lbl in &labels {
+                inner.state.validate_category_index(lbl.category_index)?;
+            }
+            let old_pages = snapshot_saved_pages(&inner.state);
+            if old_pages.iter().any(|p| p.name == trimmed) {
+                return Err(EngineError::DuplicatePage { name: trimmed });
+            }
+
+            let mut new_pages = old_pages.clone();
+            let mut restored_labels = Vec::with_capacity(labels.len());
+            let mut restored_ids = Vec::with_capacity(labels.len());
+            for lbl in labels {
+                restored_labels.push(LabelData::new(
+                    lbl.x,
+                    lbl.y,
+                    lbl.category_index,
+                    lbl.translation,
+                ));
+                restored_ids.push(inner.state.alloc_label_id());
+            }
+            let idx = new_pages.len() as u32;
+            new_pages.push(SavedPageRecord {
+                name: trimmed,
+                labels: restored_labels,
+                label_ids: restored_ids,
+            });
+
+            let desc = if description.trim().is_empty() {
+                "Restore Page".to_string()
+            } else {
+                description
+            };
+            let cmd = Command::ReplacePagesState {
+                description: desc,
+                old_pages,
+                new_pages,
+            };
+            let (event, listeners) = inner.commit_command(cmd, false)?;
+            (idx, event, listeners)
+        };
+        dispatch_event(event, listeners);
+        Ok(new_page_idx)
+    }
+
+    pub fn write_backup_file(&self, path: String) -> Result<(), EngineError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        write_file_for_format(
+            Path::new(&path),
+            &inner.state.project,
+            &inner.state.category_colors,
+            DocumentFormat::MeoJson,
+        )
+    }
+
+    pub fn export_page_lp_text(&self, page_index: u32) -> Result<String, EngineError> {
+        let (single_project, _) = self.build_single_page_project(page_index)?;
+        Ok(export_lp_text(&single_project))
+    }
+
+    pub fn save_page_lp_text(&self, page_index: u32, path: String) -> Result<(), EngineError> {
+        let (single_project, colors) = self.build_single_page_project(page_index)?;
+        write_file_for_format(
+            Path::new(&path),
+            &single_project,
+            &colors,
+            DocumentFormat::LpText,
+        )
+    }
+
     pub fn export_sdk_json(&self) -> Result<String, EngineError> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        export_sdk_json(&inner.state.project)
+        export_sdk_json(&inner.state.project, &inner.state.category_colors)
     }
 
     pub fn export_meo_json(&self) -> Result<String, EngineError> {
@@ -861,6 +1279,7 @@ impl DocumentSession {
             )?;
             inner.source_format = format;
             inner.saved_undo_depth = Some(inner.undo_stack.len());
+            inner.coalesce_open = false;
             inner.revision += 1;
             let event = DocumentEvent::SavedStateChanged {
                 is_dirty: false,
@@ -875,5 +1294,39 @@ impl DocumentSession {
         };
         dispatch_event(event, listeners);
         Ok(())
+    }
+}
+
+impl DocumentSession {
+    fn build_single_page_project(
+        &self,
+        page_index: u32,
+    ) -> Result<(ProjectData, Vec<String>), EngineError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let idx = inner.state.validate_page_index(page_index)?;
+        let page_guard = inner.state.project.pages[idx]
+            .read()
+            .unwrap_or_else(|e| e.into_inner());
+        let cloned_labels: Vec<Arc<RwLock<LabelData>>> = page_guard
+            .labels
+            .iter()
+            .map(|l| {
+                Arc::new(RwLock::new(
+                    l.read()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone(),
+                ))
+            })
+            .collect();
+        let cloned_page = PageData {
+            name: page_guard.name.clone(),
+            labels: cloned_labels,
+        };
+        let mut single = ProjectData::new();
+        single.lp_version = inner.state.project.lp_version;
+        single.categories = inner.state.project.categories.clone();
+        single.comment = inner.state.project.comment.clone();
+        single.pages = vec![Arc::new(RwLock::new(cloned_page))];
+        Ok((single, inner.state.category_colors.clone()))
     }
 }

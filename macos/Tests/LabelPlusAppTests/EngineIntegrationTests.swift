@@ -103,4 +103,68 @@ final class EngineIntegrationTests: XCTestCase {
         XCTAssertEqual(snap.categories[1].colorHex, "33CC99")
         XCTAssertEqual(snap.pages[0].labels[0].effectiveText, "旁白内容")
     }
+
+    func testSdkJsonColorRoundtripMeoPageOrderAndCoalesceNoop() throws {
+        let session = DocumentSession()
+        try session.updateCategory(index: 0, name: "框内", colorHex: "#123456")
+        let cat2 = try session.addCategory(name: "旁白", colorHex: "#778899EE")
+        XCTAssertEqual(cat2, 2)
+
+        _ = try session.addPage(name: "2.jpg")
+        _ = try session.addPage(name: "10.jpg")
+        _ = try session.addPage(name: "1.jpg")
+        try session.movePage(fromIndex: 2, toIndex: 0)
+
+        // SDK JSON preserves custom 6-digit & 8-digit colors
+        let sdkJson = try session.exportSdkJson()
+        let reloadedSdk = try DocumentSession.fromSdkJson(json: sdkJson)
+        XCTAssertEqual(reloadedSdk.snapshot().categories[0].colorHex, "123456")
+        XCTAssertEqual(reloadedSdk.snapshot().categories[2].colorHex, "778899EE")
+
+        // Meo JSON preserves page order including movePage
+        let meoJson = try session.exportMeoJson()
+        let reloadedMeo = try DocumentSession.fromMeoJson(json: meoJson)
+        XCTAssertEqual(reloadedMeo.snapshot().pages.map(\.name), ["1.jpg", "2.jpg", "10.jpg"])
+
+        // Coalescing back to original translation pops no-op and clears dirty
+        let labelIdx = try reloadedMeo.addLabel(
+            pageIndex: 0,
+            x: 0.5,
+            y: 0.5,
+            categoryIndex: 0,
+            translation: "初始"
+        )
+        reloadedMeo.markSaved()
+        XCTAssertFalse(reloadedMeo.isDirty())
+
+        try reloadedMeo.setLabelTranslation(
+            pageIndex: 0,
+            labelIndex: labelIdx,
+            translation: "初始A",
+            coalesce: false
+        )
+        XCTAssertTrue(reloadedMeo.isDirty())
+
+        try reloadedMeo.setLabelTranslation(
+            pageIndex: 0,
+            labelIndex: labelIdx,
+            translation: "初始",
+            coalesce: true
+        )
+        XCTAssertFalse(reloadedMeo.isDirty())
+
+        // Invalid category names and out-of-bounds groupId rejected
+        XCTAssertThrowsError(try reloadedMeo.addCategory(name: "bad name", colorHex: nil))
+        XCTAssertThrowsError(try reloadedMeo.addCategory(name: "bad|name", colorHex: nil))
+        let invalidMeo = """
+        {
+          "version": [1, 0],
+          "groupList": [{ "name": "框内", "color": "FF0000" }],
+          "transMap": {
+            "01.jpg": [{ "index": 1, "groupId": 9, "x": 0.5, "y": 0.5, "text": "x" }]
+          }
+        }
+        """
+        XCTAssertThrowsError(try DocumentSession.fromMeoJson(json: invalidMeo))
+    }
 }

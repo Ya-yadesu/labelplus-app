@@ -1,15 +1,25 @@
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::Path;
+use std::collections::HashSet;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use indexmap::IndexMap;
 use labelplus_sdk::format::{json as sdk_json, lp_text};
 use labelplus_sdk::model::{DEFAULT_LP_VERSION, LabelData, PageData, ProjectData};
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::EngineError;
-use crate::model::{DocumentFormat, default_color_for_index, normalize_color_hex};
+use crate::model::{
+    DocumentFormat, default_color_for_index, normalize_and_validate_category_name,
+    normalize_and_validate_page_name, normalize_color_hex,
+};
+
+static ATOMIC_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) struct LoadedProject {
     pub project: ProjectData,
@@ -44,7 +54,26 @@ struct MeoFile {
     #[serde(rename = "groupList")]
     group_list: Vec<MeoGroup>,
     #[serde(rename = "transMap")]
-    trans_map: BTreeMap<String, Vec<MeoLabel>>,
+    trans_map: IndexMap<String, Vec<MeoLabel>>,
+}
+
+/// Lightweight schema probes using `IgnoredAny` so `load_auto` and `load_sdk_json`
+/// never build a full `serde_json::Value` DOM just to sniff keys or extract colors.
+#[derive(Deserialize)]
+struct AutoSchemaProbe {
+    schema_version: Option<IgnoredAny>,
+    #[serde(rename = "groupList")]
+    group_list: Option<IgnoredAny>,
+    #[serde(rename = "transMap")]
+    trans_map: Option<IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+struct SdkHeaderProbe {
+    schema_version: Option<IgnoredAny>,
+    pages: Option<IgnoredAny>,
+    categories: Option<IgnoredAny>,
+    category_colors: Option<Vec<String>>,
 }
 
 fn default_meo_version() -> Vec<u32> {
@@ -55,9 +84,100 @@ fn default_colors_for_count(count: usize) -> Vec<String> {
     (0..count).map(default_color_for_index).collect()
 }
 
+/// Enforces cross-format invariants on any loaded project:
+/// - At least one category; each category name is valid (no empty, whitespace, or `|`) and unique.
+/// - `category_colors` length matches `project.categories.len()`.
+/// - Each page name is non-empty and unique.
+/// - Every label has finite coordinates and an in-bounds `category_index`.
+fn validate_loaded_project(
+    project: &mut ProjectData,
+    category_colors: &mut Vec<String>,
+) -> Result<(), EngineError> {
+    if project.categories.is_empty() {
+        return Err(EngineError::InvalidFormat {
+            message: "project must contain at least one category".into(),
+        });
+    }
+
+    let mut seen_categories = HashSet::with_capacity(project.categories.len());
+    for (idx, raw_name) in project.categories.iter_mut().enumerate() {
+        let valid_name = normalize_and_validate_category_name(raw_name).map_err(|msg| {
+            EngineError::InvalidFormat {
+                message: format!("category at index {idx} is invalid: {msg}"),
+            }
+        })?;
+        if !seen_categories.insert(valid_name.clone()) {
+            return Err(EngineError::InvalidFormat {
+                message: format!("duplicate category name '{valid_name}'"),
+            });
+        }
+        *raw_name = valid_name;
+    }
+
+    let cat_count = project.categories.len();
+    if category_colors.len() > cat_count {
+        category_colors.truncate(cat_count);
+    } else {
+        for idx in category_colors.len()..cat_count {
+            category_colors.push(default_color_for_index(idx));
+        }
+    }
+
+    let mut seen_pages = HashSet::with_capacity(project.pages.len());
+    for (page_idx, page_lock) in project.pages.iter().enumerate() {
+        let mut page = page_lock.write().unwrap_or_else(|e| e.into_inner());
+        let trimmed_page = normalize_and_validate_page_name(&page.name).map_err(|msg| {
+            EngineError::InvalidFormat {
+                message: format!("page at index {page_idx} is invalid: {msg}"),
+            }
+        })?;
+        if !seen_pages.insert(trimmed_page.clone()) {
+            return Err(EngineError::InvalidFormat {
+                message: format!("duplicate page name '{trimmed_page}'"),
+            });
+        }
+        page.name = trimmed_page;
+
+        for (label_idx, label_lock) in page.labels.iter().enumerate() {
+            let mut label = label_lock.write().unwrap_or_else(|e| e.into_inner());
+            if !label.x.is_finite() || !label.y.is_finite() {
+                return Err(EngineError::InvalidFormat {
+                    message: format!(
+                        "page '{}' label #{} contains non-finite coordinates",
+                        page.name,
+                        label_idx + 1
+                    ),
+                });
+            }
+            // Clamp legacy/external out-of-range coordinates into normalized [0.0, 1.0]
+            // so pins remain visible and selectable without breaking external file import.
+            if !(0.0..=1.0).contains(&label.x) {
+                label.x = label.x.clamp(0.0, 1.0);
+            }
+            if !(0.0..=1.0).contains(&label.y) {
+                label.y = label.y.clamp(0.0, 1.0);
+            }
+            if (label.category_index as usize) >= cat_count {
+                return Err(EngineError::InvalidFormat {
+                    message: format!(
+                        "page '{}' label #{} references out-of-bounds category index {} (category count: {})",
+                        page.name,
+                        label_idx + 1,
+                        label.category_index,
+                        cat_count
+                    ),
+                });
+            }
+        }
+    }
+
+    Ok(())
+}
+
 pub(crate) fn load_lp_text(input: &str) -> Result<LoadedProject, EngineError> {
-    let project = lp_text::parse_lp_text(input)?;
-    let category_colors = default_colors_for_count(project.categories.len());
+    let mut project = lp_text::parse_lp_text(input)?;
+    let mut category_colors = default_colors_for_count(project.categories.len());
+    validate_loaded_project(&mut project, &mut category_colors)?;
     Ok(LoadedProject {
         project,
         category_colors,
@@ -69,36 +189,36 @@ pub(crate) fn load_lp_text(input: &str) -> Result<LoadedProject, EngineError> {
 /// that lack `schema_version` or expected SDK keys, preventing silent empty-project loads.
 pub(crate) fn load_sdk_json(input: &str) -> Result<LoadedProject, EngineError> {
     let stripped = input.strip_prefix('\u{FEFF}').unwrap_or(input);
-    let value: Value = serde_json::from_str(stripped).map_err(|e| EngineError::InvalidFormat {
-        message: format!("invalid JSON: {e}"),
-    })?;
-    let obj = value.as_object().ok_or_else(|| EngineError::InvalidFormat {
-        message: "SDK JSON root must be an object".into(),
-    })?;
-    if !obj.contains_key("schema_version") {
+    let probe: SdkHeaderProbe =
+        serde_json::from_str(stripped).map_err(|e| EngineError::InvalidFormat {
+            message: format!("invalid SDK JSON: {e}"),
+        })?;
+    if probe.schema_version.is_none() {
         return Err(EngineError::InvalidFormat {
             message: "missing required 'schema_version' field for SDK JSON".into(),
         });
     }
-    if !obj.contains_key("pages") && !obj.contains_key("categories") {
+    if probe.pages.is_none() && probe.categories.is_none() {
         return Err(EngineError::InvalidFormat {
             message: "SDK JSON must contain 'pages' or 'categories'".into(),
         });
     }
 
-    let project = sdk_json::from_json_str(stripped)?;
+    let mut project = sdk_json::from_json_str(stripped)?;
     let mut category_colors = default_colors_for_count(project.categories.len());
 
     // Optional forward-compatible color array if present in extended JSON.
-    if let Some(arr) = obj.get("category_colors").and_then(Value::as_array) {
+    if let Some(arr) = probe.category_colors {
         for (idx, item) in arr.iter().enumerate() {
             if idx < category_colors.len()
-                && let Some(hex) = item.as_str().and_then(normalize_color_hex)
+                && let Some(hex) = normalize_color_hex(item)
             {
                 category_colors[idx] = hex;
             }
         }
     }
+
+    validate_loaded_project(&mut project, &mut category_colors)?;
 
     Ok(LoadedProject {
         project,
@@ -108,22 +228,11 @@ pub(crate) fn load_sdk_json(input: &str) -> Result<LoadedProject, EngineError> {
 }
 
 /// Loader for legacy LabelPlusFX Meo JSON (`version`, `comment`, `groupList`, `transMap`).
+/// Parses directly in a single pass into `IndexMap`-backed `MeoFile` to preserve page order.
 pub(crate) fn load_meo_json(input: &str) -> Result<LoadedProject, EngineError> {
     let stripped = input.strip_prefix('\u{FEFF}').unwrap_or(input);
-    let value: Value = serde_json::from_str(stripped).map_err(|e| EngineError::InvalidFormat {
-        message: format!("invalid JSON: {e}"),
-    })?;
-    let obj = value.as_object().ok_or_else(|| EngineError::InvalidFormat {
-        message: "Meo JSON root must be an object".into(),
-    })?;
-    if !obj.contains_key("groupList") || !obj.contains_key("transMap") {
-        return Err(EngineError::InvalidFormat {
-            message: "Meo JSON requires 'groupList' and 'transMap' fields".into(),
-        });
-    }
-
-    let meo: MeoFile = serde_json::from_value(value).map_err(|e| EngineError::InvalidFormat {
-        message: format!("invalid Meo JSON structure: {e}"),
+    let meo: MeoFile = serde_json::from_str(stripped).map_err(|e| EngineError::InvalidFormat {
+        message: format!("invalid Meo JSON structure (requires 'groupList' and 'transMap'): {e}"),
     })?;
 
     let lp_version = match meo.version.as_slice() {
@@ -134,22 +243,15 @@ pub(crate) fn load_meo_json(input: &str) -> Result<LoadedProject, EngineError> {
     let mut categories = Vec::with_capacity(meo.group_list.len());
     let mut category_colors = Vec::with_capacity(meo.group_list.len());
     for (idx, group) in meo.group_list.into_iter().enumerate() {
-        let name = ProjectData::normalize_category_name(&group.name);
-        if name.is_empty() {
-            return Err(EngineError::InvalidFormat {
-                message: format!("Meo JSON group at index {idx} has empty name"),
-            });
-        }
+        let name = normalize_and_validate_category_name(&group.name).map_err(|msg| {
+            EngineError::InvalidFormat {
+                message: format!("Meo JSON group at index {idx} is invalid: {msg}"),
+            }
+        })?;
         let color =
             normalize_color_hex(&group.color).unwrap_or_else(|| default_color_for_index(idx));
         categories.push(name);
         category_colors.push(color);
-    }
-
-    if categories.is_empty() {
-        let default_project = ProjectData::new();
-        category_colors = default_colors_for_count(default_project.categories.len());
-        categories = default_project.categories;
     }
 
     let mut pages = Vec::with_capacity(meo.trans_map.len());
@@ -157,11 +259,6 @@ pub(crate) fn load_meo_json(input: &str) -> Result<LoadedProject, EngineError> {
         raw_labels.sort_by_key(|l| l.index);
         let mut page = PageData::new(page_name);
         for ml in raw_labels {
-            if !ml.x.is_finite() || !ml.y.is_finite() {
-                return Err(EngineError::InvalidFormat {
-                    message: "Meo label contains non-finite coordinates".into(),
-                });
-            }
             page.labels.push(Arc::new(RwLock::new(LabelData::new(
                 ml.x,
                 ml.y,
@@ -172,12 +269,14 @@ pub(crate) fn load_meo_json(input: &str) -> Result<LoadedProject, EngineError> {
         pages.push(Arc::new(RwLock::new(page)));
     }
 
-    let project = ProjectData {
+    let mut project = ProjectData {
         lp_version,
         categories,
         comment: meo.comment,
         pages,
     };
+
+    validate_loaded_project(&mut project, &mut category_colors)?;
 
     Ok(LoadedProject {
         project,
@@ -186,22 +285,21 @@ pub(crate) fn load_meo_json(input: &str) -> Result<LoadedProject, EngineError> {
     })
 }
 
-/// Auto-detects LP text, SDK JSON, or Meo JSON from file contents.
+/// Auto-detects LP text, SDK JSON, or Meo JSON from file contents without
+/// building a full `serde_json::Value` AST during format detection.
 pub(crate) fn load_auto(input: &str) -> Result<LoadedProject, EngineError> {
     let stripped = input.strip_prefix('\u{FEFF}').unwrap_or(input);
     let trimmed = stripped.trim_start();
     if trimmed.starts_with('{') {
-        let value: Value =
+        let probe: AutoSchemaProbe =
             serde_json::from_str(stripped).map_err(|e| EngineError::InvalidFormat {
                 message: format!("invalid JSON: {e}"),
             })?;
-        if let Some(obj) = value.as_object() {
-            if obj.contains_key("schema_version") {
-                return load_sdk_json(stripped);
-            }
-            if obj.contains_key("groupList") && obj.contains_key("transMap") {
-                return load_meo_json(stripped);
-            }
+        if probe.schema_version.is_some() {
+            return load_sdk_json(stripped);
+        }
+        if probe.group_list.is_some() && probe.trans_map.is_some() {
+            return load_meo_json(stripped);
         }
         return Err(EngineError::InvalidFormat {
             message: "unrecognized JSON schema (expected SDK JSON with 'schema_version' or Meo JSON with 'groupList' & 'transMap')".into(),
@@ -216,12 +314,51 @@ pub(crate) fn load_file(path: &Path) -> Result<LoadedProject, EngineError> {
     load_auto(&content)
 }
 
+/// Canonical UTF-8 BOM written to LP `.txt` files on disk for legacy LabelPlus / LabelPlusFX
+/// and Windows Photoshop script compatibility.
+pub(crate) const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
+
+/// Exports canonical BOM-free UTF-8 LP text (`String`).
+///
+/// Contract (#15):
+/// - In-memory string APIs (`export_lp_text`, `export_page_lp_text`) always return BOM-free UTF-8
+///   strings so Rust and Swift UniFFI callers observe identical text (Apple Foundation's
+///   `String(bytes:encoding:.utf8)` strips leading BOMs on FFI lift) and clipboard/preview text
+///   never contains an invisible `\u{FEFF}`.
+/// - On-disk LP `.txt` writers (`save_to_file(..., LpText)`, `save_page_lp_text`) consistently
+///   prepend a single `UTF8_BOM` (`0xEF 0xBB 0xBF`) to the exact bytes of `export_lp_text`.
 pub(crate) fn export_lp_text(project: &ProjectData) -> String {
-    lp_text::export_lp_text(project)
+    let raw = lp_text::export_lp_text(project);
+    raw.strip_prefix('\u{FEFF}').unwrap_or(&raw).to_string()
 }
 
-pub(crate) fn export_sdk_json(project: &ProjectData) -> Result<String, EngineError> {
-    Ok(sdk_json::to_json_string(project)?)
+pub(crate) fn export_sdk_json(
+    project: &ProjectData,
+    category_colors: &[String],
+) -> Result<String, EngineError> {
+    let base = sdk_json::to_json_string(project)?;
+    let mut value: Value = serde_json::from_str(&base).map_err(|e| EngineError::InvalidFormat {
+        message: format!("failed to parse serialized SDK JSON: {e}"),
+    })?;
+    if let Some(obj) = value.as_object_mut() {
+        let colors: Vec<Value> = project
+            .categories
+            .iter()
+            .enumerate()
+            .map(|(idx, _)| {
+                Value::String(
+                    category_colors
+                        .get(idx)
+                        .cloned()
+                        .unwrap_or_else(|| default_color_for_index(idx)),
+                )
+            })
+            .collect();
+        obj.insert("category_colors".to_string(), Value::Array(colors));
+    }
+    serde_json::to_string_pretty(&value).map_err(|e| EngineError::InvalidFormat {
+        message: format!("failed to serialize SDK JSON: {e}"),
+    })
 }
 
 pub(crate) fn export_meo_json(
@@ -241,7 +378,8 @@ pub(crate) fn export_meo_json(
         })
         .collect();
 
-    let mut trans_map: BTreeMap<String, Vec<MeoLabel>> = BTreeMap::new();
+    let mut trans_map: IndexMap<String, Vec<MeoLabel>> =
+        IndexMap::with_capacity(project.pages.len());
     for page_lock in &project.pages {
         let page = page_lock.read().unwrap_or_else(|e| e.into_inner());
         let labels = page
@@ -274,6 +412,77 @@ pub(crate) fn export_meo_json(
     })
 }
 
+fn temp_path_for(target: &Path) -> PathBuf {
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let file_name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("labelplus");
+    let pid = std::process::id();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = ATOMIC_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    parent.join(format!(".{file_name}.lp_tmp.{pid}.{nanos}.{seq}"))
+}
+
+/// If `path` is a symlink, resolves its target path so atomic replacement updates
+/// the symlink's target in-place instead of clobbering the symlink itself.
+fn resolve_atomic_target_path(path: &Path) -> PathBuf {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            if let Ok(canon) = fs::canonicalize(path) {
+                return canon;
+            }
+            // Dangling symlink: resolve relative link target against the symlink's parent directory.
+            if let Ok(link_target) = fs::read_link(path) {
+                if link_target.is_absolute() {
+                    return link_target;
+                }
+                if let Some(parent) = path.parent() {
+                    return parent.join(link_target);
+                }
+                return link_target;
+            }
+            path.to_path_buf()
+        }
+        _ => path.to_path_buf(),
+    }
+}
+
+/// Atomically writes `data` to `path` via a same-directory temporary file, `sync_all`, and `rename`.
+/// Preserves symlinks by writing atomically to the resolved symlink target.
+fn write_atomic(path: &Path, data: &[u8]) -> Result<(), EngineError> {
+    let target_path = resolve_atomic_target_path(path);
+    let existing_perms = fs::metadata(&target_path).ok().map(|m| m.permissions());
+    let tmp_path = temp_path_for(&target_path);
+
+    let write_result = (|| -> Result<(), std::io::Error> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)?;
+        file.write_all(data)?;
+        file.sync_all()?;
+        drop(file);
+        if let Some(perms) = existing_perms {
+            let _ = fs::set_permissions(&tmp_path, perms);
+        }
+        fs::rename(&tmp_path, &target_path)?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_result {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err.into());
+    }
+    Ok(())
+}
+
 pub(crate) fn write_file_for_format(
     path: &Path,
     project: &ProjectData,
@@ -283,19 +492,18 @@ pub(crate) fn write_file_for_format(
     match format {
         DocumentFormat::LpText => {
             let text = export_lp_text(project);
-            // Prefix UTF-8 BOM to maintain full compatibility with LabelPlus / LabelPlusFX.
-            let mut bytes = Vec::with_capacity(3 + text.len());
-            bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+            let mut bytes = Vec::with_capacity(UTF8_BOM.len() + text.len());
+            bytes.extend_from_slice(UTF8_BOM);
             bytes.extend_from_slice(text.as_bytes());
-            fs::write(path, bytes)?;
+            write_atomic(path, &bytes)?;
         }
         DocumentFormat::SdkJson => {
-            let text = export_sdk_json(project)?;
-            fs::write(path, text)?;
+            let text = export_sdk_json(project, category_colors)?;
+            write_atomic(path, text.as_bytes())?;
         }
         DocumentFormat::MeoJson => {
             let text = export_meo_json(project, category_colors)?;
-            fs::write(path, text)?;
+            write_atomic(path, text.as_bytes())?;
         }
     }
     Ok(())

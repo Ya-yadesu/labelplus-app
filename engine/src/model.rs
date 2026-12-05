@@ -9,14 +9,60 @@ pub fn default_color_for_index(index: usize) -> String {
     DEFAULT_COLOR_HEX_LIST[index % DEFAULT_COLOR_HEX_LIST.len()].to_string()
 }
 
-/// Validates and normalizes a 6-digit RGB hex string (accepts optional leading `#`).
+/// Validates and normalizes a 6-digit RGB or 8-digit RGBA hex string (accepts optional leading `#`).
+/// Compatible with legacy LabelPlusFX `CColor.isColorHex()` (`RRGGBB` or `RRGGBBAA`).
 pub fn normalize_color_hex(raw: &str) -> Option<String> {
     let trimmed = raw.trim().strip_prefix('#').unwrap_or(raw.trim());
-    if trimmed.len() == 6 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if (trimmed.len() == 6 || trimmed.len() == 8)
+        && trimmed.bytes().all(|b| b.is_ascii_hexdigit())
+    {
         Some(trimmed.to_ascii_uppercase())
     } else {
         None
     }
+}
+
+/// Validates and trims a category name following legacy LabelPlusFX `TransGroup` rules:
+/// must be non-empty and must not contain whitespace or `|`.
+pub fn normalize_and_validate_category_name(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("category name cannot be empty".into());
+    }
+    if trimmed.chars().any(|c| c == '|' || c.is_whitespace()) {
+        return Err(format!(
+            "category name '{trimmed}' cannot contain whitespace or '|'"
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Validates and trims a page name so LP text export (`>>>>>>>>[name]<<<<<<<<`) stays lossless:
+/// rejects empty names, `\r`/`\n` newlines, and the LP page-header delimiter `]<<<<<<<<`.
+pub fn normalize_and_validate_page_name(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("page name cannot be empty".into());
+    }
+    if trimmed.contains('\r') || trimmed.contains('\n') {
+        return Err("page name cannot contain line breaks".into());
+    }
+    if trimmed.contains("]<<<<<<<<") || trimmed.contains(">>>>>>>>[") {
+        return Err("page name cannot contain LP page header delimiters".into());
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Validates project comments so they cannot inject a forged LP page header line (`>>>>>>>>[...]<<<<<<<<`)
+/// that would corrupt LP `.txt` re-parsing.
+pub fn validate_comment_for_lp(comment: &str) -> Result<(), String> {
+    for line in comment.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with(">>>>>>>>[") && trimmed.ends_with("]<<<<<<<<") {
+            return Err("comment cannot contain an LP page header line '>>>>>>>>[...]<<<<<<<<'".into());
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -24,6 +70,33 @@ pub enum DocumentFormat {
     LpText,
     SdkJson,
     MeoJson,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct CategoryPreset {
+    pub name: String,
+    pub color_hex: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TranslationUpdate {
+    pub page_index: u32,
+    pub label_index: u32,
+    pub translation: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct PageRenameEntry {
+    pub page_index: u32,
+    pub new_name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct RestoreLabelInput {
+    pub x: f64,
+    pub y: f64,
+    pub category_index: u32,
+    pub translation: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -36,6 +109,7 @@ pub struct CategorySnapshot {
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct LabelSnapshot {
     pub index: u32,
+    pub runtime_id: u64,
     pub x: f64,
     pub y: f64,
     pub category_index: u32,
@@ -102,9 +176,10 @@ pub trait SessionEventListener: Send + Sync {
     fn on_event(&self, event: DocumentEvent);
 }
 
-pub(crate) fn label_to_snapshot(index: u32, label: &LabelData) -> LabelSnapshot {
+pub(crate) fn label_to_snapshot(index: u32, runtime_id: u64, label: &LabelData) -> LabelSnapshot {
     LabelSnapshot {
         index,
+        runtime_id,
         x: label.x,
         y: label.y,
         category_index: label.category_index,
@@ -115,14 +190,15 @@ pub(crate) fn label_to_snapshot(index: u32, label: &LabelData) -> LabelSnapshot 
     }
 }
 
-pub(crate) fn page_to_snapshot(index: u32, page: &PageData) -> PageSnapshot {
+pub(crate) fn page_to_snapshot(index: u32, page: &PageData, label_ids: &[u64]) -> PageSnapshot {
     let labels = page
         .labels
         .iter()
         .enumerate()
         .map(|(i, lock)| {
             let guard = lock.read().unwrap_or_else(|e| e.into_inner());
-            label_to_snapshot(i as u32, &guard)
+            let runtime_id = label_ids.get(i).copied().unwrap_or(0);
+            label_to_snapshot(i as u32, runtime_id, &guard)
         })
         .collect();
     PageSnapshot {

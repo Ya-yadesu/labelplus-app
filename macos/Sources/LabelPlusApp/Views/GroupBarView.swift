@@ -45,11 +45,11 @@ struct GroupBarView: View {
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
-                            Button("重命名 / 修改颜色…") {
+                            Button(viewModel.settingsStore.t("groupbar.rename_color")) {
                                 editingCategory = EditableCategory(category: cat)
                             }
                             Divider()
-                            Button("删除分组", role: .destructive) {
+                            Button(viewModel.settingsStore.t("groupbar.delete"), role: .destructive) {
                                 viewModel.removeCategory(index: cat.index)
                             }
                             .disabled(viewModel.snapshot.categories.count <= 1)
@@ -73,25 +73,27 @@ struct GroupBarView: View {
                     )
             }
             .buttonStyle(.plain)
-            .help("新增分组")
+            .help(viewModel.settingsStore.t("groupbar.add_help"))
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(Color(nsColor: .windowBackgroundColor))
         .sheet(isPresented: $isCreatingGroup) {
             CategoryEditorSheet(
-                title: "新增分组",
-                initialName: "新分组\(viewModel.snapshot.categories.count + 1)",
-                initialColor: Color(hex: "66CCFF")
+                title: viewModel.settingsStore.t("groupbar.add_title"),
+                initialName: viewModel.settingsStore.f("groupbar.new_default_name", viewModel.snapshot.categories.count + 1),
+                initialColor: Color(hex: "66CCFF"),
+                language: viewModel.settingsStore.appLanguage
             ) { name, colorHex in
                 viewModel.addCategory(name: name, colorHex: colorHex)
             }
         }
         .sheet(item: $editingCategory) { item in
             CategoryEditorSheet(
-                title: "编辑分组",
+                title: viewModel.settingsStore.t("groupbar.edit_title"),
                 initialName: item.category.name,
-                initialColor: Color(hex: item.category.colorHex)
+                initialColor: Color(hex: item.category.colorHex),
+                language: viewModel.settingsStore.appLanguage
             ) { name, colorHex in
                 viewModel.updateCategory(index: item.category.index, name: name, colorHex: colorHex)
             }
@@ -101,13 +103,21 @@ struct GroupBarView: View {
 
 struct CategoryEditorSheet: View {
     let title: String
+    let language: AppLanguage
     @State var name: String
     @State var color: Color
     let onSave: (String, String) -> Void
     @Environment(\.dismiss) private var dismiss
 
-    init(title: String, initialName: String, initialColor: Color, onSave: @escaping (String, String) -> Void) {
+    init(
+        title: String,
+        initialName: String,
+        initialColor: Color,
+        language: AppLanguage = .system,
+        onSave: @escaping (String, String) -> Void
+    ) {
         self.title = title
+        self.language = language
         self._name = State(initialValue: initialName)
         self._color = State(initialValue: initialColor)
         self.onSave = onSave
@@ -119,15 +129,15 @@ struct CategoryEditorSheet: View {
                 .font(.headline)
 
             HStack {
-                Text("分组名称")
-                    .frame(width: 68, alignment: .trailing)
-                TextField("请输入分组名称", text: $name)
+                Text(L10n.t("settings.group.col_name", language: language))
+                    .frame(width: 78, alignment: .trailing)
+                TextField(L10n.t("groupbar.name_placeholder", language: language), text: $name)
                     .textFieldStyle(.roundedBorder)
             }
 
             HStack {
-                Text("分组颜色")
-                    .frame(width: 68, alignment: .trailing)
+                Text(L10n.t("settings.group.col_color", language: language))
+                    .frame(width: 78, alignment: .trailing)
                 ColorPicker("", selection: $color, supportsOpacity: false)
                     .labelsHidden()
                 Text("#\(color.toHexString())")
@@ -137,10 +147,10 @@ struct CategoryEditorSheet: View {
 
             HStack {
                 Spacer()
-                Button("取消") {
+                Button(L10n.t("common.cancel", language: language)) {
                     dismiss()
                 }
-                Button("确定") {
+                Button(L10n.t("common.ok", language: language)) {
                     let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty {
                         onSave(trimmed, color.toHexString())

@@ -1,30 +1,84 @@
+import AppKit
 import LabelPlusEngine
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Classic LabelPlusFX 2-column HSplitView layout:
+/// - Top (optional): Non-blocking inline Search & Replace bar (`⌘F`)
 /// - Left: GroupBar + LabelPane Canvas + Scale/Page bar
 /// - Right: VSplitView (Label TreeView + Collapsible Translation Editor)
 /// - Bottom: Optional StatsBar
 struct ContentView: View {
     @ObservedObject var viewModel: WorkspaceViewModel
     @Binding var isEditingComment: Bool
+    var onWorkspaceWindowAttached: (@MainActor (NSWindow) -> Void)? = nil
+    @State private var isDropTargeted: Bool = false
 
     var body: some View {
         VStack(spacing: 0) {
+            if viewModel.isShowingSearchReplace {
+                SearchReplaceBarView(viewModel: viewModel)
+                Divider()
+            }
+
             HSplitView {
                 CanvasWorkspaceView(viewModel: viewModel)
-                    .frame(minWidth: 480, idealWidth: 740, maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(minWidth: 140, idealWidth: 740, maxWidth: .infinity, maxHeight: .infinity)
+                    .background(SplitViewAutosaveAnchor(autosaveName: "LabelPlusMainHSplit"))
 
                 LabelTreePanelView(viewModel: viewModel)
-                    .frame(minWidth: 280, idealWidth: 340, maxWidth: 540, maxHeight: .infinity)
+                    .frame(minWidth: 160, idealWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            if viewModel.showStatsBar {
+            if viewModel.settingsStore.showStatsBar {
                 Divider()
-                StatsBarView(viewModel: viewModel)
+                StatsBarView(viewModel: viewModel, hudState: viewModel.hudState)
             }
         }
+        .overlay {
+            if isDropTargeted {
+                ZStack {
+                    Color.accentColor.opacity(0.12)
+                    VStack(spacing: 8) {
+                        Image(systemName: "arrow.down.doc.fill")
+                            .font(.system(size: 36))
+                            .foregroundStyle(Color.accentColor)
+                        Text("松开以打开翻译文件、图片文件夹或添加图片")
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                        Text("支持 .txt / .json / .bak、图片文件夹以及常见图片格式")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 18)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                    )
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+            handleDroppedProviders(providers)
+        }
+        .background(
+            WindowCloseGuard(
+                isDirty: viewModel.snapshot.isDirty,
+                onWindowAttached: onWorkspaceWindowAttached
+            ) {
+                guard viewModel.confirmDiscardUnsavedChanges(actionDescription: "关闭窗口") else {
+                    return false
+                }
+                if viewModel.snapshot.isDirty {
+                    viewModel.discardChangesAndReset()
+                }
+                return true
+            }
+        )
         .navigationTitle(viewModel.windowTitle)
         .alert("操作失败", isPresented: Binding(
             get: { viewModel.lastErrorMessage != nil },
@@ -35,20 +89,115 @@ struct ContentView: View {
             Text(viewModel.lastErrorMessage ?? "")
         }
         .sheet(isPresented: $isEditingComment) {
-            CommentEditorSheet(initialComment: viewModel.snapshot.comment) { updated in
+            CommentEditorSheet(
+                initialComment: viewModel.snapshot.comment,
+                settingsStore: viewModel.settingsStore
+            ) { updated in
                 viewModel.updateComment(updated)
             }
+        }
+        .sheet(isPresented: $viewModel.isShowingFormatChecker) {
+            FormatCheckerSheet(viewModel: viewModel)
+        }
+        .sheet(item: $viewModel.projectPicturesSheetMode) { mode in
+            ProjectPicturesSheet(mode: mode, viewModel: viewModel)
+        }
+        .sheet(item: $viewModel.activeImageConflict) { conflict in
+            ImageConflictResolutionSheet(
+                conflict: conflict,
+                remainingCount: viewModel.pendingImageConflictCount
+            ) { choice in
+                viewModel.resolveActiveImageConflict(choice)
+            }
+        }
+        .sheet(isPresented: $viewModel.isShowingPictureRemapSheet) {
+            PictureRemapSheet(viewModel: viewModel)
+        }
+        .sheet(isPresented: $viewModel.isShowingEnterProofreadSheet) {
+            EnterProofreadSheet(viewModel: viewModel)
+        }
+        .onAppear {
+            viewModel.performStartupTasksIfNeeded()
+        }
+    }
+
+    private func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
+        let matching = providers.filter {
+            $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+        }
+        guard !matching.isEmpty else { return false }
+
+        let collector = DroppedFileURLCollector(expectedCount: matching.count) { urls in
+            viewModel.handleDroppedFileURLs(urls)
+        }
+        for provider in matching {
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                let resolvedURL = Self.extractFileURL(from: item)
+                Task { @MainActor in
+                    collector.record(resolvedURL)
+                }
+            }
+        }
+        return true
+    }
+
+    private nonisolated static func extractFileURL(from item: NSSecureCoding?) -> URL? {
+        if let url = item as? URL {
+            return url
+        }
+        if let nsURL = item as? NSURL {
+            return nsURL as URL
+        }
+        if let data = item as? Data {
+            if let url = URL(dataRepresentation: data, relativeTo: nil) {
+                return url
+            }
+            if let str = String(data: data, encoding: .utf8) {
+                return URL(string: str.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+        }
+        if let str = item as? String {
+            return URL(string: str.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return nil
+    }
+}
+
+@MainActor
+private final class DroppedFileURLCollector {
+    private var remaining: Int
+    private var urls: [URL] = []
+    private let onComplete: @MainActor ([URL]) -> Void
+
+    init(expectedCount: Int, onComplete: @escaping @MainActor ([URL]) -> Void) {
+        self.remaining = expectedCount
+        self.onComplete = onComplete
+    }
+
+    func record(_ url: URL?) {
+        if let url {
+            urls.append(url)
+        }
+        remaining -= 1
+        if remaining == 0 {
+            onComplete(urls)
         }
     }
 }
 
 private struct CommentEditorSheet: View {
     @State var comment: String
+    @ObservedObject var settingsStore: AppSettingsStore
     let onSave: (String) -> Void
     @Environment(\.dismiss) private var dismiss
 
-    init(initialComment: String, onSave: @escaping (String) -> Void) {
+    init(
+        initialComment: String,
+        settingsStore: AppSettingsStore,
+        onSave: @escaping (String) -> Void
+    ) {
         self._comment = State(initialValue: initialComment)
+        self.settingsStore = settingsStore
         self.onSave = onSave
     }
 
@@ -57,14 +206,26 @@ private struct CommentEditorSheet: View {
             Text("编辑项目注释")
                 .font(.headline)
 
-            MacTextEditor(text: $comment)
-                .frame(width: 400, height: 140)
+            MacTextEditor(
+                text: $comment,
+                targetID: "project-comment-editor",
+                fontSize: settingsStore.editorFontSize,
+                ligatureRules: settingsStore.ligatureRules,
+                quickInputItems: settingsStore.quickInputItems,
+                onAdjustFontSize: { delta in
+                    settingsStore.adjustEditorFontSize(delta: delta)
+                }
+            )
+                .frame(width: 440, height: 160)
                 .overlay(
                     RoundedRectangle(cornerRadius: 4)
                         .strokeBorder(Color.secondary.opacity(0.3), lineWidth: 1)
                 )
 
             HStack {
+                Text("支持 \\ 转义、右键快捷输入与 ⌘ + 滚轮缩放字号")
+                    .font(.caption)
+                    .foregroundStyle(Color.secondary)
                 Spacer()
                 Button("取消") {
                     dismiss()
@@ -77,5 +238,112 @@ private struct CommentEditorSheet: View {
             }
         }
         .padding(20)
+    }
+}
+
+/// Bridges SwiftUI's hosting `NSWindow` to sync `isDocumentEdited` and intercept
+/// window closing when there are unsaved changes without breaking SwiftUI's own delegate.
+private struct WindowCloseGuard: NSViewRepresentable {
+    var isDirty: Bool
+    var onWindowAttached: (@MainActor (NSWindow) -> Void)?
+    var onShouldClose: @MainActor () -> Bool
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onShouldClose: onShouldClose)
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            attach(to: view.window, coordinator: context.coordinator)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.onShouldClose = onShouldClose
+        DispatchQueue.main.async {
+            attach(to: nsView.window, coordinator: context.coordinator)
+        }
+    }
+
+    @MainActor
+    private func attach(to window: NSWindow?, coordinator: Coordinator) {
+        guard let window else { return }
+        if window.frameAutosaveName.isEmpty {
+            window.setFrameAutosaveName("LabelPlusMainWorkspaceWindow")
+        }
+        onWindowAttached?(window)
+        window.isDocumentEdited = isDirty
+        if window.delegate !== coordinator {
+            coordinator.originalDelegate = window.delegate
+            window.delegate = coordinator
+        }
+    }
+
+    final class Coordinator: NSObject, NSWindowDelegate {
+        weak var originalDelegate: NSWindowDelegate?
+        var onShouldClose: @MainActor () -> Bool
+
+        init(onShouldClose: @escaping @MainActor () -> Bool) {
+            self.onShouldClose = onShouldClose
+        }
+
+        func windowShouldClose(_ sender: NSWindow) -> Bool {
+            let allowClose = MainActor.assumeIsolated {
+                onShouldClose()
+            }
+            guard allowClose else { return false }
+            return originalDelegate?.windowShouldClose?(sender) ?? true
+        }
+
+        override func responds(to aSelector: Selector!) -> Bool {
+            if super.responds(to: aSelector) {
+                return true
+            }
+            return originalDelegate?.responds(to: aSelector) ?? false
+        }
+
+        override func forwardingTarget(for aSelector: Selector!) -> Any? {
+            if let original = originalDelegate, original.responds(to: aSelector) {
+                return original
+            }
+            return super.forwardingTarget(for: aSelector)
+        }
+    }
+}
+
+/// Attaches a native AppKit `NSSplitView.autosaveName` to the nearest enclosing `NSSplitView`
+/// so horizontal and vertical divider ratios persist cleanly across launches.
+struct SplitViewAutosaveAnchor: NSViewRepresentable {
+    let autosaveName: String
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            attach(from: view)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async {
+            attach(from: nsView)
+        }
+    }
+
+    @MainActor
+    private func attach(from view: NSView) {
+        var cursor: NSView? = view.superview
+        while let current = cursor {
+            if let splitView = current as? NSSplitView {
+                let targetName = NSSplitView.AutosaveName(autosaveName)
+                if splitView.autosaveName != targetName {
+                    splitView.autosaveName = targetName
+                }
+                return
+            }
+            cursor = current.superview
+        }
     }
 }

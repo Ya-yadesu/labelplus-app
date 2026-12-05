@@ -59,7 +59,7 @@ BINDINGS_DIR="$STAGING_DIR/bindings"
 mkdir -p "$BINDINGS_DIR"
 (
     cd "$ENGINE_DIR"
-    cargo run --bin uniffi-bindgen -- \
+    cargo run --features bindgen-cli --bin uniffi-bindgen -- \
         generate \
         --library "$BINDGEN_LIB" \
         --language swift \

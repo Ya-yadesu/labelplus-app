@@ -1,13 +1,63 @@
 import AppKit
+import Combine
 import LabelPlusEngine
 import SwiftUI
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuObserver: NSObjectProtocol?
+    private var keyMonitor: Any?
+    private var languageChangeCancellable: AnyCancellable?
+    private var menuRefreshScheduled: Bool = false
+    private var digitSequencer = CanvasDigitGroupSequencer()
+    private let workspaceWindows = NSHashTable<NSWindow>.weakObjects()
+    weak var viewModel: WorkspaceViewModel?
+
+    func bind(to viewModel: WorkspaceViewModel) {
+        guard self.viewModel !== viewModel || languageChangeCancellable == nil else {
+            return
+        }
+        self.viewModel = viewModel
+        languageChangeCancellable = viewModel.settingsStore.$appLanguage
+            .dropFirst()
+            .sink { [weak self] _ in
+                self?.scheduleMenuLocalization()
+            }
+        scheduleMenuLocalization()
+    }
+
+    func scheduleMenuLocalization() {
+        guard !menuRefreshScheduled else { return }
+        menuRefreshScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.menuRefreshScheduled = false
+            self.localizeMainMenu()
+        }
+    }
+
+    func registerWorkspaceWindow(_ window: NSWindow) {
+        guard window.identifier?.rawValue != "com_apple_SwiftUI_Settings_window" else { return }
+        if !workspaceWindows.contains(window) {
+            workspaceWindows.add(window)
+        }
+    }
+
+    func isWorkspaceWindow(_ window: NSWindow) -> Bool {
+        guard window.identifier?.rawValue != "com_apple_SwiftUI_Settings_window" else {
+            return false
+        }
+        return workspaceWindows.contains(window)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Ensure keyboard focus and menu bar work even when launched via `swift run`.
+        // Ensure keyboard focus, Dock icon, and menu bar work even when launched via `swift run`.
         NSApplication.shared.setActivationPolicy(.regular)
+        if let iconURL = Bundle.module.url(forResource: "AppIcon", withExtension: "icns")
+            ?? Bundle.module.url(forResource: "AppLogo", withExtension: "png"),
+           let iconImage = NSImage(contentsOf: iconURL) {
+            NSApplication.shared.applicationIconImage = iconImage
+        }
         NSApplication.shared.activate(ignoringOtherApps: true)
 
         DispatchQueue.main.async { [weak self] in
@@ -21,195 +71,247 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             forName: NSMenu.didBeginTrackingNotification,
             object: nil,
             queue: .main
-        ) { [weak self] _ in
-            self?.localizeMainMenu()
+        ) { [weak self] notification in
+            MainActor.assumeIsolated {
+                guard let self,
+                      let trackedMenu = notification.object as? NSMenu,
+                      AppMenuLocalizer.isMenuOwnedByMainMenu(trackedMenu, mainMenu: NSApp.mainMenu) else {
+                    return
+                }
+                self.localizeMainMenu()
+            }
+        }
+
+        // Dispatch canvas-scoped & non-menu shortcuts strictly inside registered workspace windows
+        // when focus is NOT in any text input and no sheet/panel/alert is active.
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self,
+                  let viewModel = self.viewModel,
+                  let window = event.window,
+                  self.isWorkspaceWindow(window),
+                  window === NSApp.keyWindow,
+                  window.sheetParent == nil,
+                  window.attachedSheet == nil,
+                  !(window is NSPanel),
+                  !(window.firstResponder is NSText) else {
+                self?.digitSequencer.reset()
+                return event
+            }
+
+            let store = viewModel.settingsStore
+
+            // 1. Digit group switching (1-9 direct, 0xx multi-digit with timeout) when no modifier is held
+            let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            if flags.isEmpty,
+               let chars = event.charactersIgnoringModifiers,
+               chars.count == 1,
+               let digit = Int(chars),
+               (0...9).contains(digit) {
+                let count = viewModel.snapshot.categories.count
+                if let groupNum = self.digitSequencer.receiveDigit(digit, maxGroupCount: count) {
+                    _ = viewModel.selectCategoryByNumber(groupNum)
+                    return nil
+                }
+                if digit == 0 || !self.digitSequencer.buffer.isEmpty {
+                    return nil
+                }
+                return event
+            } else {
+                self.digitSequencer.reset()
+            }
+
+            // 2. Work mode toggle (when bound to a non-menu shortcut like bare Tab) & canvas page keys
+            let modeBinding = store.binding(for: .modeToggle)
+            if !modeBinding.isSafeForGlobalMenu && modeBinding.matches(event: event) {
+                viewModel.toggleWorkMode()
+                return nil
+            }
+
+            let prevCanvasBinding = store.binding(for: .picPrevCanvas)
+            if prevCanvasBinding.matches(event: event) {
+                viewModel.selectPreviousPage()
+                return nil
+            }
+
+            let nextCanvasBinding = store.binding(for: .picNextCanvas)
+            if nextCanvasBinding.matches(event: event) {
+                viewModel.selectNextPage()
+                return nil
+            }
+
+            return event
+        }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let viewModel else { return .terminateNow }
+        viewModel.persistCurrentFileProgress()
+        return viewModel.confirmDiscardUnsavedChanges(actionDescription: "退出应用")
+            ? .terminateNow
+            : .terminateCancel
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        viewModel?.persistCurrentFileProgress()
+        languageChangeCancellable?.cancel()
+        languageChangeCancellable = nil
+        if let menuObserver {
+            NotificationCenter.default.removeObserver(menuObserver)
+            self.menuObserver = nil
+        }
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
         }
     }
 
     deinit {
+        languageChangeCancellable?.cancel()
         if let menuObserver {
             NotificationCenter.default.removeObserver(menuObserver)
         }
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+        }
     }
 
-    private func localizeMainMenu() {
+    func localizeMainMenu() {
         guard let mainMenu = NSApp.mainMenu else { return }
-        for item in mainMenu.items {
-            localizeMenuItem(item)
-        }
+        let language = viewModel?.settingsStore.appLanguage ?? .system
+        AppMenuLocalizer.localizeMainMenu(mainMenu, language: language)
     }
+}
 
-    private func localizeMenuItem(_ item: NSMenuItem) {
-        if let mapped = Self.menuTitleMap[item.title] {
-            item.title = mapped
-        } else if item.title.hasPrefix("About ") {
-            item.title = "关于 LabelPlus"
-        } else if item.title.hasPrefix("Hide ") && item.title != "Hide Others" {
-            item.title = "隐藏 LabelPlus"
-        } else if item.title.hasPrefix("Quit ") {
-            item.title = "退出 LabelPlus"
-        } else if item.title.hasSuffix(" Help") {
-            item.title = "LabelPlus 帮助"
-        }
-
-        if let submenu = item.submenu {
-            if let mapped = Self.menuTitleMap[submenu.title] {
-                submenu.title = mapped
-            }
-            for subItem in submenu.items {
-                localizeMenuItem(subItem)
-            }
-        }
+private extension View {
+    @ViewBuilder
+    func configuredShortcut(_ binding: KeyBinding) -> some View {
+        let pair = binding.swiftUIShortcut
+        self.keyboardShortcut(pair.key, modifiers: pair.modifiers)
     }
-
-    private static let menuTitleMap: [String: String] = [
-        // Top-level menus
-        "LabelPlusApp": "LabelPlus",
-        "File": "文件",
-        "Edit": "编辑",
-        "View": "显示",
-        "Window": "窗口",
-        "Help": "帮助",
-
-        // App menu
-        "Settings…": "设置…",
-        "Preferences…": "偏好设置…",
-        "Services": "服务",
-        "Hide Others": "隐藏其他",
-        "Show All": "全部显示",
-
-        // File menu
-        "Close": "关闭窗口",
-        "Close Window": "关闭窗口",
-        "Close All": "全部关闭",
-        "Revert to Saved": "复原到已存储版本",
-        "Page Setup…": "页面设置…",
-        "Print…": "打印…",
-
-        // Edit menu
-        "Undo": "撤销",
-        "Redo": "重做",
-        "Cut": "剪切",
-        "Copy": "复制",
-        "Paste": "粘贴",
-        "Paste and Match Style": "粘贴并匹配样式",
-        "Delete": "删除",
-        "Select All": "全选",
-        "Find": "查找",
-        "Find…": "查找…",
-        "Find and Replace…": "查找和替换…",
-        "Find Next": "查找下一个",
-        "Find Previous": "查找上一个",
-        "Use Selection for Find": "使用所选内容查找",
-        "Jump to Selection": "跳到所选内容",
-        "Spelling and Grammar": "拼写和语法",
-        "Show Spelling and Grammar": "显示拼写和语法",
-        "Check Document Now": "立即检查文稿",
-        "Check Spelling While Typing": "键入时检查拼写",
-        "Check Grammar With Spelling": "检查拼写和语法",
-        "Correct Spelling Automatically": "自动纠正拼写",
-        "Substitutions": "替换",
-        "Show Substitutions": "显示替换",
-        "Smart Copy/Paste": "智能拷贝/粘贴",
-        "Smart Quotes": "智能引号",
-        "Smart Dashes": "智能破折号",
-        "Smart Links": "智能链接",
-        "Data Detectors": "数据检测器",
-        "Text Replacement": "文本替换",
-        "Transformations": "转换",
-        "Make Upper Case": "变为大写",
-        "Make Lower Case": "变为小写",
-        "Capitalize": "首字母大写",
-        "Speech": "语音",
-        "Start Speaking": "开始朗读",
-        "Stop Speaking": "停止朗读",
-        "Start Dictation…": "开始听写…",
-        "AutoFill": "自动填充",
-        "Writing Tools": "写作工具",
-        "Emoji & Symbols": "表情与符号",
-
-        // View menu
-        "Show Toolbar": "显示工具栏",
-        "Hide Toolbar": "隐藏工具栏",
-        "Customize Toolbar…": "自定工具栏…",
-        "Show Sidebar": "显示边栏",
-        "Hide Sidebar": "隐藏边栏",
-        "Show Tab Bar": "显示标签页栏",
-        "Hide Tab Bar": "隐藏标签页栏",
-        "Show All Tabs": "显示所有标签页",
-        "Enter Full Screen": "进入全屏幕",
-        "Exit Full Screen": "退出全屏幕",
-
-        // Window menu
-        "Minimize": "最小化",
-        "Zoom": "缩放",
-        "Fill": "填充",
-        "Center": "居中",
-        "Move & Resize": "移动与调整大小",
-        "Full Screen Tile": "全屏平铺",
-        "Move Window to Left Side of Screen": "将窗口移到屏幕左侧",
-        "Move Window to Right Side of Screen": "将窗口移到屏幕右侧",
-        "Tile Window to Left of Screen": "将窗口拼贴到屏幕左侧",
-        "Tile Window to Right of Screen": "将窗口拼贴到屏幕右侧",
-        "Replace Tiled Window": "替换平铺窗口",
-        "Remove Window from Set": "从组合中移除窗口",
-        "Cycle Through Windows": "循环切换窗口",
-        "Show Progress Window": "显示进度窗口",
-        "Bring All to Front": "前置全部窗口",
-    ]
 }
 
 @main
 struct LabelPlusApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var viewModel = WorkspaceViewModel()
+    @StateObject private var settingsStore: AppSettingsStore
+    @StateObject private var viewModel: WorkspaceViewModel
     @State private var isEditingComment = false
 
+    init() {
+        let store = AppSettingsStore()
+        // Sync persisted language into AppleLanguages before AppKit creates menus & panels
+        store.appLanguage.applyToAppleLanguages()
+        _settingsStore = StateObject(wrappedValue: store)
+        _viewModel = StateObject(wrappedValue: WorkspaceViewModel(settingsStore: store))
+    }
+
     var body: some Scene {
-        WindowGroup {
-            ContentView(viewModel: viewModel, isEditingComment: $isEditingComment)
+        Window("LabelPlus", id: "main-workspace") {
+            ContentView(
+                viewModel: viewModel,
+                isEditingComment: $isEditingComment,
+                onWorkspaceWindowAttached: { window in
+                    appDelegate.registerWorkspaceWindow(window)
+                }
+            )
                 .frame(minWidth: 880, minHeight: 580)
+                .onAppear {
+                    appDelegate.bind(to: viewModel)
+                }
+                .onChange(of: settingsStore.appLanguage) { _ in
+                    appDelegate.scheduleMenuLocalization()
+                }
         }
         .defaultSize(width: 1180, height: 760)
         .commands {
-            // 文件菜单（对齐旧版 LabelPlusFX）
+            // 应用菜单「检查更新…」
+            CommandGroup(after: .appInfo) {
+                Button(settingsStore.t("menu.check_update")) {
+                    Task {
+                        await viewModel.checkForUpdates(userInitiated: true)
+                    }
+                }
+                .disabled(viewModel.isCheckingUpdates)
+            }
+
+            // 文件菜单（以图片目录与翻译文件为核心，自动按文件所在目录加载图片）
             CommandGroup(replacing: .newItem) {
-                Button("新建翻译") {
-                    viewModel.newDocument()
+                Button(settingsStore.t("menu.new")) {
+                    viewModel.presentNewTranslationPanel()
                 }
                 .keyboardShortcut("n", modifiers: .command)
 
-                Button("打开翻译…") {
+                Button(settingsStore.t("menu.open")) {
                     viewModel.openDocumentPanel()
                 }
                 .keyboardShortcut("o", modifiers: .command)
 
-                Button("选择图片文件夹…") {
-                    viewModel.chooseImagesFolderPanel()
+                Menu(settingsStore.t("menu.recent")) {
+                    if settingsStore.recentFiles.isEmpty {
+                        Button(settingsStore.t("menu.recent.empty")) {}
+                            .disabled(true)
+                    } else {
+                        ForEach(settingsStore.recentFiles) { entry in
+                            Button(entry.displayName) {
+                                viewModel.openRecentFile(entry)
+                            }
+                        }
+                        Divider()
+                        Button(settingsStore.t("menu.recent.clear")) {
+                            settingsStore.clearRecentFiles()
+                        }
+                    }
                 }
 
                 Divider()
 
-                Button("保存") {
+                Button(settingsStore.t("menu.save")) {
                     viewModel.saveDocument()
                 }
                 .keyboardShortcut("s", modifiers: .command)
 
-                Button("另存为 LP 文件…") {
-                    viewModel.saveDocumentAs(format: .lpText)
+                Button(settingsStore.t("menu.save_as")) {
+                    viewModel.saveDocumentAs(
+                        format: viewModel.currentFileURL != nil
+                            ? viewModel.snapshot.sourceFormat
+                            : settingsStore.defaultSaveFormat.engineFormat,
+                        useExportTemplate: false
+                    )
                 }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
+
+                Divider()
+
+                Button(settingsStore.t("menu.recover_backup")) {
+                    viewModel.recoverFromBackupPanel()
+                }
             }
 
             // 编辑菜单
             CommandGroup(replacing: .undoRedo) {
-                Button(viewModel.localizedUndoDescription.map { "撤销（\($0)）" } ?? "撤销") {
+                Button(
+                    viewModel.localizedUndoDescription.map {
+                        L10n.formatParen(
+                            settingsStore.t("menu.edit.undo"),
+                            detail: $0,
+                            language: settingsStore.appLanguage
+                        )
+                    } ?? settingsStore.t("menu.edit.undo")
+                ) {
                     viewModel.undo()
                 }
                 .keyboardShortcut("z", modifiers: .command)
                 .disabled(!viewModel.snapshot.canUndo)
 
-                Button(viewModel.localizedRedoDescription.map { "重做（\($0)）" } ?? "重做") {
+                Button(
+                    viewModel.localizedRedoDescription.map {
+                        L10n.formatParen(
+                            settingsStore.t("menu.edit.redo"),
+                            detail: $0,
+                            language: settingsStore.appLanguage
+                        )
+                    } ?? settingsStore.t("menu.edit.redo")
+                ) {
                     viewModel.redo()
                 }
                 .keyboardShortcut("z", modifiers: [.command, .shift])
@@ -217,86 +319,269 @@ struct LabelPlusApp: App {
 
                 Divider()
 
-                Button("编辑注释…") {
+                Button(settingsStore.t("menu.edit.project_pics")) {
+                    viewModel.presentEditProjectPicturesPanel()
+                }
+                .disabled(viewModel.currentFileURL == nil && viewModel.imagesDirectoryURL == nil)
+
+                Button(settingsStore.t("menu.edit.add_external_pics")) {
+                    viewModel.addExternalPicturesPanel()
+                }
+                .disabled(viewModel.currentFileURL == nil && viewModel.imagesDirectoryURL == nil)
+
+                Button(settingsStore.t("menu.edit.remap_pics")) {
+                    viewModel.presentPictureRemapSheet()
+                }
+                .disabled(viewModel.snapshot.pages.isEmpty || viewModel.imagesDirectoryURL == nil)
+
+                Button(settingsStore.t("menu.edit.comment")) {
                     isEditingComment = true
                 }
 
-                Button("删除当前标号") {
+                Button(settingsStore.t("menu.edit.toggle_mark")) {
+                    viewModel.toggleMarkOnSelectedLabel()
+                }
+                .configuredShortcut(settingsStore.binding(for: .labelMarkToggle))
+                .disabled(viewModel.currentLabel == nil)
+
+                Divider()
+
+                Button(settingsStore.t("menu.edit.move_index_prev")) {
+                    viewModel.moveSelectedLabelIndex(delta: -1)
+                }
+                .configuredShortcut(settingsStore.binding(for: .labelIndexPrev))
+                .disabled((viewModel.selectedLabelIndex ?? 0) <= 0)
+
+                Button(settingsStore.t("menu.edit.move_index_next")) {
+                    viewModel.moveSelectedLabelIndex(delta: 1)
+                }
+                .configuredShortcut(settingsStore.binding(for: .labelIndexNext))
+                .disabled(
+                    viewModel.currentPage == nil
+                        || (viewModel.selectedLabelIndex ?? .max) >= (viewModel.currentPage?.labels.count ?? 0) - 1
+                )
+
+                Button(settingsStore.t("menu.edit.cycle_group_prev")) {
+                    viewModel.cycleSelectedLabelCategory(delta: -1)
+                }
+                .configuredShortcut(settingsStore.binding(for: .labelGroupPrev))
+                .disabled(viewModel.snapshot.categories.count <= 1)
+
+                Button(settingsStore.t("menu.edit.cycle_group_next")) {
+                    viewModel.cycleSelectedLabelCategory(delta: 1)
+                }
+                .configuredShortcut(settingsStore.binding(for: .labelGroupNext))
+                .disabled(viewModel.snapshot.categories.count <= 1)
+
+                Divider()
+
+                Button(settingsStore.t("menu.edit.delete_label")) {
                     viewModel.removeSelectedLabel()
                 }
                 .disabled(viewModel.currentLabel == nil)
 
-                Button("移除当前页面") {
+                Button(settingsStore.t("menu.edit.remove_page")) {
                     viewModel.removeSelectedPage()
                 }
                 .disabled(viewModel.currentPage == nil)
             }
 
+            // 替换系统默认查找子菜单，使 ⌘F 直接唤起全项目查找与替换栏
+            CommandGroup(replacing: .textEditing) {
+                Button(settingsStore.t("menu.edit.find_replace")) {
+                    viewModel.openSearchReplaceBar()
+                }
+                .keyboardShortcut("f", modifiers: .command)
+
+                Button(settingsStore.t("snr.find_next")) {
+                    viewModel.findNextSearchMatch()
+                }
+                .keyboardShortcut("g", modifiers: .command)
+                .disabled(viewModel.searchMatches.isEmpty)
+
+                Button(settingsStore.t("snr.find_prev")) {
+                    viewModel.findPreviousSearchMatch()
+                }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .disabled(viewModel.searchMatches.isEmpty)
+            }
+
             // 导出菜单
-            CommandMenu("导出") {
-                Button("导出为 LP 文件 (.txt)…") {
+            CommandMenu(settingsStore.t("menu.export")) {
+                Button(settingsStore.t("menu.export.lp")) {
                     viewModel.saveDocumentAs(format: .lpText)
                 }
                 .keyboardShortcut("e", modifiers: .command)
 
-                Button("导出为 MEO 文件 (.json)…") {
+                Button(settingsStore.t("menu.export.lp_page")) {
+                    viewModel.exportCurrentPageAsLP()
+                }
+                .configuredShortcut(settingsStore.binding(for: .exportCurrentPageLP))
+                .disabled(viewModel.currentPage == nil)
+
+                Divider()
+
+                Button(settingsStore.t("menu.export.meo")) {
                     viewModel.saveDocumentAs(format: .meoJson)
                 }
 
-                Button("导出为 SDK JSON (.json)…") {
+                Button(settingsStore.t("menu.export.sdk")) {
                     viewModel.saveDocumentAs(format: .sdkJson)
                 }
             }
 
             // 导航与工具菜单（对齐旧版快捷键）
-            CommandMenu("工具") {
-                Button("切换工作模式（当前：\(viewModel.workMode.rawValue)）") {
-                    viewModel.toggleWorkMode()
-                }
-                .keyboardShortcut(.tab, modifiers: [])
+            CommandMenu(settingsStore.t("menu.tools")) {
+                let workModeTitle = L10n.formatParen(
+                    settingsStore.t("menu.tools.toggle_work_mode"),
+                    detail: viewModel.workMode.localizedName(for: settingsStore.appLanguage),
+                    language: settingsStore.appLanguage
+                )
+                let viewModeTitle = L10n.formatParen(
+                    settingsStore.t("menu.tools.toggle_view_mode"),
+                    detail: viewModel.viewMode.localizedName(for: settingsStore.appLanguage),
+                    language: settingsStore.appLanguage
+                )
 
-                Button("切换浏览模式（当前：\(viewModel.viewMode.rawValue)）") {
+                if settingsStore.binding(for: .modeToggle).isSafeForGlobalMenu {
+                    Button(workModeTitle) {
+                        viewModel.toggleWorkMode()
+                    }
+                    .configuredShortcut(settingsStore.binding(for: .modeToggle))
+                } else {
+                    Button(workModeTitle) {
+                        viewModel.toggleWorkMode()
+                    }
+                    .configuredShortcut(ShortcutActionID.modeToggleFallbackBinding)
+                }
+
+                Button(viewModeTitle) {
                     viewModel.toggleViewMode()
                 }
 
                 Divider()
 
-                Button("上一条标号") {
+                Button(settingsStore.t("menu.tools.cht2zh")) {
+                    Task {
+                        await viewModel.convertAllTranslations(direction: .toSimplified)
+                    }
+                }
+                .disabled(viewModel.isConvertingScript || viewModel.snapshot.pages.isEmpty)
+
+                Button(settingsStore.t("menu.tools.zh2cht")) {
+                    Task {
+                        await viewModel.convertAllTranslations(direction: .toTraditional)
+                    }
+                }
+                .disabled(viewModel.isConvertingScript || viewModel.snapshot.pages.isEmpty)
+
+                Button(settingsStore.t("menu.tools.format_check")) {
+                    viewModel.runManualFormatCheck()
+                }
+                .disabled(viewModel.snapshot.pages.isEmpty)
+
+                Divider()
+
+                // 双文件审阅校对操作与高频快捷键
+                if viewModel.reviewMode == .translation {
+                    Button(settingsStore.t("menu.review.enter")) {
+                        viewModel.isShowingEnterProofreadSheet = true
+                    }
+                } else {
+                    if viewModel.reviewMode == .proofreadDual {
+                        Button(settingsStore.t("menu.review.hide_ref")) {
+                            viewModel.switchProofreadViewToSingleColumn()
+                        }
+                    } else {
+                        Button(settingsStore.t("menu.review.resume_dual")) {
+                            viewModel.resumeDualProofreadMode()
+                        }
+                    }
+
+                    Button(settingsStore.t("menu.review.toggle_done")) {
+                        viewModel.toggleReviewCompletedOnSelectedLabel()
+                    }
+                    .keyboardShortcut(.return, modifiers: [.command, .option])
+                    .disabled(viewModel.currentLabel == nil)
+
+                    Button(settingsStore.t("menu.review.prev_diff")) {
+                        viewModel.jumpToPreviousDiffEntry()
+                    }
+                    .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                    .disabled(viewModel.reviewMode != .proofreadDual)
+
+                    Button(settingsStore.t("menu.review.next_diff")) {
+                        viewModel.jumpToNextDiffEntry()
+                    }
+                    .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                    .disabled(viewModel.reviewMode != .proofreadDual)
+
+                    Button(settingsStore.t("menu.review.revert_ref")) {
+                        viewModel.revertSelectedLabelToReference()
+                    }
+                    .keyboardShortcut("r", modifiers: [.control, .option])
+                    .disabled(
+                        viewModel.reviewMode != .proofreadDual
+                            || viewModel.currentSelectedDiffEntry?.textChanged != true
+                            || viewModel.currentSelectedDiffEntry?.referenceIndex == nil
+                    )
+
+                    Button(settingsStore.t("menu.review.exit")) {
+                        viewModel.exitProofreadMode()
+                    }
+                }
+
+                Divider()
+
+                Button(settingsStore.t("menu.tools.prev_label")) {
                     viewModel.selectPreviousLabel(crossPage: false)
                 }
-                .keyboardShortcut(.upArrow, modifiers: .command)
+                .configuredShortcut(settingsStore.binding(for: .labelPrev))
 
-                Button("下一条标号") {
+                Button(settingsStore.t("menu.tools.next_label")) {
                     viewModel.selectNextLabel(crossPage: false)
                 }
-                .keyboardShortcut(.downArrow, modifiers: .command)
+                .configuredShortcut(settingsStore.binding(for: .labelNext))
 
-                Button("跨页下一条标号") {
-                    viewModel.selectNextLabel(crossPage: true)
+                Button(
+                    viewModel.reviewMode == .proofreadDual
+                        ? settingsStore.t("menu.review.confirm_next")
+                        : settingsStore.t("menu.tools.next_label_cross")
+                ) {
+                    if viewModel.reviewMode == .proofreadDual {
+                        viewModel.confirmAndJumpToNextUnreviewed()
+                    } else {
+                        viewModel.selectNextLabel(crossPage: true)
+                    }
                 }
-                .keyboardShortcut(.return, modifiers: .command)
+                .configuredShortcut(settingsStore.binding(for: .labelNextCross))
 
-                Button("跨页上一条标号") {
+                Button(settingsStore.t("menu.tools.prev_label_cross")) {
                     viewModel.selectPreviousLabel(crossPage: true)
                 }
-                .keyboardShortcut(.return, modifiers: [.command, .shift])
+                .configuredShortcut(settingsStore.binding(for: .labelPrevCross))
 
                 Divider()
 
-                Button("上一张图片") {
+                Button(settingsStore.t("menu.tools.prev_pic")) {
                     viewModel.selectPreviousPage()
                 }
-                .keyboardShortcut(.leftArrow, modifiers: .command)
+                .configuredShortcut(settingsStore.binding(for: .picPrevArrow))
 
-                Button("下一张图片") {
+                Button(settingsStore.t("menu.tools.next_pic")) {
                     viewModel.selectNextPage()
                 }
-                .keyboardShortcut(.rightArrow, modifiers: .command)
+                .configuredShortcut(settingsStore.binding(for: .picNextArrow))
 
                 Divider()
 
-                Toggle("显示状态栏", isOn: $viewModel.showStatsBar)
+                Toggle(settingsStore.t("menu.tools.stats_bar"), isOn: $settingsStore.showStatsBar)
             }
+        }
+
+        // macOS 原生应用菜单「LabelPlus -> 设置… (⌘,)」
+        Settings {
+            SettingsView(settingsStore: settingsStore, viewModel: viewModel)
         }
     }
 }

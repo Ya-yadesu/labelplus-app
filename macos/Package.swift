@@ -1,5 +1,11 @@
 // swift-tools-version: 5.10
+import Foundation
 import PackageDescription
+
+let infoPlistPath = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent()
+    .appendingPathComponent("Sources/LabelPlusApp/Info.plist")
+    .path
 
 let package = Package(
     name: "LabelPlusMacOS",
@@ -23,13 +29,25 @@ let package = Package(
                 .product(name: "LabelPlusEngine", package: "LabelPlusEngine"),
             ],
             path: "Sources/LabelPlusApp",
+            exclude: [
+                "Info.plist",
+            ],
             resources: [
                 .process("Resources"),
+            ],
+            linkerSettings: [
+                .unsafeFlags([
+                    "-Xlinker", "-sectcreate",
+                    "-Xlinker", "__TEXT",
+                    "-Xlinker", "__info_plist",
+                    "-Xlinker", infoPlistPath,
+                ]),
             ]
         ),
         .testTarget(
             name: "LabelPlusAppTests",
             dependencies: [
+                "LabelPlusApp",
                 .product(name: "LabelPlusEngine", package: "LabelPlusEngine"),
             ],
             path: "Tests/LabelPlusAppTests"
