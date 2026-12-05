@@ -11,6 +11,11 @@ struct EnterProofreadSheet: View {
 
     @ObservedObject var viewModel: WorkspaceViewModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var palette: ThemePalette {
+        viewModel.settingsStore.uiTheme.palette(for: colorScheme)
+    }
 
     @State private var step: SheetStep = .chooseEntry
     @State private var selectedReferenceURL: URL?
@@ -53,26 +58,22 @@ struct EnterProofreadSheet: View {
         }
         .padding(20)
         .frame(width: 560)
+        .background(palette.panelBackground)
     }
 
     // MARK: - Step 1: Entry Options
 
     private var chooseEntryView: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
-                Image(systemName: "doc.on.doc.fill")
-                    .font(.title2)
-                    .foregroundStyle(Color.accentColor)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("进入双文件审阅校对模式")
-                        .font(.headline)
-                    Text("原翻译稿将锁定为只读参照，一切编辑、保存与自动备份仅作用于校对稿。")
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
-                }
-            }
+        let p = palette
+        return VStack(alignment: .leading, spacing: 16) {
+            ThemeSheetHeader(
+                icon: "doc.on.doc.fill",
+                tint: .accentColor,
+                title: "进入双文件审阅校对模式",
+                subtitle: "原翻译稿将锁定为只读参照，一切编辑、保存与自动备份仅作用于校对稿。"
+            )
 
-            Divider()
+            p.horizontalHairline
 
             VStack(spacing: 10) {
                 if let savedRef = viewModel.savedReviewReferenceURLForCurrentFile {
@@ -150,21 +151,16 @@ struct EnterProofreadSheet: View {
     // MARK: - Step 2: Manual Dual-File Picker (Translation + Proofread)
 
     private var pickDualFilesView: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
-                Image(systemName: "arrow.left.arrow.right.square.fill")
-                    .font(.title2)
-                    .foregroundStyle(Color.purple)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("选择翻译文件与校对文件")
-                        .font(.headline)
-                    Text("请分别指定只读参照的原翻译稿与可编辑的校对稿，确认后进入双文件校对模式。")
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
-                }
-            }
+        let p = palette
+        return VStack(alignment: .leading, spacing: 16) {
+            ThemeSheetHeader(
+                icon: "arrow.left.arrow.right.square.fill",
+                tint: .purple,
+                title: "选择翻译文件与校对文件",
+                subtitle: "请分别指定只读参照的原翻译稿与可编辑的校对稿，确认后进入双文件校对模式。"
+            )
 
-            Divider()
+            p.horizontalHairline
 
             VStack(spacing: 10) {
                 fileSelectionCard(
@@ -374,14 +370,14 @@ struct EnterProofreadSheet: View {
         }
         .padding(12)
         .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(Color(nsColor: .controlBackgroundColor))
+            RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous)
+                .fill(palette.cardBackground)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 8)
+            RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous)
                 .strokeBorder(
-                    selectedURL != nil ? badgeColor.opacity(0.4) : Color.secondary.opacity(0.22),
-                    lineWidth: 1
+                    selectedURL != nil ? badgeColor.opacity(0.45) : palette.hairline,
+                    lineWidth: selectedURL != nil ? 1.1 : 0.8
                 )
         )
     }
@@ -396,7 +392,8 @@ struct EnterProofreadSheet: View {
         isDisabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
-        HStack(spacing: 12) {
+        let p = palette
+        return HStack(spacing: 12) {
             Image(systemName: icon)
                 .font(.title2)
                 .foregroundStyle(isDisabled ? Color.secondary : tint)
@@ -429,13 +426,13 @@ struct EnterProofreadSheet: View {
         .padding(12)
         .opacity(isDisabled ? 0.65 : 1.0)
         .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(isProminent && !isDisabled ? tint.opacity(0.08) : Color(nsColor: .controlBackgroundColor))
+            RoundedRectangle(cornerRadius: p.cardCornerRadius, style: .continuous)
+                .fill(isProminent && !isDisabled ? tint.opacity(0.10) : p.cardBackground)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 8)
+            RoundedRectangle(cornerRadius: p.cardCornerRadius, style: .continuous)
                 .strokeBorder(
-                    isProminent && !isDisabled ? tint.opacity(0.45) : Color.secondary.opacity(0.22),
+                    isProminent && !isDisabled ? tint.opacity(0.48) : p.hairline,
                     lineWidth: 1
                 )
         )

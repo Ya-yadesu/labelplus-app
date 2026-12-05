@@ -188,6 +188,7 @@ final class WorkspaceViewModel: ObservableObject {
         // so editing ligature rules, quick inputs, presets, or recent progress never redraws the workspace.
         self.settingsCancellable = Publishers.MergeMany(
             store.$appLanguage.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            store.$uiTheme.dropFirst().map { _ in () }.eraseToAnyPublisher(),
             store.$showStatsBar.dropFirst().map { _ in () }.eraseToAnyPublisher(),
             store.$shortcuts.dropFirst().map { _ in () }.eraseToAnyPublisher(),
             store.$defaultSaveFormat.dropFirst().map { _ in () }.eraseToAnyPublisher()
@@ -642,10 +643,8 @@ final class WorkspaceViewModel: ObservableObject {
             return
         }
         if crossPage {
-            guard !snapshot.pages.isEmpty else { return }
-            let current = selectedPageIndex ?? 0
-            let target = (current + 1) % snapshot.pages.count
-            selectPage(target, preferredLabelIndex: 0)
+            guard let current = selectedPageIndex, current + 1 < snapshot.pages.count else { return }
+            selectPage(current + 1)
         } else if !page.labels.isEmpty {
             selectedLabelIndex = 0
             if let label = currentLabel {

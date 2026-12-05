@@ -8,7 +8,13 @@ import SwiftUI
 struct LabelTreePanelView: View {
     @ObservedObject var viewModel: WorkspaceViewModel
     @ObservedObject var settingsStore: AppSettingsStore
+    @Environment(\.colorScheme) private var colorScheme
     @State private var expandedGroups: Set<UInt32> = Set(0..<32)
+    @State private var hoveredLabelIndex: Int?
+
+    private var palette: ThemePalette {
+        settingsStore.uiTheme.palette(for: colorScheme)
+    }
 
     init(viewModel: WorkspaceViewModel) {
         self.viewModel = viewModel
@@ -32,7 +38,8 @@ struct LabelTreePanelView: View {
     // MARK: - Upper Tree Section
 
     private var treeSection: some View {
-        VStack(spacing: 0) {
+        let p = palette
+        return VStack(spacing: 0) {
             // Top bar: [WorkMode] [Category Picker] [Review 3-state button] Spacer [ViewMode]
             GeometryReader { barGeo in
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -40,13 +47,25 @@ struct LabelTreePanelView: View {
                         Button {
                             viewModel.toggleWorkMode()
                         } label: {
-                            Text(viewModel.workMode.localizedName(for: settingsStore.appLanguage))
-                                .font(.system(size: 12, weight: .medium))
-                                .frame(minWidth: 52)
+                            HStack(spacing: 4) {
+                                Image(systemName: viewModel.workMode == .label ? "mappin.circle.fill" : "keyboard")
+                                    .font(.system(size: 10.5))
+                                Text(viewModel.workMode.localizedName(for: settingsStore.appLanguage))
+                                    .font(.system(size: 11.5, weight: .semibold))
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: p.chipCornerRadius, style: .continuous)
+                                    .fill((viewModel.workMode == .label ? Color.accentColor : Color.orange).opacity(p.isDark ? 0.24 : 0.14))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: p.chipCornerRadius, style: .continuous)
+                                    .strokeBorder((viewModel.workMode == .label ? Color.accentColor : Color.orange).opacity(0.45), lineWidth: 0.85)
+                            )
+                            .foregroundStyle(viewModel.workMode == .label ? Color.accentColor : Color.orange)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .tint(viewModel.workMode == .label ? .accentColor : .orange)
+                        .buttonStyle(.plain)
                         .help(
                             settingsStore.f(
                                 "panel.toggle_work_mode_help",
@@ -77,22 +96,36 @@ struct LabelTreePanelView: View {
                         Button {
                             viewModel.toggleViewMode()
                         } label: {
-                            Text(viewModel.viewMode.localizedName(for: settingsStore.appLanguage))
-                                .font(.system(size: 12))
+                            HStack(spacing: 4) {
+                                Image(systemName: viewModel.viewMode == .index ? "list.number" : "folder")
+                                    .font(.system(size: 10.5))
+                                Text(viewModel.viewMode.localizedName(for: settingsStore.appLanguage))
+                                    .font(.system(size: 11.5, weight: .medium))
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: p.chipCornerRadius, style: .continuous)
+                                    .fill(p.controlTrayFill)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: p.chipCornerRadius, style: .continuous)
+                                    .strokeBorder(p.controlTrayStroke, lineWidth: 0.75)
+                            )
+                            .foregroundStyle(Color.primary.opacity(0.88))
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .buttonStyle(.plain)
                         .help(settingsStore.t("panel.toggle_view_mode_help"))
                     }
-                    .padding(.horizontal, 8)
-                    .frame(minWidth: barGeo.size.width, minHeight: 34)
+                    .padding(.horizontal, 9)
+                    .frame(minWidth: barGeo.size.width, minHeight: 36)
                 }
             }
-            .frame(height: 34)
-            .background(Color(nsColor: .windowBackgroundColor))
+            .frame(height: 36)
+            .background(p.toolbarSurface)
 
             if viewModel.reviewMode == .proofreadSingleHidden {
-                Divider()
+                p.horizontalHairline
                 HStack(spacing: 6) {
                     Image(systemName: "eye.slash")
                         .font(.caption)
@@ -109,51 +142,59 @@ struct LabelTreePanelView: View {
                     .controlSize(.mini)
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(Color.orange.opacity(0.12))
+                .padding(.vertical, 5)
+                .background(Color.orange.opacity(0.11))
             }
 
             if viewModel.reviewMode == .proofreadDual {
-                Divider()
+                p.horizontalHairline
                 reviewFilterAndStatsBar
             }
 
-            Divider()
+            p.horizontalHairline
 
             // Page root header
             if let page = viewModel.currentPage {
                 HStack(spacing: 6) {
                     Image(systemName: "doc.richtext")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.secondary)
                     Text(page.name)
                         .font(.system(size: 12, weight: .semibold))
                         .lineLimit(1)
                     Spacer()
                     Text(settingsStore.f("panel.label_count", page.labels.count))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(Color.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule()
+                                .fill(p.controlTrayFill)
+                        )
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
+                .padding(.vertical, 6)
+                .background(p.subHeaderFill)
 
-                Divider()
+                p.horizontalHairline
 
                 if viewModel.reviewMode == .proofreadDual {
-                    reviewDualList(page: page)
+                    reviewDualList(page: page, palette: p)
                 } else if viewModel.viewMode == .index {
-                    indexModeList(page: page)
+                    indexModeList(page: page, palette: p)
                 } else {
-                    groupModeTree(page: page)
+                    groupModeTree(page: page, palette: p)
                 }
             } else {
                 Spacer()
                 Text(settingsStore.t("panel.no_pages"))
-                    .foregroundStyle(.secondary)
+                    .font(.caption)
+                    .foregroundStyle(Color.secondary)
                 Spacer()
             }
         }
+        .background(p.panelBackground)
     }
 
     @ViewBuilder
@@ -287,84 +328,110 @@ struct LabelTreePanelView: View {
         .background(Color.purple.opacity(0.06))
     }
 
-    private func reviewDualList(page: PageSnapshot) -> some View {
+    private func reviewDualList(page: PageSnapshot, palette p: ThemePalette) -> some View {
         let entries = filteredReviewEntries(for: page)
-        return List {
-            if entries.isEmpty {
-                Text("当前筛选条件下无标号")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.vertical, 20)
-            } else {
-                ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
-                    if let candIdx = entry.candidateIndex.map(Int.init),
-                       candIdx < page.labels.count {
-                        let label = page.labels[candIdx]
-                        let isSelected = viewModel.selectedLabelIndex == candIdx && viewModel.selectedDeletedReferenceEntry == nil
-                        let isDone = viewModel.isLabelReviewCompleted(runtimeID: label.runtimeId)
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 3) {
+                    if entries.isEmpty {
+                        Text("当前筛选条件下无标号")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.vertical, 24)
+                    } else {
+                        ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+                            if let candIdx = entry.candidateIndex.map(Int.init),
+                               candIdx < page.labels.count {
+                                let label = page.labels[candIdx]
+                                let isSelected = viewModel.selectedLabelIndex == candIdx && viewModel.selectedDeletedReferenceEntry == nil
+                                let isHovered = hoveredLabelIndex == candIdx
+                                let isDone = viewModel.isLabelReviewCompleted(runtimeID: label.runtimeId)
 
-                        HStack(spacing: 6) {
-                            Button {
-                                viewModel.toggleReviewCompleted(runtimeID: label.runtimeId)
-                            } label: {
-                                Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(isDone ? Color.green : Color.secondary)
+                                HStack(spacing: 6) {
+                                    Button {
+                                        viewModel.toggleReviewCompleted(runtimeID: label.runtimeId)
+                                    } label: {
+                                        Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
+                                            .font(.system(size: 13.5))
+                                            .foregroundStyle(isDone ? Color.green : Color.secondary.opacity(0.75))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(isDone ? "取消校对完成" : "标记为校对完成 ✓")
+
+                                    labelRow(pageName: page.name, index: candIdx, label: label, totalCount: page.labels.count, palette: p, isSelected: isSelected)
+
+                                    reviewStatusMiniBadge(for: entry)
+                                }
+                                .padding(.vertical, p.rowVerticalPadding)
+                                .padding(.horizontal, 8)
+                                .background(
+                                    RoundedRectangle(cornerRadius: p.rowCornerRadius, style: .continuous)
+                                        .fill(isSelected ? p.rowSelectedFill : (isHovered ? p.rowHoverFill : Color.clear))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: p.rowCornerRadius, style: .continuous)
+                                        .strokeBorder(isSelected ? p.rowSelectedStroke : Color.clear, lineWidth: 0.9)
+                                )
+                                .contentShape(Rectangle())
+                                .id(candIdx)
+                                .onHover { hovering in
+                                    hoveredLabelIndex = hovering ? candIdx : (hoveredLabelIndex == candIdx ? nil : hoveredLabelIndex)
+                                }
+                                .onTapGesture {
+                                    viewModel.selectLabel(candIdx, focusEditor: viewModel.workMode == .input)
+                                }
+                            } else if entry.status == .deleted {
+                                let isSelected = viewModel.selectedDeletedReferenceEntry?.referenceIndex == entry.referenceIndex
+                                HStack(spacing: 6) {
+                                    Image(systemName: "minus.circle.fill")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(.red)
+                                    Text("原#\(Int(entry.referenceIndex ?? 0) + 1)")
+                                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                        .foregroundStyle(.red)
+                                    Text(entry.referenceText.isEmpty ? "（空文本）" : Self.singleLinePreview(entry.referenceText))
+                                        .font(.system(size: 12))
+                                        .strikethrough()
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Button("恢复") {
+                                        viewModel.restoreDeletedReferenceLabel(entry)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                }
+                                .padding(.vertical, p.rowVerticalPadding)
+                                .padding(.horizontal, 8)
+                                .background(
+                                    RoundedRectangle(cornerRadius: p.rowCornerRadius, style: .continuous)
+                                        .fill(isSelected ? Color.red.opacity(0.16) : Color.red.opacity(0.06))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: p.rowCornerRadius, style: .continuous)
+                                        .strokeBorder(isSelected ? Color.red.opacity(0.45) : Color.red.opacity(0.16), lineWidth: 0.8)
+                                )
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    viewModel.selectDeletedReferenceEntry(entry)
+                                }
                             }
-                            .buttonStyle(.plain)
-                            .help(isDone ? "取消校对完成" : "标记为校对完成 ✓")
-
-                            labelRow(pageName: page.name, index: candIdx, label: label, totalCount: page.labels.count)
-
-                            reviewStatusMiniBadge(for: entry)
                         }
-                        .padding(.vertical, 2)
-                        .padding(.horizontal, 4)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(isSelected ? Color.accentColor.opacity(0.2) : Color.clear)
-                        )
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            viewModel.selectLabel(candIdx, focusEditor: viewModel.workMode == .input)
-                        }
-                    } else if entry.status == .deleted {
-                        let isSelected = viewModel.selectedDeletedReferenceEntry?.referenceIndex == entry.referenceIndex
-                        HStack(spacing: 6) {
-                            Image(systemName: "minus.circle.fill")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.red)
-                            Text("原#\(Int(entry.referenceIndex ?? 0) + 1)")
-                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                                .foregroundStyle(.red)
-                            Text(entry.referenceText.isEmpty ? "（空文本）" : Self.singleLinePreview(entry.referenceText))
-                                .font(.system(size: 12))
-                                .strikethrough()
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            Spacer()
-                            Button("恢复") {
-                                viewModel.restoreDeletedReferenceLabel(entry)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
-                        }
-                        .padding(.vertical, 2)
-                        .padding(.horizontal, 4)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(isSelected ? Color.red.opacity(0.16) : Color.red.opacity(0.05))
-                        )
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            viewModel.selectDeletedReferenceEntry(entry)
-                        }
+                    }
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 6)
+            }
+            .background(p.panelBackground)
+            .onChange(of: viewModel.selectedLabelIndex) { newIdx in
+                if let newIdx {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        proxy.scrollTo(newIdx, anchor: .center)
                     }
                 }
             }
         }
-        .listStyle(.inset)
     }
 
     private func filteredReviewEntries(for page: PageSnapshot) -> [LabelDiffEntry] {
@@ -418,105 +485,169 @@ struct LabelTreePanelView: View {
         }
     }
 
-    private func indexModeList(page: PageSnapshot) -> some View {
-        List(
-            selection: Binding(
-                get: { viewModel.selectedLabelIndex },
-                set: { newValue in
-                    if let idx = newValue {
-                        viewModel.selectLabel(idx, focusEditor: viewModel.workMode == .input)
-                    } else {
-                        viewModel.selectedLabelIndex = nil
+    private func indexModeList(page: PageSnapshot, palette p: ThemePalette) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 3) {
+                    ForEach(Array(page.labels.enumerated()), id: \.offset) { idx, label in
+                        let isSelected = viewModel.selectedLabelIndex == idx
+                        let isHovered = hoveredLabelIndex == idx
+
+                        labelRow(pageName: page.name, index: idx, label: label, totalCount: page.labels.count, palette: p, isSelected: isSelected)
+                            .padding(.vertical, p.rowVerticalPadding)
+                            .padding(.horizontal, 8)
+                            .background(
+                                RoundedRectangle(cornerRadius: p.rowCornerRadius, style: .continuous)
+                                    .fill(isSelected ? p.rowSelectedFill : (isHovered ? p.rowHoverFill : Color.clear))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: p.rowCornerRadius, style: .continuous)
+                                    .strokeBorder(isSelected ? p.rowSelectedStroke : Color.clear, lineWidth: 0.9)
+                            )
+                            .contentShape(Rectangle())
+                            .id(idx)
+                            .onHover { hovering in
+                                hoveredLabelIndex = hovering ? idx : (hoveredLabelIndex == idx ? nil : hoveredLabelIndex)
+                            }
+                            .onTapGesture {
+                                viewModel.selectLabel(idx, focusEditor: viewModel.workMode == .input)
+                            }
                     }
                 }
-            )
-        ) {
-            ForEach(Array(page.labels.enumerated()), id: \.offset) { idx, label in
-                labelRow(pageName: page.name, index: idx, label: label, totalCount: page.labels.count)
-                    .tag(idx)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 6)
+            }
+            .background(p.panelBackground)
+            .onChange(of: viewModel.selectedLabelIndex) { newIdx in
+                if let newIdx {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        proxy.scrollTo(newIdx, anchor: .center)
+                    }
+                }
             }
         }
-        .listStyle(.inset)
     }
 
-    private func groupModeTree(page: PageSnapshot) -> some View {
-        List {
-            ForEach(viewModel.snapshot.categories, id: \.index) { cat in
-                let matching = Array(page.labels.enumerated()).filter { $0.element.categoryIndex == cat.index }
-                DisclosureGroup(
-                    isExpanded: Binding(
-                        get: { expandedGroups.contains(cat.index) },
-                        set: { expanded in
-                            if expanded {
-                                expandedGroups.insert(cat.index)
+    private func groupModeTree(page: PageSnapshot, palette p: ThemePalette) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 6) {
+                ForEach(viewModel.snapshot.categories, id: \.index) { cat in
+                    let matching = Array(page.labels.enumerated()).filter { $0.element.categoryIndex == cat.index }
+                    let isExpanded = expandedGroups.contains(cat.index)
+                    let catColor = Color(hex: cat.colorHex)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                if isExpanded {
+                                    expandedGroups.remove(cat.index)
+                                } else {
+                                    expandedGroups.insert(cat.index)
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(Color.secondary)
+                                    .frame(width: 12)
+                                Circle()
+                                    .fill(catColor)
+                                    .frame(width: 8.5, height: 8.5)
+                                Text(cat.name)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(Color.primary)
+                                Spacer()
+                                Text("\(matching.count)")
+                                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(Color.secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(p.controlTrayFill))
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: p.rowCornerRadius, style: .continuous)
+                                    .fill(p.subHeaderFill)
+                            )
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        if isExpanded {
+                            if matching.isEmpty {
+                                Text("（无标号）")
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                                    .padding(.leading, 24)
+                                    .padding(.vertical, 4)
                             } else {
-                                expandedGroups.remove(cat.index)
+                                ForEach(matching, id: \.offset) { idx, label in
+                                    let isSelected = viewModel.selectedLabelIndex == idx
+                                    let isHovered = hoveredLabelIndex == idx
+                                    labelRow(pageName: page.name, index: idx, label: label, totalCount: page.labels.count, palette: p, isSelected: isSelected)
+                                        .padding(.vertical, p.rowVerticalPadding)
+                                        .padding(.horizontal, 8)
+                                        .padding(.leading, 10)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: p.rowCornerRadius, style: .continuous)
+                                                .fill(isSelected ? p.rowSelectedFill : (isHovered ? p.rowHoverFill : Color.clear))
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: p.rowCornerRadius, style: .continuous)
+                                                .strokeBorder(isSelected ? p.rowSelectedStroke : Color.clear, lineWidth: 0.9)
+                                        )
+                                        .contentShape(Rectangle())
+                                        .onHover { hovering in
+                                            hoveredLabelIndex = hovering ? idx : (hoveredLabelIndex == idx ? nil : hoveredLabelIndex)
+                                        }
+                                        .onTapGesture {
+                                            viewModel.selectLabel(idx, focusEditor: viewModel.workMode == .input)
+                                        }
+                                }
                             }
                         }
-                    )
-                ) {
-                    if matching.isEmpty {
-                        Text("（无标号）")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                    } else {
-                        ForEach(matching, id: \.offset) { idx, label in
-                            labelRow(pageName: page.name, index: idx, label: label, totalCount: page.labels.count)
-                                .padding(.vertical, 1)
-                                .padding(.horizontal, 4)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 4)
-                                        .fill(
-                                            viewModel.selectedLabelIndex == idx
-                                                ? Color.accentColor.opacity(0.2)
-                                                : Color.clear
-                                        )
-                                )
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    viewModel.selectLabel(idx, focusEditor: viewModel.workMode == .input)
-                                }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(Color(hex: cat.colorHex))
-                            .frame(width: 10, height: 10)
-                        Text(cat.name)
-                            .font(.system(size: 12, weight: .semibold))
-                        Spacer()
-                        Text("\(matching.count)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                     }
                 }
             }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 6)
         }
-        .listStyle(.inset)
+        .background(p.panelBackground)
     }
 
-    private func labelRow(pageName: String, index: Int, label: LabelSnapshot, totalCount: Int) -> some View {
+    private func labelRow(
+        pageName: String,
+        index: Int,
+        label: LabelSnapshot,
+        totalCount: Int,
+        palette p: ThemePalette,
+        isSelected: Bool
+    ) -> some View {
         let isMarked = viewModel.isLabelMarked(runtimeID: label.runtimeId)
+        let catColor = viewModel.color(forCategoryIndex: label.categoryIndex)
         return HStack(spacing: 8) {
-            Circle()
-                .fill(viewModel.color(forCategoryIndex: label.categoryIndex))
-                .frame(width: 9, height: 9)
             Text("\(index + 1)")
-                .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                .frame(minWidth: 22, alignment: .trailing)
-                .foregroundStyle(.secondary)
+                .font(.system(size: 11, weight: .bold).monospacedDigit())
+                .foregroundStyle(isSelected ? Color.white : catColor)
+                .frame(minWidth: 22, minHeight: 19)
+                .padding(.horizontal, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(isSelected ? catColor : catColor.opacity(p.isDark ? 0.20 : 0.12))
+                )
             if isMarked {
                 Image(systemName: "bookmark.fill")
                     .font(.system(size: 10))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Color.orange)
                     .help("已标记标号")
             }
             Text(label.effectiveText.isEmpty ? "（空文本）" : Self.singleLinePreview(label.effectiveText))
-                .font(.system(size: 13))
+                .font(label.effectiveText.isEmpty ? .system(size: 12.5).italic() : .system(size: 13))
                 .lineLimit(1)
-                .foregroundStyle(label.effectiveText.isEmpty ? .tertiary : .primary)
-            Spacer()
+                .foregroundStyle(label.effectiveText.isEmpty ? Color.secondary.opacity(0.6) : Color.primary)
+            Spacer(minLength: 4)
         }
         .contextMenu {
             Button(isMarked ? "取消标记" : "标记标号") {
@@ -561,7 +692,10 @@ struct LabelTreePanelView: View {
     // MARK: - Lower Collapsible Editor Section (TitledPane + CLigatureArea)
 
     private var editorSection: some View {
-        VStack(spacing: 0) {
+        let p = palette
+        return VStack(spacing: 0) {
+            p.horizontalHairline
+
             // TitledPane-style header showing selected label index & collapse toggle
             Button {
                 withAnimation(.easeInOut(duration: 0.18)) {
@@ -571,37 +705,44 @@ struct LabelTreePanelView: View {
                 HStack(spacing: 6) {
                     Image(systemName: viewModel.isEditorExpanded ? "chevron.down" : "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
 
                     if let label = viewModel.currentLabel, let idx = viewModel.selectedLabelIndex {
+                        let catColor = viewModel.color(forCategoryIndex: label.categoryIndex)
                         Circle()
-                            .fill(viewModel.color(forCategoryIndex: label.categoryIndex))
-                            .frame(width: 9, height: 9)
+                            .fill(catColor)
+                            .frame(width: 8.5, height: 8.5)
                         Text(settingsStore.f("panel.editor.label_title", idx + 1))
                             .font(.system(size: 12, weight: .semibold))
-                        Text("· \(viewModel.categoryName(forIndex: label.categoryIndex))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        Text(viewModel.categoryName(forIndex: label.categoryIndex))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(catColor)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(catColor.opacity(p.isDark ? 0.20 : 0.12)))
                         Spacer()
                         Text(String(format: "%.3f, %.3f", label.x, label.y))
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 10.5).monospacedDigit())
+                            .foregroundStyle(Color.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(p.controlTrayFill))
                     } else {
                         Text(settingsStore.t("panel.editor.empty_header"))
                             .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                         Spacer()
                     }
                 }
                 .padding(.horizontal, 10)
-                .frame(height: 30)
+                .frame(height: 32)
                 .contentShape(Rectangle())
-                .background(Color(nsColor: .windowBackgroundColor))
+                .background(p.toolbarSurface)
             }
             .buttonStyle(.plain)
 
             if viewModel.isEditorExpanded {
-                Divider()
+                p.horizontalHairline
                 if viewModel.reviewMode == .proofreadDual,
                    let deletedEntry = viewModel.selectedDeletedReferenceEntry {
                     VStack(alignment: .leading, spacing: 10) {
@@ -630,23 +771,28 @@ struct LabelTreePanelView: View {
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .padding(8)
-                        .background(Color(nsColor: .textBackgroundColor))
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .padding(10)
+                        .background(p.cardBackground)
+                        .clipShape(RoundedRectangle(cornerRadius: p.rowCornerRadius, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: p.rowCornerRadius, style: .continuous)
+                                .strokeBorder(p.hairline, lineWidth: 0.75)
+                        )
                     }
                     .padding(10)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .background(Color(nsColor: .controlBackgroundColor))
+                    .background(p.panelBackground)
                 } else if let currentLabel = viewModel.currentLabel {
                     VStack(spacing: 0) {
                         if viewModel.reviewMode == .proofreadDual {
                             ReviewReferenceDiffPane(
                                 entry: viewModel.currentSelectedDiffEntry,
+                                palette: p,
                                 onRevertToReference: {
                                     viewModel.revertSelectedLabelToReference()
                                 }
                             )
-                            Divider()
+                            p.horizontalHairline
                         }
 
                         let editorTargetID = "\(viewModel.sessionGeneration)-\(currentLabel.runtimeId)"
@@ -660,6 +806,10 @@ struct LabelTreePanelView: View {
                             focusTrigger: viewModel.focusEditorTrigger,
                             selectionRequest: viewModel.editorSelectionRequest,
                             fontSize: settingsStore.editorFontSize,
+                            backgroundColor: p.editorBackgroundNSColor,
+                            textColor: p.editorTextNSColor,
+                            textInset: p.editorInset,
+                            lineSpacing: p.editorLineSpacing,
                             ligatureRules: settingsStore.ligatureRules,
                             quickInputItems: settingsStore.quickInputItems,
                             onAdjustFontSize: { delta in
@@ -668,7 +818,7 @@ struct LabelTreePanelView: View {
                         )
 
                         if viewModel.reviewMode == .proofreadDual {
-                            Divider()
+                            p.horizontalHairline
                             let isDone = viewModel.isLabelReviewCompleted(runtimeID: currentLabel.runtimeId)
                             HStack(spacing: 6) {
                                 Button {
@@ -709,9 +859,9 @@ struct LabelTreePanelView: View {
                                 .controlSize(.small)
                                 .help(settingsStore.t("panel.editor.next_diff_help"))
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(Color(nsColor: .windowBackgroundColor))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(p.toolbarSurface)
                         }
                     }
                 } else {
@@ -719,11 +869,11 @@ struct LabelTreePanelView: View {
                         Spacer()
                         Text(settingsStore.t("panel.editor.empty_body"))
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                         Spacer()
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(nsColor: .textBackgroundColor))
+                    .background(Color(nsColor: p.editorBackgroundNSColor))
                 }
             }
         }

@@ -7,6 +7,11 @@ import SwiftUI
 struct PictureRemapSheet: View {
     @ObservedObject var viewModel: WorkspaceViewModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var palette: ThemePalette {
+        viewModel.settingsStore.uiTheme.palette(for: colorScheme)
+    }
 
     @State private var availableImages: [String] = []
     @State private var targetByPageIndex: [Int: String] = [:]
@@ -52,20 +57,16 @@ struct PictureRemapSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Image(systemName: "wand.and.stars")
-                    .font(.title2)
-                    .foregroundStyle(Color.accentColor)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("匹配项目图片文件名")
-                        .font(.headline)
-                    Text("修复翻译文件中记录的图片名与文件夹内实际文件名不一致的问题（如 002.jpg ↔ 02.jpg 或扩展名不同），保留全部标号与译文。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-            }
+        let p = palette
+        VStack(alignment: .leading, spacing: 14) {
+            ThemeSheetHeader(
+                icon: "wand.and.stars",
+                tint: .accentColor,
+                title: "匹配项目图片文件名",
+                subtitle: "修复翻译文件中记录的图片名与文件夹内实际文件名不一致的问题（如 002.jpg ↔ 02.jpg 或扩展名不同），保留全部标号与译文。"
+            )
+
+            p.horizontalHairline
 
             HStack(spacing: 8) {
                 Button {
@@ -220,7 +221,8 @@ struct PictureRemapSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 680, height: 470)
+        .frame(width: 680, height: 480)
+        .background(p.panelBackground)
         .onAppear {
             if let dir = viewModel.imagesDirectoryURL {
                 availableImages = ProjectImageScanner.scanImageFilenames(in: dir)

@@ -230,6 +230,21 @@ final class AppSettingsPhase1Tests: XCTestCase {
         delegate.registerWorkspaceWindow(settingsWin)
         XCTAssertFalse(delegate.isWorkspaceWindow(settingsWin))
 
+        // Closing the last workspace window automatically closes open Settings windows
+        final class CloseSpyWindow: NSWindow {
+            var didClose = false
+            override var isVisible: Bool { true }
+            override func close() {
+                didClose = true
+            }
+        }
+        let spySettings = CloseSpyWindow()
+        spySettings.identifier = NSUserInterfaceItemIdentifier("com_apple_SwiftUI_Settings_window")
+        delegate.registerSettingsWindow(spySettings)
+        XCTAssertFalse(delegate.isWorkspaceWindow(spySettings))
+        delegate.closeSettingsWindowsIfNoWorkspaceRemains(excluding: workspaceWin)
+        XCTAssertTrue(spySettings.didClose)
+
         let randomWin = NSWindow()
         randomWin.title = "通用"
         XCTAssertFalse(delegate.isWorkspaceWindow(randomWin))

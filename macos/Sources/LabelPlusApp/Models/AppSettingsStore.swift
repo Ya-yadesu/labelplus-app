@@ -673,6 +673,7 @@ struct CanvasDigitGroupSequencer {
 
 private struct PersistedSettingsPayload: Codable {
     var appLanguage: AppLanguage
+    var uiTheme: AppUITheme
     var autoCheckUpdate: Bool
     var lastUpdateNoticeTimestamp: TimeInterval
     var autoOpenLastFile: Bool
@@ -702,6 +703,7 @@ private struct PersistedSettingsPayload: Codable {
 
     init(
         appLanguage: AppLanguage = .system,
+        uiTheme: AppUITheme = .nativeStudio,
         autoCheckUpdate: Bool = true,
         lastUpdateNoticeTimestamp: TimeInterval = 0,
         autoOpenLastFile: Bool = false,
@@ -730,6 +732,7 @@ private struct PersistedSettingsPayload: Codable {
         labelSelectedStroke: Bool = true
     ) {
         self.appLanguage = appLanguage
+        self.uiTheme = uiTheme
         self.autoCheckUpdate = autoCheckUpdate
         self.lastUpdateNoticeTimestamp = lastUpdateNoticeTimestamp
         self.autoOpenLastFile = autoOpenLastFile
@@ -768,6 +771,7 @@ private struct PersistedSettingsPayload: Codable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let defaults = PersistedSettingsPayload()
         self.appLanguage = try c.decodeIfPresent(AppLanguage.self, forKey: .appLanguage) ?? defaults.appLanguage
+        self.uiTheme = try c.decodeIfPresent(AppUITheme.self, forKey: .uiTheme) ?? defaults.uiTheme
         self.autoCheckUpdate = try c.decodeIfPresent(Bool.self, forKey: .autoCheckUpdate) ?? defaults.autoCheckUpdate
         self.lastUpdateNoticeTimestamp = try c.decodeIfPresent(TimeInterval.self, forKey: .lastUpdateNoticeTimestamp) ?? defaults.lastUpdateNoticeTimestamp
         self.autoOpenLastFile = try c.decodeIfPresent(Bool.self, forKey: .autoOpenLastFile) ?? defaults.autoOpenLastFile
@@ -813,6 +817,7 @@ final class AppSettingsStore: ObservableObject {
             }
         }
     }
+    @Published var uiTheme: AppUITheme { didSet { persistIfReady() } }
     @Published var autoCheckUpdate: Bool { didSet { persistIfReady() } }
     @Published var lastUpdateNoticeTimestamp: TimeInterval { didSet { persistIfReady() } }
     @Published var autoOpenLastFile: Bool { didSet { persistIfReady() } }
@@ -905,6 +910,7 @@ final class AppSettingsStore: ObservableObject {
         }
 
         self.appLanguage = payload.appLanguage
+        self.uiTheme = payload.uiTheme
         self.autoCheckUpdate = payload.autoCheckUpdate
         self.lastUpdateNoticeTimestamp = payload.lastUpdateNoticeTimestamp
         self.autoOpenLastFile = payload.autoOpenLastFile
@@ -1234,6 +1240,7 @@ final class AppSettingsStore: ObservableObject {
         }
         let payload = PersistedSettingsPayload(
             appLanguage: appLanguage,
+            uiTheme: uiTheme,
             autoCheckUpdate: autoCheckUpdate,
             lastUpdateNoticeTimestamp: lastUpdateNoticeTimestamp,
             autoOpenLastFile: autoOpenLastFile,

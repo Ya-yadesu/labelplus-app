@@ -27,32 +27,35 @@ struct ImageConflictResolutionSheet: View {
 
     let conflict: PendingImageConflict
     let remainingCount: Int
+    var uiTheme: AppUITheme = .nativeStudio
     let onResolve: (ImageConflictChoice) -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var selectedSide: SelectionSide = .existing
     @State private var existingPreview: ImagePreviewInfo?
     @State private var incomingPreview: ImagePreviewInfo?
 
     var body: some View {
+        let p = uiTheme.palette(for: colorScheme)
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                Image(systemName: "photo.on.rectangle.angled")
-                    .font(.title2)
-                    .foregroundStyle(.orange)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("检测到同名图片冲突：\(conflict.filename)")
-                        .font(.headline)
-                    Text("请点击选择要保留的图片后点「确认」，或点击「自动重命名」保留两张图片共存。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
+                ThemeSheetHeader(
+                    icon: "photo.on.rectangle.angled",
+                    tint: .orange,
+                    title: "检测到同名图片冲突：\(conflict.filename)",
+                    subtitle: "请点击选择要保留的图片后点「确认」，或点击「自动重命名」保留两张图片共存。"
+                )
                 if remainingCount > 1 {
                     Text("还有 \(remainingCount) 项冲突")
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(p.controlTrayFill))
                 }
             }
+
+            p.horizontalHairline
 
             HStack(spacing: 16) {
                 previewCard(
@@ -100,6 +103,7 @@ struct ImageConflictResolutionSheet: View {
         }
         .padding(20)
         .frame(width: 600)
+        .background(p.panelBackground)
         .task(id: conflict.id) {
             existingPreview = nil
             incomingPreview = nil

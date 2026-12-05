@@ -4,6 +4,7 @@ struct FormatCheckerSheet: View {
     @ObservedObject var viewModel: WorkspaceViewModel
     @State private var selectedIssueID: String?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
 
     private var selectedIssue: FormatIssue? {
         if let id = selectedIssueID {
@@ -14,24 +15,18 @@ struct FormatCheckerSheet: View {
 
     var body: some View {
         let store = viewModel.settingsStore
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Image(systemName: viewModel.formatCheckerIssues.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                    .font(.title2)
-                    .foregroundStyle(viewModel.formatCheckerIssues.isEmpty ? Color.green : Color.orange)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(store.t("format.title"))
-                        .font(.headline)
-                    Text(
-                        viewModel.formatCheckerIssues.isEmpty
-                            ? store.t("format.subtitle_clean")
-                            : store.f("format.subtitle_count", viewModel.formatCheckerIssues.count)
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-                Spacer()
-            }
+        let p = store.uiTheme.palette(for: colorScheme)
+        return VStack(alignment: .leading, spacing: 14) {
+            ThemeSheetHeader(
+                icon: viewModel.formatCheckerIssues.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
+                tint: viewModel.formatCheckerIssues.isEmpty ? .green : .orange,
+                title: store.t("format.title"),
+                subtitle: viewModel.formatCheckerIssues.isEmpty
+                    ? store.t("format.subtitle_clean")
+                    : store.f("format.subtitle_count", viewModel.formatCheckerIssues.count)
+            )
+
+            p.horizontalHairline
 
             if viewModel.formatCheckerIssues.isEmpty {
                 Spacer()
@@ -114,7 +109,8 @@ struct FormatCheckerSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 540, height: 380)
+        .frame(width: 550, height: 390)
+        .background(p.panelBackground)
         .onAppear {
             if let first = viewModel.formatCheckerIssues.first {
                 selectedIssueID = first.id

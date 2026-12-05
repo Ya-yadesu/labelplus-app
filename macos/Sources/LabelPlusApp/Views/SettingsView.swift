@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var settingsStore: AppSettingsStore
     @ObservedObject var viewModel: WorkspaceViewModel
+    var onSettingsWindowAttached: (@MainActor (NSWindow) -> Void)? = nil
 
     var body: some View {
         TabView {
@@ -53,8 +54,35 @@ struct SettingsView: View {
                 }
         }
         .frame(width: 700, height: 500)
+        .background(
+            SettingsWindowAttachmentAnchor { window in
+                onSettingsWindowAttached?(window)
+            }
+        )
         .onDisappear {
             settingsStore.flushPendingPersistence()
+        }
+    }
+}
+
+private struct SettingsWindowAttachmentAnchor: NSViewRepresentable {
+    var onAttached: @MainActor (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            if let window = view.window {
+                onAttached(window)
+            }
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async {
+            if let window = nsView.window {
+                onAttached(window)
+            }
         }
     }
 }
@@ -112,6 +140,16 @@ private struct GeneralSettingsTab: View {
             }
 
             Section(settingsStore.t("settings.general.sec_editor")) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(settingsStore.t("settings.general.ui_theme"))
+                        .font(.subheadline.weight(.medium))
+                    UIThemePickerView(
+                        selectedTheme: $settingsStore.uiTheme,
+                        language: settingsStore.appLanguage
+                    )
+                }
+                .padding(.vertical, 2)
+
                 HStack(spacing: 12) {
                     Text(settingsStore.t("settings.general.font_size"))
                     Slider(value: $settingsStore.editorFontSize, in: 12...36, step: 1)
@@ -1122,6 +1160,133 @@ private struct ToolSettingsTab: View {
             let creds = settingsStore.loadBaiduCredentials()
             baiduAppId = creds.appId
             baiduSecretKey = creds.secretKey
+        }
+    }
+}
+
+/// Interactive 3-theme visual preview card selector for live workspace styling.
+private struct UIThemePickerView: View {
+    @Binding var selectedTheme: AppUITheme
+    let language: AppLanguage
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var hoveredTheme: AppUITheme?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ForEach(AppUITheme.allCases) { theme in
+                let isSelected = (selectedTheme == theme)
+                let isHovered = (hoveredTheme == theme)
+                let preview = theme.palette(for: colorScheme)
+
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        selectedTheme = theme
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 7) {
+                        // Mini live workspace preview swatch
+                        VStack(spacing: 0) {
+                            // Mini top bar
+                            HStack(spacing: 3) {
+                                Capsule()
+                                    .fill(Color.accentColor.opacity(0.75))
+                                    .frame(width: 18, height: 5)
+                                Capsule()
+                                    .fill(Color.secondary.opacity(0.35))
+                                    .frame(width: 14, height: 5)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 6)
+                            .frame(height: 12)
+                            .background(preview.toolbarFill)
+
+                            // Mini split: canvas stage + sidebar
+                            HStack(spacing: 0) {
+                                ZStack {
+                                    Color(nsColor: preview.canvasStageNSColor)
+                                    RoundedRectangle(cornerRadius: 2)
+                                        .fill(Color.white)
+                                        .frame(width: 24, height: 30)
+                                        .overlay(
+                                            Circle()
+                                                .fill(Color.red.opacity(0.85))
+                                                .frame(width: 6, height: 6)
+                                                .offset(x: -4, y: -5)
+                                        )
+                                        .shadow(color: .black.opacity(preview.pageShadowOpacity), radius: 2, y: 1)
+                                }
+                                .frame(maxWidth: .infinity)
+
+                                Rectangle()
+                                    .fill(preview.hairline)
+                                    .frame(width: 1)
+
+                                VStack(spacing: 3) {
+                                    RoundedRectangle(cornerRadius: 2)
+                                        .fill(preview.rowSelectedFill)
+                                        .frame(height: 7)
+                                    RoundedRectangle(cornerRadius: 2)
+                                        .fill(Color.secondary.opacity(0.16))
+                                        .frame(height: 5)
+                                    Spacer()
+                                    RoundedRectangle(cornerRadius: 2)
+                                        .fill(Color(nsColor: preview.editorBackgroundNSColor))
+                                        .frame(height: 12)
+                                }
+                                .padding(4)
+                                .frame(width: 44)
+                                .background(preview.panelBackground)
+                            }
+                            .frame(height: 44)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(preview.hairline, lineWidth: 0.8)
+                        )
+
+                        HStack(spacing: 4) {
+                            Text(theme.localizedName(for: language))
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(Color.primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 2)
+                            if isSelected {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                        }
+
+                        Text(theme.localizedSubtitle(for: language))
+                            .font(.system(size: 10))
+                            .foregroundStyle(Color.secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(9)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(
+                                isSelected
+                                    ? Color.accentColor.opacity(0.10)
+                                    : (isHovered ? Color.secondary.opacity(0.07) : Color(nsColor: .controlBackgroundColor))
+                            )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(
+                                isSelected ? Color.accentColor : Color.secondary.opacity(isHovered ? 0.35 : 0.20),
+                                lineWidth: isSelected ? 1.5 : 0.8
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    hoveredTheme = hovering ? theme : (hoveredTheme == theme ? nil : hoveredTheme)
+                }
+            }
         }
     }
 }

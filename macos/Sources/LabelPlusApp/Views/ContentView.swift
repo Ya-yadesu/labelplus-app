@@ -12,13 +12,19 @@ struct ContentView: View {
     @ObservedObject var viewModel: WorkspaceViewModel
     @Binding var isEditingComment: Bool
     var onWorkspaceWindowAttached: (@MainActor (NSWindow) -> Void)? = nil
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isDropTargeted: Bool = false
 
+    private var palette: ThemePalette {
+        viewModel.settingsStore.uiTheme.palette(for: colorScheme)
+    }
+
     var body: some View {
+        let p = palette
         VStack(spacing: 0) {
             if viewModel.isShowingSearchReplace {
                 SearchReplaceBarView(viewModel: viewModel)
-                Divider()
+                p.horizontalHairline
             }
 
             HSplitView {
@@ -32,7 +38,7 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if viewModel.settingsStore.showStatsBar {
-                Divider()
+                p.horizontalHairline
                 StatsBarView(viewModel: viewModel, hudState: viewModel.hudState)
             }
         }
@@ -105,7 +111,8 @@ struct ContentView: View {
         .sheet(item: $viewModel.activeImageConflict) { conflict in
             ImageConflictResolutionSheet(
                 conflict: conflict,
-                remainingCount: viewModel.pendingImageConflictCount
+                remainingCount: viewModel.pendingImageConflictCount,
+                uiTheme: viewModel.settingsStore.uiTheme
             ) { choice in
                 viewModel.resolveActiveImageConflict(choice)
             }
@@ -190,6 +197,7 @@ private struct CommentEditorSheet: View {
     @ObservedObject var settingsStore: AppSettingsStore
     let onSave: (String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
 
     init(
         initialComment: String,
@@ -202,42 +210,54 @@ private struct CommentEditorSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("编辑项目注释")
-                .font(.headline)
+        let p = settingsStore.uiTheme.palette(for: colorScheme)
+        VStack(alignment: .leading, spacing: 14) {
+            ThemeSheetHeader(
+                icon: "text.alignleft",
+                tint: .accentColor,
+                title: "编辑项目注释",
+                subtitle: "支持 \\ 转义、右键快捷输入与 ⌘ + 滚轮缩放字号"
+            )
+
+            p.horizontalHairline
 
             MacTextEditor(
                 text: $comment,
                 targetID: "project-comment-editor",
                 fontSize: settingsStore.editorFontSize,
+                backgroundColor: p.editorBackgroundNSColor,
+                textColor: p.editorTextNSColor,
+                textInset: p.editorInset,
+                lineSpacing: p.editorLineSpacing,
                 ligatureRules: settingsStore.ligatureRules,
                 quickInputItems: settingsStore.quickInputItems,
                 onAdjustFontSize: { delta in
                     settingsStore.adjustEditorFontSize(delta: delta)
                 }
             )
-                .frame(width: 440, height: 160)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 4)
-                        .strokeBorder(Color.secondary.opacity(0.3), lineWidth: 1)
-                )
+            .frame(width: 460, height: 170)
+            .clipShape(RoundedRectangle(cornerRadius: p.rowCornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: p.rowCornerRadius, style: .continuous)
+                    .strokeBorder(p.hairline, lineWidth: 1)
+            )
 
             HStack {
-                Text("支持 \\ 转义、右键快捷输入与 ⌘ + 滚轮缩放字号")
-                    .font(.caption)
-                    .foregroundStyle(Color.secondary)
                 Spacer()
                 Button("取消") {
                     dismiss()
                 }
+                .keyboardShortcut(.cancelAction)
                 Button("保存") {
                     onSave(comment)
                     dismiss()
                 }
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
+        .background(p.panelBackground)
     }
 }
 

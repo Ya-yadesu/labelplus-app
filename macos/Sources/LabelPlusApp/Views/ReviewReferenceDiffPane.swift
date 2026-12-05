@@ -6,6 +6,7 @@ import SwiftUI
 /// character-level red/green diff highlights during Dual-File Proofread Mode.
 struct ReviewReferenceDiffPane: View {
     let entry: LabelDiffEntry?
+    var palette: ThemePalette? = nil
     let onRevertToReference: () -> Void
 
     var body: some View {
@@ -70,13 +71,22 @@ struct ReviewReferenceDiffPane: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .padding(.vertical, 2)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
             }
             .frame(minHeight: 36, maxHeight: 84)
+            .background(
+                RoundedRectangle(cornerRadius: palette?.rowCornerRadius ?? 6, style: .continuous)
+                    .fill(palette?.cardBackground ?? Color(nsColor: .textBackgroundColor))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: palette?.rowCornerRadius ?? 6, style: .continuous)
+                    .strokeBorder(palette?.hairline ?? Color.secondary.opacity(0.18), lineWidth: 0.75)
+            )
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.85))
+        .padding(.vertical, 7)
+        .background(palette?.subHeaderFill ?? Color(nsColor: .controlBackgroundColor).opacity(0.85))
     }
 
     @ViewBuilder

@@ -266,6 +266,43 @@ final class CanvasInteractionTests: XCTestCase {
         XCTAssertEqual(vm.canvasCenterRequest?.token, tokenBeforeCross)
     }
 
+    @MainActor
+    func testConfirmAdvancesAcrossImagesAndStopsAtDocumentEnd() throws {
+        let (store, suiteName) = try makeIsolatedStore()
+        defer { cleanupDefaults(suiteName) }
+        let vm = WorkspaceViewModel(settingsStore: store)
+        vm.addPage(name: "01.jpg")
+        vm.addLabel(x: 0.2, y: 0.2, translation: "A")
+        vm.addLabel(x: 0.4, y: 0.4, translation: "B")
+        vm.selectPage(0)
+
+        vm.selectNextLabel(crossPage: true)
+        XCTAssertEqual(vm.currentLabel?.translation, "B")
+        vm.selectNextLabel(crossPage: true)
+        XCTAssertEqual(vm.currentLabel?.translation, "B")
+
+        vm.addPage(name: "02.jpg")
+        vm.addPage(name: "03.jpg")
+        vm.addLabel(x: 0.6, y: 0.6, translation: "C")
+        vm.selectPage(0)
+        vm.selectLabel(1)
+
+        vm.selectNextLabel()
+        XCTAssertEqual(vm.currentLabel?.translation, "A")
+        vm.selectPreviousLabel()
+        XCTAssertEqual(vm.currentLabel?.translation, "B")
+
+        vm.selectNextLabel(crossPage: true)
+        XCTAssertEqual(vm.selectedPageIndex, 1)
+        XCTAssertNil(vm.selectedLabelIndex)
+        vm.selectNextLabel(crossPage: true)
+        XCTAssertEqual(vm.selectedPageIndex, 2)
+        XCTAssertEqual(vm.currentLabel?.translation, "C")
+        vm.selectNextLabel(crossPage: true)
+        XCTAssertEqual(vm.selectedPageIndex, 2)
+        XCTAssertEqual(vm.currentLabel?.translation, "C")
+    }
+
     func testScrollGestureResolverLocksTrackpadPanAgainstMomentumModifierZoom() {
         var resolver = CanvasScrollGestureResolver()
 

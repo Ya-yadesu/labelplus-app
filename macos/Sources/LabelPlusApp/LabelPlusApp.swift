@@ -6,11 +6,13 @@ import SwiftUI
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuObserver: NSObjectProtocol?
+    private var windowCloseObserver: NSObjectProtocol?
     private var keyMonitor: Any?
     private var languageChangeCancellable: AnyCancellable?
     private var menuRefreshScheduled: Bool = false
     private var digitSequencer = CanvasDigitGroupSequencer()
     private let workspaceWindows = NSHashTable<NSWindow>.weakObjects()
+    private let settingsWindows = NSHashTable<NSWindow>.weakObjects()
     weak var viewModel: WorkspaceViewModel?
 
     func bind(to viewModel: WorkspaceViewModel) {
@@ -37,17 +39,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func registerWorkspaceWindow(_ window: NSWindow) {
-        guard window.identifier?.rawValue != "com_apple_SwiftUI_Settings_window" else { return }
+        guard !Self.isSettingsWindowIdentifier(window) else { return }
         if !workspaceWindows.contains(window) {
             workspaceWindows.add(window)
         }
     }
 
+    func registerSettingsWindow(_ window: NSWindow) {
+        if !settingsWindows.contains(window) {
+            settingsWindows.add(window)
+        }
+    }
+
     func isWorkspaceWindow(_ window: NSWindow) -> Bool {
-        guard window.identifier?.rawValue != "com_apple_SwiftUI_Settings_window" else {
+        guard !Self.isSettingsWindowIdentifier(window),
+              !settingsWindows.contains(window) else {
             return false
         }
         return workspaceWindows.contains(window)
+    }
+
+    private static func isSettingsWindowIdentifier(_ window: NSWindow) -> Bool {
+        guard let rawID = window.identifier?.rawValue else { return false }
+        return rawID == "com_apple_SwiftUI_Settings_window"
+            || rawID.localizedCaseInsensitiveContains("settings")
+    }
+
+    func closeSettingsWindowsIfNoWorkspaceRemains(excluding closingWindow: NSWindow? = nil) {
+        let remainingWorkspace = workspaceWindows.allObjects.contains { win in
+            win !== closingWindow && win.isVisible
+        }
+        guard !remainingWorkspace else { return }
+
+        viewModel?.persistCurrentFileProgress()
+        viewModel?.settingsStore.flushPendingPersistence()
+
+        var toClose: [NSWindow] = settingsWindows.allObjects
+        for win in NSApp.windows where Self.isSettingsWindowIdentifier(win) {
+            if !toClose.contains(where: { $0 === win }) {
+                toClose.append(win)
+            }
+        }
+        for win in toClose where win !== closingWindow && (win.isVisible || win.isMiniaturized) {
+            win.close()
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -79,6 +114,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return
                 }
                 self.localizeMainMenu()
+            }
+        }
+
+        windowCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            MainActor.assumeIsolated {
+                guard let self,
+                      let closingWindow = notification.object as? NSWindow,
+                      self.isWorkspaceWindow(closingWindow) else {
+                    return
+                }
+                self.closeSettingsWindowsIfNoWorkspaceRemains(excluding: closingWindow)
             }
         }
 
@@ -159,6 +209,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NotificationCenter.default.removeObserver(menuObserver)
             self.menuObserver = nil
         }
+        if let windowCloseObserver {
+            NotificationCenter.default.removeObserver(windowCloseObserver)
+            self.windowCloseObserver = nil
+        }
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
@@ -169,6 +223,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         languageChangeCancellable?.cancel()
         if let menuObserver {
             NotificationCenter.default.removeObserver(menuObserver)
+        }
+        if let windowCloseObserver {
+            NotificationCenter.default.removeObserver(windowCloseObserver)
         }
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
@@ -581,7 +638,13 @@ struct LabelPlusApp: App {
 
         // macOS 原生应用菜单「LabelPlus -> 设置… (⌘,)」
         Settings {
-            SettingsView(settingsStore: settingsStore, viewModel: viewModel)
+            SettingsView(
+                settingsStore: settingsStore,
+                viewModel: viewModel,
+                onSettingsWindowAttached: { window in
+                    appDelegate.registerSettingsWindow(window)
+                }
+            )
         }
     }
 }

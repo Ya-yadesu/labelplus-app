@@ -440,6 +440,13 @@ enum L10n {
             "settings.general.reset": "重置",
             "settings.general.font_hint": "提示：在底部翻译编辑框中按住 ⌘ 并滚动滚轮，也可快速缩放字号。",
             "settings.general.show_stats_bar": "显示底部状态栏",
+            "settings.general.ui_theme": "界面视觉主题",
+            "theme.native_studio.name": "现代原生工作室",
+            "theme.native_studio.desc": "通透轻材质与柔和胶囊控件，浅色/深色自然协调",
+            "theme.darkroom_focus.name": "极简暗房专注",
+            "theme.darkroom_focus.desc": "沉稳暗灰画布舞台与锐利描边，突出黑白漫画与标号",
+            "theme.warm_paper.name": "柔和暖纸护眼",
+            "theme.warm_paper.desc": "微暖纸面与舒展阅读留白，适合长时间译校",
 
             // Settings: Tool
             "settings.tool.sec_api": "繁简转换服务（菜单栏「工具 → 繁体转简体 / 简体转繁体」）",
@@ -794,6 +801,13 @@ enum L10n {
             "settings.general.reset": "重設",
             "settings.general.font_hint": "提示：在底部翻譯編輯框中按住 ⌘ 並捲動滾輪，也可快速縮放字型大小。",
             "settings.general.show_stats_bar": "顯示底部狀態列",
+            "settings.general.ui_theme": "介面視覺主題",
+            "theme.native_studio.name": "現代原生工作室",
+            "theme.native_studio.desc": "通透輕材質與柔和膠囊控制項，淺色/深色自然協調",
+            "theme.darkroom_focus.name": "極簡暗房專注",
+            "theme.darkroom_focus.desc": "沉穩暗灰畫布舞台與銳利描邊，突出黑白漫畫與標號",
+            "theme.warm_paper.name": "柔和暖紙護眼",
+            "theme.warm_paper.desc": "微暖紙面與舒展閱讀留白，適合長時間譯校",
 
             // Settings: Tool
             "settings.tool.sec_api": "繁簡轉換服務（選單列「工具 → 繁體轉簡體 / 簡體轉繁體」）",
@@ -1148,6 +1162,13 @@ enum L10n {
             "settings.general.reset": "Reset",
             "settings.general.font_hint": "Tip: Hold ⌘ and scroll over the translation editor to resize font size.",
             "settings.general.show_stats_bar": "Show Status Bar",
+            "settings.general.ui_theme": "Visual Theme",
+            "theme.native_studio.name": "Native Studio",
+            "theme.native_studio.desc": "Translucent macOS surfaces & soft pills for Light and Dark mode",
+            "theme.darkroom_focus.name": "Darkroom Focus",
+            "theme.darkroom_focus.desc": "Charcoal canvas stage & crisp edges to make manga pages pop",
+            "theme.warm_paper.name": "Warm Paper",
+            "theme.warm_paper.desc": "Low-glare warm ivory reading surfaces for long sessions",
 
             // Settings: Tool
             "settings.tool.sec_api": "Script Conversion Service (Tools → Traditional / Simplified)",

@@ -1,5 +1,6 @@
 # Build outputs
 /dist/
+/.tmp/
 /engine/target/
 /macos/.build/
 /macos/.swiftpm/

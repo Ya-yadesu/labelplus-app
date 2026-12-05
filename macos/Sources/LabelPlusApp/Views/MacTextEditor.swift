@@ -69,6 +69,10 @@ struct MacTextEditor: NSViewRepresentable {
     var focusTrigger: Int = 0
     var selectionRequest: EditorSelectionRequest? = nil
     var fontSize: Double = 16.0
+    var backgroundColor: NSColor? = nil
+    var textColor: NSColor? = nil
+    var textInset: NSSize = NSSize(width: 10, height: 10)
+    var lineSpacing: CGFloat = 3.0
     var ligatureRules: [LigatureRuleItem] = []
     var quickInputItems: [QuickInputItem] = []
     var onAdjustFontSize: ((Double) -> Void)?
@@ -105,7 +109,21 @@ struct MacTextEditor: NSViewRepresentable {
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
         textView.font = NSFont.systemFont(ofSize: CGFloat(fontSize))
-        textView.textContainerInset = NSSize(width: 8, height: 8)
+        textView.textContainerInset = textInset
+        let bg = backgroundColor ?? NSColor.textBackgroundColor
+        let fg = textColor ?? NSColor.labelColor
+        scrollView.backgroundColor = bg
+        textView.backgroundColor = bg
+        textView.textColor = fg
+        textView.insertionPointColor = fg
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = lineSpacing
+        textView.defaultParagraphStyle = paragraph
+        textView.typingAttributes = [
+            .font: NSFont.systemFont(ofSize: CGFloat(fontSize)),
+            .foregroundColor: fg,
+            .paragraphStyle: paragraph,
+        ]
         textView.quickInputPhrases = quickInputItems.map(\.text)
         textView.onAdjustFontSize = onAdjustFontSize
         textView.string = text
@@ -122,9 +140,34 @@ struct MacTextEditor: NSViewRepresentable {
         textView.quickInputPhrases = quickInputItems.map(\.text)
         textView.onAdjustFontSize = onAdjustFontSize
 
+        let desiredBG = backgroundColor ?? NSColor.textBackgroundColor
+        if nsView.backgroundColor != desiredBG {
+            nsView.backgroundColor = desiredBG
+            textView.backgroundColor = desiredBG
+        }
+        let desiredFG = textColor ?? NSColor.labelColor
+        if textView.textColor != desiredFG {
+            textView.textColor = desiredFG
+            textView.insertionPointColor = desiredFG
+        }
+        if textView.textContainerInset != textInset {
+            textView.textContainerInset = textInset
+        }
+
         let desiredFontSize = CGFloat(fontSize)
         if abs((textView.font?.pointSize ?? 0) - desiredFontSize) > 0.1 {
             textView.font = NSFont.systemFont(ofSize: desiredFontSize)
+        }
+        let currentSpacing = textView.defaultParagraphStyle?.lineSpacing ?? 0
+        if abs(currentSpacing - lineSpacing) > 0.1, !textView.hasMarkedText() {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineSpacing = lineSpacing
+            textView.defaultParagraphStyle = paragraph
+            textView.typingAttributes = [
+                .font: NSFont.systemFont(ofSize: desiredFontSize),
+                .foregroundColor: desiredFG,
+                .paragraphStyle: paragraph,
+            ]
         }
 
         let targetChanged = context.coordinator.lastTargetID != targetID

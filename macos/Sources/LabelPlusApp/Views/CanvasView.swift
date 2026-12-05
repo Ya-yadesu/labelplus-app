@@ -6,65 +6,95 @@ import SwiftUI
 /// Left main workspace column: GroupBar (top) + Zoomable Free-Pan Canvas (center) + Scale & Page bar (bottom).
 struct CanvasWorkspaceView: View {
     @ObservedObject var viewModel: WorkspaceViewModel
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var palette: ThemePalette {
+        viewModel.settingsStore.uiTheme.palette(for: colorScheme)
+    }
 
     var body: some View {
+        let p = palette
         VStack(spacing: 0) {
             GroupBarView(viewModel: viewModel)
-            Divider()
+            p.horizontalHairline
             CanvasView(
                 viewModel: viewModel,
                 settingsStore: viewModel.settingsStore,
                 imageLoader: viewModel.imageLoader
             )
-            Divider()
-            canvasBottomBar
+            p.horizontalHairline
+            canvasBottomBar(palette: p)
         }
     }
 
     /// Bottom control bar wrapped in a horizontally-scrollable container so the user can drag
     /// the HSplitView divider arbitrarily narrow without toolbar intrinsic width blocking it.
-    private var canvasBottomBar: some View {
+    /// Keeps every control in its exact original order while grouping them into sleek trays.
+    private func canvasBottomBar(palette p: ThemePalette) -> some View {
         GeometryReader { barGeo in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
-                    // Scale slider + percentage label + bordered 100% / Fit buttons
-                    HStack(spacing: 6) {
+                    // Scale slider + percentage label + 100% / Fit buttons
+                    ThemeControlTray(palette: p) {
+                        Image(systemName: "minus.magnifyingglass")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Color.secondary)
+                            .padding(.leading, 3)
+
                         Slider(
                             value: $viewModel.canvasScale,
                             in: CanvasViewportMath.minScale...CanvasViewportMath.maxScale
                         )
-                        .frame(width: 120)
+                        .controlSize(.small)
+                        .frame(width: 112)
 
                         Text("\(Int(round(viewModel.canvasScale * 100)))%")
-                            .font(.system(size: 12).monospacedDigit())
-                            .frame(width: 42, alignment: .leading)
+                            .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(Color.secondary)
+                            .frame(width: 40, alignment: .trailing)
+
+                        Rectangle()
+                            .fill(p.hairline)
+                            .frame(width: 1, height: 14)
+                            .padding(.horizontal, 2)
 
                         Button("100%") {
                             viewModel.canvasScale = 1.0
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(abs(viewModel.canvasScale - 1.0) < 0.01 ? Color.accentColor.opacity(0.16) : Color.clear)
+                        )
+                        .foregroundStyle(abs(viewModel.canvasScale - 1.0) < 0.01 ? Color.accentColor : Color.primary)
                         .help(viewModel.settingsStore.t("canvas.reset_100_help"))
 
                         Button(viewModel.settingsStore.t("canvas.fit")) {
                             viewModel.fitCurrentPageToWindow()
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .foregroundStyle(Color.primary)
                         .help(viewModel.settingsStore.t("canvas.fit_help"))
                     }
 
                     Spacer(minLength: 8)
 
                     // Picture switcher (< [page dropdown] > [+ picture management menu])
-                    HStack(spacing: 4) {
+                    ThemeControlTray(palette: p) {
                         Button {
                             viewModel.selectPreviousPage()
                         } label: {
                             Image(systemName: "chevron.left")
+                                .font(.system(size: 11, weight: .semibold))
+                                .frame(width: 20, height: 20)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .buttonStyle(.borderless)
                         .disabled(viewModel.snapshot.pages.count <= 1)
                         .help(
                             viewModel.settingsStore.f(
@@ -100,9 +130,10 @@ struct CanvasWorkspaceView: View {
                             viewModel.selectNextPage()
                         } label: {
                             Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .frame(width: 20, height: 20)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .buttonStyle(.borderless)
                         .disabled(viewModel.snapshot.pages.count <= 1)
                         .help(
                             viewModel.settingsStore.f(
@@ -110,6 +141,11 @@ struct CanvasWorkspaceView: View {
                                 viewModel.settingsStore.binding(for: .picNextArrow).displayString
                             )
                         )
+
+                        Rectangle()
+                            .fill(p.hairline)
+                            .frame(width: 1, height: 14)
+                            .padding(.horizontal, 1)
 
                         let missingCount = viewModel.missingPageCountOnDisk
                         Menu {
@@ -142,20 +178,21 @@ struct CanvasWorkspaceView: View {
                             .disabled(viewModel.snapshot.pages.isEmpty || viewModel.imagesDirectoryURL == nil)
                         } label: {
                             Image(systemName: "plus")
+                                .font(.system(size: 11.5, weight: .semibold))
                         }
-                        .menuStyle(.borderedButton)
+                        .menuStyle(.borderlessButton)
                         .menuIndicator(.hidden)
                         .controlSize(.small)
-                        .frame(width: 28)
+                        .frame(width: 24, height: 20)
                         .help(viewModel.settingsStore.t("canvas.menu.plus_help"))
                     }
                 }
                 .padding(.horizontal, 10)
-                .frame(minWidth: barGeo.size.width, minHeight: 36)
+                .frame(minWidth: barGeo.size.width, minHeight: 38)
             }
         }
-        .frame(height: 36)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(height: 38)
+        .background(p.toolbarSurface)
     }
 }
 
@@ -163,6 +200,11 @@ struct CanvasView: View {
     @ObservedObject var viewModel: WorkspaceViewModel
     @ObservedObject var settingsStore: AppSettingsStore
     @ObservedObject var imageLoader: PageImageLoader
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var palette: ThemePalette {
+        settingsStore.uiTheme.palette(for: colorScheme)
+    }
 
     private var currentImageURL: URL? {
         viewModel.cachedCurrentImageURL
@@ -186,11 +228,12 @@ struct CanvasView: View {
         InteractiveCanvasRepresentable(
             viewModel: viewModel,
             settingsStore: settingsStore,
+            palette: palette,
             cachedImage: loadedImageForCurrentPage,
             isLoadingImage: imageLoader.isLoading && currentImageURL != nil,
             baseSize: baseCanvasSize
         )
-        .background(Color(nsColor: .underPageBackgroundColor))
+        .background(Color(nsColor: palette.canvasStageNSColor))
         .onAppear {
             viewModel.refreshCachedCurrentImageURL()
             imageLoader.load(url: currentImageURL)
@@ -223,6 +266,7 @@ private struct CanvasVisualLayer: View {
     let usesTiledImageLayer: Bool
     let isLoadingImage: Bool
     let language: AppLanguage
+    let palette: ThemePalette
     let metrics: CanvasLayoutMetrics
     let workMode: WorkMode
     let modeToggleHint: String
@@ -399,10 +443,19 @@ private struct CanvasVisualLayer: View {
                     }
                 }
                 .frame(width: metrics.scaledSize.width, height: metrics.scaledSize.height)
-                .shadow(color: usesTiledImageLayer ? .clear : .black.opacity(0.18), radius: usesTiledImageLayer ? 0 : 8)
+                .overlay(
+                    Rectangle()
+                        .strokeBorder(palette.pageBorderColor, lineWidth: 1)
+                        .allowsHitTesting(false)
+                )
+                .shadow(
+                    color: usesTiledImageLayer ? .clear : .black.opacity(palette.pageShadowOpacity),
+                    radius: usesTiledImageLayer ? 0 : 12,
+                    y: usesTiledImageLayer ? 0 : 4
+                )
                 .offset(x: metrics.imageOrigin.x, y: metrics.imageOrigin.y)
             } else {
-                CanvasBlankWatermarkView(modeToggleHint: modeToggleHint, language: language)
+                CanvasBlankWatermarkView(modeToggleHint: modeToggleHint, language: language, palette: palette)
                     .frame(width: metrics.documentSize.width, height: metrics.documentSize.height)
             }
         }
@@ -415,6 +468,15 @@ private struct CanvasVisualLayer: View {
 private struct CanvasBlankWatermarkView: View {
     let modeToggleHint: String
     let language: AppLanguage
+    let palette: ThemePalette
+
+    private var isDarkStage: Bool {
+        palette.isDark || palette.theme == .darkroomFocus
+    }
+
+    private var fgPrimary: Color {
+        isDarkStage ? Color.white : Color.primary
+    }
 
     private var shortcutRows: [(key: String, desc: String)] {
         [
@@ -431,26 +493,26 @@ private struct CanvasBlankWatermarkView: View {
 
     var body: some View {
         VStack(spacing: 22) {
-            VStack(spacing: 6) {
+            VStack(spacing: 8) {
                 if let logoURL = Bundle.module.url(forResource: "AppLogo", withExtension: "png"),
                    let logoImage = NSImage(contentsOf: logoURL) {
                     Image(nsImage: logoImage)
                         .renderingMode(.template)
                         .resizable()
                         .scaledToFit()
-                        .frame(width: 48, height: 48)
-                        .foregroundStyle(.secondary.opacity(0.32))
+                        .frame(width: 50, height: 50)
+                        .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.34 : 0.24))
                 } else {
                     Image(systemName: "text.bubble.fill")
                         .font(.system(size: 44, weight: .light))
-                        .foregroundStyle(.secondary.opacity(0.32))
+                        .foregroundStyle(fgPrimary.opacity(0.28))
                 }
                 Text("LabelPlus")
                     .font(.system(size: 26, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.secondary.opacity(0.45))
+                    .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.58 : 0.45))
                 Text(L10n.t("canvas.blank.subtitle", language: language))
                     .font(.system(size: 13))
-                    .foregroundStyle(.secondary.opacity(0.65))
+                    .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.52 : 0.58))
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -458,30 +520,30 @@ private struct CanvasBlankWatermarkView: View {
                     HStack(spacing: 14) {
                         Text(row.key)
                             .font(.system(size: 11.5, weight: .medium).monospaced())
-                            .foregroundStyle(.secondary.opacity(0.85))
+                            .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.78 : 0.72))
                             .frame(width: 92, alignment: .trailing)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
                             .background(
-                                RoundedRectangle(cornerRadius: 4)
-                                    .fill(Color.secondary.opacity(0.08))
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(fgPrimary.opacity(isDarkStage ? 0.11 : 0.07))
                             )
                         Text(row.desc)
                             .font(.system(size: 12))
-                            .foregroundStyle(.secondary.opacity(0.75))
+                            .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.68 : 0.68))
                         Spacer(minLength: 0)
                     }
                 }
             }
             .frame(maxWidth: 420)
-            .padding(16)
+            .padding(18)
             .background(
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(Color(nsColor: .controlBackgroundColor).opacity(0.42))
+                RoundedRectangle(cornerRadius: palette.cardCornerRadius + 2, style: .continuous)
+                    .fill(isDarkStage ? Color.white.opacity(0.06) : palette.cardBackground.opacity(0.65))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(Color.secondary.opacity(0.14), lineWidth: 1)
+                RoundedRectangle(cornerRadius: palette.cardCornerRadius + 2, style: .continuous)
+                    .strokeBorder(fgPrimary.opacity(isDarkStage ? 0.12 : 0.10), lineWidth: 1)
             )
 
             VStack(spacing: 4) {
@@ -489,7 +551,7 @@ private struct CanvasBlankWatermarkView: View {
                 Text(L10n.t("canvas.blank.tip2", language: language))
             }
             .font(.caption)
-            .foregroundStyle(.secondary.opacity(0.6))
+            .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.46 : 0.50))
             .multilineTextAlignment(.center)
             .frame(maxWidth: 480)
         }
@@ -503,12 +565,13 @@ private struct CanvasBlankWatermarkView: View {
 private struct InteractiveCanvasRepresentable: NSViewRepresentable {
     @ObservedObject var viewModel: WorkspaceViewModel
     @ObservedObject var settingsStore: AppSettingsStore
+    let palette: ThemePalette
     let cachedImage: CachedPageImage?
     let isLoadingImage: Bool
     let baseSize: CGSize
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(viewModel: viewModel, settingsStore: settingsStore)
+        Coordinator(viewModel: viewModel, settingsStore: settingsStore, palette: palette)
     }
 
     func makeNSView(context: Context) -> InteractiveCanvasScrollView {
@@ -518,7 +581,7 @@ private struct InteractiveCanvasRepresentable: NSViewRepresentable {
         scrollView.coordinator = coordinator
 
         scrollView.drawsBackground = true
-        scrollView.backgroundColor = NSColor.underPageBackgroundColor
+        scrollView.backgroundColor = palette.canvasStageNSColor
         scrollView.hasHorizontalScroller = true
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
@@ -527,7 +590,7 @@ private struct InteractiveCanvasRepresentable: NSViewRepresentable {
 
         let clipView = FlippedClipView()
         clipView.drawsBackground = true
-        clipView.backgroundColor = NSColor.underPageBackgroundColor
+        clipView.backgroundColor = palette.canvasStageNSColor
         scrollView.contentView = clipView
 
         let docView = CanvasDocumentNSView()
@@ -538,6 +601,7 @@ private struct InteractiveCanvasRepresentable: NSViewRepresentable {
         coordinator.syncFromSwiftUI(
             viewModel: viewModel,
             settingsStore: settingsStore,
+            palette: palette,
             cachedImage: cachedImage,
             isLoadingImage: isLoadingImage,
             baseSize: baseSize
@@ -546,9 +610,14 @@ private struct InteractiveCanvasRepresentable: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: InteractiveCanvasScrollView, context: Context) {
+        if nsView.backgroundColor != palette.canvasStageNSColor {
+            nsView.backgroundColor = palette.canvasStageNSColor
+            nsView.contentView.backgroundColor = palette.canvasStageNSColor
+        }
         context.coordinator.syncFromSwiftUI(
             viewModel: viewModel,
             settingsStore: settingsStore,
+            palette: palette,
             cachedImage: cachedImage,
             isLoadingImage: isLoadingImage,
             baseSize: baseSize
@@ -562,6 +631,7 @@ private struct InteractiveCanvasRepresentable: NSViewRepresentable {
 
         var viewModel: WorkspaceViewModel
         var settingsStore: AppSettingsStore
+        var palette: ThemePalette
         var cachedImage: CachedPageImage?
         var isLoadingImage: Bool = false
         var baseSize: CGSize = CGSize(width: 720, height: 1000)
@@ -579,9 +649,10 @@ private struct InteractiveCanvasRepresentable: NSViewRepresentable {
         private var pendingContextMenuLabelIndex: Int?
         private var pendingRestoreDeletedEntry: LabelDiffEntry?
 
-        init(viewModel: WorkspaceViewModel, settingsStore: AppSettingsStore) {
+        init(viewModel: WorkspaceViewModel, settingsStore: AppSettingsStore, palette: ThemePalette) {
             self.viewModel = viewModel
             self.settingsStore = settingsStore
+            self.palette = palette
             self.currentScale = viewModel.canvasScale
         }
 
@@ -618,12 +689,14 @@ private struct InteractiveCanvasRepresentable: NSViewRepresentable {
         func syncFromSwiftUI(
             viewModel: WorkspaceViewModel,
             settingsStore: AppSettingsStore,
+            palette: ThemePalette,
             cachedImage: CachedPageImage?,
             isLoadingImage: Bool,
             baseSize: CGSize
         ) {
             self.viewModel = viewModel
             self.settingsStore = settingsStore
+            self.palette = palette
             self.cachedImage = cachedImage
             self.isLoadingImage = isLoadingImage
 
@@ -758,6 +831,7 @@ private struct InteractiveCanvasRepresentable: NSViewRepresentable {
                 usesTiledImageLayer: usesTiled,
                 isLoadingImage: isLoadingImage,
                 language: settingsStore.appLanguage,
+                palette: palette,
                 metrics: metrics,
                 workMode: viewModel.workMode,
                 modeToggleHint: settingsStore.binding(for: .modeToggle).displayString,

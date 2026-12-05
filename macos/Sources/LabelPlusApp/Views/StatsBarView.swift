@@ -1,67 +1,95 @@
 import SwiftUI
 
-/// Bottom status bar matching legacy LabelPlusFX statsBar.
+/// Bottom status bar matching legacy LabelPlusFX statsBar order while replacing dated
+/// vertical grid dividers with crisp status dots, subtle icons, and clean tabular readouts.
 struct StatsBarView: View {
     @ObservedObject var viewModel: WorkspaceViewModel
     @ObservedObject var hudState: WorkspaceHUDState
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var palette: ThemePalette {
+        viewModel.settingsStore.uiTheme.palette(for: colorScheme)
+    }
 
     var body: some View {
-        HStack(spacing: 0) {
+        let p = palette
+        let isDirty = viewModel.snapshot.isDirty
+
+        HStack(spacing: 10) {
             Text(viewModel.statusMessage)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.system(size: 11))
+                .foregroundStyle(Color.secondary)
                 .lineLimit(1)
-                .padding(.horizontal, 10)
+                .truncationMode(.tail)
 
-            Spacer()
-
-            Divider().frame(height: 14)
+            Spacer(minLength: 8)
 
             // Coordinates (cursor or selected label)
-            Text(coordinateText)
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 112)
-                .padding(.horizontal, 6)
+            statChip(
+                icon: "scope",
+                text: coordinateText,
+                palette: p,
+                minWidth: 96
+            )
 
-            Divider().frame(height: 14)
-
-            // Save state
-            Text(viewModel.snapshot.isDirty ? viewModel.settingsStore.t("stats.dirty") : viewModel.settingsStore.t("stats.saved"))
-                .font(.caption)
-                .foregroundStyle(viewModel.snapshot.isDirty ? .orange : .secondary)
-                .frame(width: 74)
-                .padding(.horizontal, 6)
-
-            Divider().frame(height: 14)
+            // Save state pill with glowing dot
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(isDirty ? Color.orange : Color.green.opacity(0.85))
+                    .frame(width: 6, height: 6)
+                Text(isDirty ? viewModel.settingsStore.t("stats.dirty") : viewModel.settingsStore.t("stats.saved"))
+                    .font(.system(size: 11, weight: isDirty ? .medium : .regular))
+                    .foregroundStyle(isDirty ? Color.orange : Color.secondary)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(
+                Capsule()
+                    .fill(isDirty ? Color.orange.opacity(0.12) : p.controlTrayFill)
+            )
 
             // Backup state
-            Text(backupText)
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 132)
-                .padding(.horizontal, 6)
-
-            Divider().frame(height: 14)
+            statChip(
+                icon: "clock.arrow.circlepath",
+                text: backupText,
+                palette: p
+            )
 
             // Accumulated editing time
-            Text("\(viewModel.settingsStore.t("stats.elapsed"))\(hudState.formattedElapsedTime)")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 158)
-                .padding(.horizontal, 6)
-
-            Divider().frame(height: 14)
+            statChip(
+                icon: "timer",
+                text: "\(viewModel.settingsStore.t("stats.elapsed"))\(hudState.formattedElapsedTime)",
+                palette: p
+            )
 
             // File character count
-            Text("\(viewModel.settingsStore.t("stats.char_count"))\(viewModel.totalCharCount)")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 126, alignment: .leading)
-                .padding(.horizontal, 8)
+            statChip(
+                icon: "character.cursor.ibeam",
+                text: "\(viewModel.settingsStore.t("stats.char_count"))\(viewModel.totalCharCount)",
+                palette: p
+            )
         }
-        .frame(height: 24)
-        .background(.bar)
+        .padding(.horizontal, 12)
+        .frame(height: 26)
+        .background(p.toolbarSurface)
+    }
+
+    private func statChip(
+        icon: String,
+        text: String,
+        palette: ThemePalette,
+        minWidth: CGFloat? = nil
+    ) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(Color.secondary.opacity(0.75))
+            Text(text)
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(Color.secondary)
+                .lineLimit(1)
+        }
+        .frame(minWidth: minWidth, alignment: .leading)
     }
 
     private var backupText: String {

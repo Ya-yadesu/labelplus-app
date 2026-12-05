@@ -132,5 +132,49 @@ final class LocalizationAndContractTests: XCTestCase {
         XCTAssertEqual(NewPictureScaleStrategy.fitWindow.localizedName(for: .english), "Fit to Window")
         XCTAssertEqual(FormatIssueKind.extraBlankLines.localizedName(for: .english), "Extra blank lines")
         XCTAssertEqual(ReviewFilterMode.changedOnly.localizedName(for: .english), "Changed")
+
+        for theme in AppUITheme.allCases {
+            XCTAssertFalse(theme.localizedName(for: .english).hasPrefix("theme."))
+            XCTAssertFalse(theme.localizedSubtitle(for: .english).hasPrefix("theme."))
+            let lightPalette = theme.palette(for: .light)
+            let darkPalette = theme.palette(for: .dark)
+            XCTAssertFalse(lightPalette.isDark)
+            XCTAssertTrue(darkPalette.isDark)
+        }
+    }
+
+    @MainActor
+    func testUIThemePersistenceAndWorkspaceLiveNotification() throws {
+        let suiteName = "com.labelplus.theme.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+
+        let store = AppSettingsStore(
+            userDefaults: defaults,
+            storageKey: "settings",
+            secretStore: InMemorySecretStore(),
+            persistDebounceInterval: 0
+        )
+        XCTAssertEqual(store.uiTheme, .nativeStudio)
+
+        let vm = WorkspaceViewModel(settingsStore: store)
+        var notifyCount = 0
+        let cancellable = vm.objectWillChange.sink { _ in
+            notifyCount += 1
+        }
+        defer { cancellable.cancel() }
+
+        store.uiTheme = .darkroomFocus
+        XCTAssertEqual(notifyCount, 1)
+
+        store.uiTheme = .warmPaper
+        XCTAssertEqual(notifyCount, 2)
+
+        let reloaded = AppSettingsStore(
+            userDefaults: defaults,
+            storageKey: "settings",
+            secretStore: InMemorySecretStore()
+        )
+        XCTAssertEqual(reloaded.uiTheme, .warmPaper)
     }
 }

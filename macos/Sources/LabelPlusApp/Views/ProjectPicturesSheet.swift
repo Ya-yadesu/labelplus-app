@@ -59,6 +59,11 @@ struct ProjectPicturesSheet: View {
     @State private var filterText: String = ""
     @State private var confirmDestructiveRemoval = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var palette: ThemePalette {
+        viewModel.settingsStore.uiTheme.palette(for: colorScheme)
+    }
 
     private func existsOnDisk(_ name: String) -> Bool {
         WorkspaceViewModel.safeImageURL(in: mode.directory, pageName: name) != nil
@@ -95,34 +100,23 @@ struct ProjectPicturesSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let p = palette
+        VStack(alignment: .leading, spacing: 14) {
             // Header
             HStack(spacing: 10) {
-                Image(systemName: mode.isNewProject ? "folder.badge.plus" : "photo.stack")
-                    .font(.title2)
-                    .foregroundStyle(Color.accentColor)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(mode.isNewProject ? "选择要纳入新翻译的图片" : "管理项目图片")
-                        .font(.headline)
-                    if let targetName = mode.targetFileName {
-                        Text("将创建：\(targetName) · 图片目录：\(mode.directory.path)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    } else {
-                        Text("图片目录：\(mode.directory.path)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                }
-                Spacer()
+                ThemeSheetHeader(
+                    icon: mode.isNewProject ? "folder.badge.plus" : "photo.stack",
+                    tint: .accentColor,
+                    title: mode.isNewProject ? "选择要纳入新翻译的图片" : "管理项目图片",
+                    subtitle: mode.targetFileName.map { "将创建：\($0) · 图片目录：\(mode.directory.path)" }
+                        ?? "图片目录：\(mode.directory.path)"
+                )
                 TextField("筛选未选图片…", text: $filterText)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 180)
             }
+
+            p.horizontalHairline
 
             // Dual-pane shuttle area
             HStack(spacing: 12) {
@@ -342,6 +336,7 @@ struct ProjectPicturesSheet: View {
         }
         .padding(20)
         .frame(width: 720, height: 480)
+        .background(p.panelBackground)
         .onAppear {
             initializeLists()
         }
