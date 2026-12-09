@@ -6,6 +6,7 @@ pub mod error;
 pub mod format;
 pub mod model;
 mod proofread_com;
+mod proofread_command;
 mod proofread_state;
 pub mod session;
 
@@ -941,6 +942,261 @@ mod tests {
         assert!(matches!(
             DocumentSession::from_proofread_json(bad_category),
             Err(EngineError::InvalidFormat { .. })
+        ));
+    }
+
+    fn proofread_temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn proofread_save_writes_both_files_and_reloads_identically() {
+        let dir = proofread_temp_dir("lp-proofread-save");
+        let project_path = dir.join("001_校对.proofread.json");
+        std::fs::write(&project_path, PROOFREAD_V2).unwrap();
+        let path = project_path.to_string_lossy().into_owned();
+
+        let session = DocumentSession::from_proofread_file(path.clone()).unwrap();
+        session.save_proofread().unwrap();
+        assert!(!session.is_dirty());
+
+        let reloaded = DocumentSession::from_proofread_file(path).unwrap();
+        let before = session.snapshot();
+        let after = reloaded.snapshot();
+        assert_eq!(before.pages, after.pages);
+        assert_eq!(before.categories, after.categories);
+        assert_eq!(after.pages[0].labels[0].origin_text.as_deref(), Some("原文一"));
+        assert!(after.pages[0].labels[1].is_deleted);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn proofread_save_writes_bom_prefixed_lp_with_four_decimals() {
+        let dir = proofread_temp_dir("lp-proofread-lp");
+        let project_path = dir.join("001_校对.proofread.json");
+        std::fs::write(&project_path, PROOFREAD_V2).unwrap();
+        let path = project_path.to_string_lossy().into_owned();
+
+        let session = DocumentSession::from_proofread_file(path).unwrap();
+        session.save_proofread().unwrap();
+
+        let bytes = std::fs::read(dir.join("001_校对.txt")).unwrap();
+        assert_eq!(&bytes[..3], crate::format::UTF8_BOM);
+        let lp = String::from_utf8(bytes[3..].to_vec()).unwrap();
+        assert!(lp.contains("0.2500,0.5000"));
+        assert!(lp.contains("校对后一"));
+        assert!(!lp.contains("原文二"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn proofread_exports_json_and_flattened_lp_in_memory() {
+        let session = proofread_session();
+        let json = session.export_proofread_json().unwrap();
+        assert!(json.contains("\"schema_version\": 2"));
+        assert!(json.contains("\"origin_translation_index\": 0"));
+        let lp = session.export_lp_text();
+        assert!(lp.contains("校对后一"));
+        assert!(lp.contains("新增"));
+        assert!(!lp.contains("原文二"));
+    }
+
+    #[test]
+    fn proofread_text_edit_clears_confirmation_and_undoes() {
+        let session = proofread_session();
+        assert!(!session.is_dirty());
+        session
+            .set_label_translation(0, 0, "改后".into(), false)
+            .unwrap();
+        assert!(session.is_dirty());
+        let edited = &session.snapshot().pages[0].labels[0];
+        assert_eq!(edited.translation, "改后");
+        assert!(!edited.proofread_confirmed);
+        assert_eq!(edited.origin_text.as_deref(), Some("原文一"));
+
+        session.undo().unwrap();
+        let reverted = &session.snapshot().pages[0].labels[0];
+        assert_eq!(reverted.translation, "校对后一");
+        assert!(reverted.proofread_confirmed);
+        assert!(!session.is_dirty());
+
+        session.redo().unwrap();
+        assert_eq!(session.snapshot().pages[0].labels[0].translation, "改后");
+    }
+
+    #[test]
+    fn proofread_position_and_category_edits_are_undoable() {
+        let session = proofread_session();
+        session.move_label_position(0, 0, 0.4, 0.5, false).unwrap();
+        assert_eq!(session.snapshot().pages[0].labels[0].x, 0.4);
+        session.undo().unwrap();
+        assert_eq!(session.snapshot().pages[0].labels[0].x, 0.25);
+
+        session.set_label_category(0, 0, 0).unwrap();
+        assert_eq!(session.snapshot().pages[0].labels[0].category_index, 0);
+        session.undo().unwrap();
+        assert_eq!(session.snapshot().pages[0].labels[0].category_index, 1);
+    }
+
+    #[test]
+    fn proofread_removes_added_physically_and_derived_softly() {
+        let session = proofread_session();
+        // The third label is an added one: remove is physical.
+        let added_id = session.snapshot().pages[0].labels[2].runtime_id;
+        session.remove_label(0, 2).unwrap();
+        assert_eq!(session.snapshot().pages[0].labels.len(), 2);
+        session.undo().unwrap();
+        let restored = &session.snapshot().pages[0].labels[2];
+        assert_eq!(restored.runtime_id, added_id);
+        assert_eq!(restored.translation, "新增");
+
+        // The first label is derived from the translation layer: remove soft-deletes it.
+        session.remove_label(0, 0).unwrap();
+        let soft = &session.snapshot().pages[0].labels[0];
+        assert_eq!(session.snapshot().pages[0].labels.len(), 3);
+        assert!(soft.is_deleted);
+        session.restore_label(0, 0).unwrap();
+        assert!(!session.snapshot().pages[0].labels[0].is_deleted);
+        assert!(matches!(
+            session.restore_label(0, 2),
+            Err(EngineError::InvalidArgument { .. })
+        ));
+    }
+
+    #[test]
+    fn proofread_confirm_all_marks_visible_labels() {
+        let session = proofread_session();
+        session.set_proofread_confirmed(0, 0, false).unwrap();
+        session.confirm_all(0).unwrap();
+        let labels = &session.snapshot().pages[0].labels;
+        assert!(labels[0].proofread_confirmed);
+        assert!(labels[2].proofread_confirmed);
+        assert!(!labels[1].proofread_confirmed); // soft-deleted labels are skipped
+        session.undo().unwrap();
+        assert!(!session.snapshot().pages[0].labels[2].proofread_confirmed);
+    }
+
+    #[test]
+    fn proofread_rejects_structural_and_translation_only_ops() {
+        let session = proofread_session();
+        assert!(matches!(
+            session.add_page("002.jpg".into()),
+            Err(EngineError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            session.remove_page(0),
+            Err(EngineError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            session.add_category("旁白".into(), None),
+            Err(EngineError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            session.set_comment("备注".into()),
+            Err(EngineError::InvalidArgument { .. })
+        ));
+    }
+
+    const PROOFREAD_LP: &str = "1,0\n-\n框内\n框外\n-\n备注\n\n\n>>>>>>>>[001.jpg]<<<<<<<<\n----------------[1]----------------[0.2500,0.5000,1]\n第一句\n\n----------------[2]----------------[0.6000,0.7000,0]\n第二句\n\n";
+
+    #[test]
+    fn create_proofread_project_writes_json_and_lp() {
+        let dir = proofread_temp_dir("lp-proofread-create");
+        let lp_path = dir.join("001_校对.txt");
+        let project_path = dir.join("001_校对.proofread.json");
+        let presets = vec![
+            CategoryPreset {
+                name: "框内".into(),
+                color_hex: "#112233".into(),
+            },
+            CategoryPreset {
+                name: "框外".into(),
+                color_hex: "#445566".into(),
+            },
+        ];
+        let session = DocumentSession::create_proofread_from_lp_text(
+            PROOFREAD_LP.to_string(),
+            lp_path.to_string_lossy().into_owned(),
+            presets,
+            false,
+        )
+        .unwrap();
+
+        assert_eq!(session.session_kind(), SessionKind::Proofread);
+        assert!(project_path.exists());
+        assert!(lp_path.exists());
+        assert!(!session.is_dirty());
+
+        let snapshot = session.snapshot();
+        assert_eq!(snapshot.pages[0].labels.len(), 2);
+        assert_eq!(snapshot.pages[0].labels[0].translation, "第一句");
+        assert_eq!(snapshot.pages[0].labels[0].origin_index, Some(0));
+        assert_eq!(
+            snapshot.pages[0].labels[0].origin_text.as_deref(),
+            Some("第一句")
+        );
+        assert_eq!(snapshot.categories[0].color_hex, "112233");
+
+        let reloaded =
+            DocumentSession::from_proofread_file(project_path.to_string_lossy().into_owned())
+                .unwrap();
+        assert_eq!(reloaded.snapshot().pages, snapshot.pages);
+        // Colors are app-side only; the project JSON persists category names.
+        let reloaded_categories = reloaded.snapshot().categories;
+        assert_eq!(reloaded_categories.len(), snapshot.categories.len());
+        assert_eq!(reloaded_categories[0].name, "框内");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn create_proofread_project_refuses_to_overwrite() {
+        let dir = proofread_temp_dir("lp-proofread-overwrite");
+        let lp_path = dir.join("001_校对.txt");
+        let path = lp_path.to_string_lossy().into_owned();
+        DocumentSession::create_proofread_from_lp_text(
+            PROOFREAD_LP.to_string(),
+            path.clone(),
+            Vec::new(),
+            false,
+        )
+        .unwrap();
+
+        assert!(matches!(
+            DocumentSession::create_proofread_from_lp_text(
+                PROOFREAD_LP.to_string(),
+                path.clone(),
+                Vec::new(),
+                false,
+            ),
+            Err(EngineError::AlreadyExists { .. })
+        ));
+        DocumentSession::create_proofread_from_lp_text(
+            PROOFREAD_LP.to_string(),
+            path,
+            Vec::new(),
+            true,
+        )
+        .unwrap();
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn proofread_save_rejects_translation_sessions() {
+        let session = DocumentSession::new();
+        assert!(matches!(
+            session.save_proofread(),
+            Err(EngineError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            session.export_proofread_json(),
+            Err(EngineError::InvalidArgument { .. })
         ));
     }
 }

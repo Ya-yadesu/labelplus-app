@@ -331,6 +331,14 @@ pub(crate) fn load_proofread_file(path: &Path) -> Result<LoadedProofreadProject,
     Ok(loaded)
 }
 
+pub(crate) fn proofread_project_path(proofread_path: &Path) -> PathBuf {
+    let stem = proofread_path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_default();
+    proofread_path.with_file_name(format!("{stem}.proofread.json"))
+}
+
 fn proofread_lp_path(project_path: &Path) -> PathBuf {
     let name = project_path
         .file_name()
@@ -458,7 +466,7 @@ fn resolve_atomic_target_path(path: &Path) -> PathBuf {
 
 /// Atomically writes `data` to `path` via a same-directory temporary file, `sync_all`, and `rename`.
 /// Preserves symlinks by writing atomically to the resolved symlink target.
-fn write_atomic(path: &Path, data: &[u8]) -> Result<(), EngineError> {
+pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> Result<(), EngineError> {
     let target_path = resolve_atomic_target_path(path);
     let existing_perms = fs::metadata(&target_path).ok().map(|m| m.permissions());
     let tmp_path = temp_path_for(&target_path);

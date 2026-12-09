@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
 use labelplus_sdk::model::{LabelData, PageData, ProjectData};
@@ -9,10 +9,11 @@ use crate::command::{
 };
 use crate::error::EngineError;
 use crate::format::{
-    LoadedProject, export_lp_text, export_meo_json, load_file, load_lp_text, load_meo_json,
-    load_proofread_file, load_proofread_json, write_file_for_format,
+    LoadedProject, LoadedProofreadProject, export_lp_text, export_meo_json, load_file, load_lp_text,
+    load_meo_json,
+    load_proofread_file, load_proofread_json, proofread_project_path, write_file_for_format,
 };
-use crate::proofread_com;
+use crate::proofread_com::{self, ProjectHandle};
 use crate::proofread_state::{ProofreadState, validate_project};
 use crate::model::{
     CategoryPreset, DocumentEvent, DocumentFormat, PageRenameEntry, PageSnapshot, ProjectSnapshot,
@@ -203,6 +204,44 @@ pub struct DocumentSession {
     inner: Mutex<SessionInner>,
 }
 
+impl DocumentSession {
+    fn is_proofread_session(&self) -> bool {
+        matches!(
+            &self.inner.lock().unwrap_or_else(|e| e.into_inner()).backend,
+            Backend::Proofread(_)
+        )
+    }
+
+    fn with_proofread<R>(
+        &self,
+        edit: impl FnOnce(&mut ProofreadState) -> Result<(R, Option<DocumentEvent>), EngineError>,
+    ) -> Result<R, EngineError> {
+        let (result, event, listeners) = {
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            match &mut session_guard.backend {
+                Backend::Proofread(state) => {
+                    let (result, event) = edit(state)?;
+                    let listeners = state
+                        .listeners
+                        .iter()
+                        .map(|e| Arc::clone(&e.listener))
+                        .collect::<Vec<_>>();
+                    (result, event, listeners)
+                }
+                Backend::Standard(_) => {
+                    return Err(EngineError::InvalidArgument {
+                        message: "not a proofread session".into(),
+                    });
+                }
+            }
+        };
+        if let Some(event) = event {
+            dispatch_event(event, listeners);
+        }
+        Ok(result)
+    }
+}
+
 #[uniffi::export]
 impl DocumentSession {
     #[uniffi::constructor]
@@ -315,6 +354,57 @@ impl DocumentSession {
             inner: Mutex::new(SessionInner::from_proofread(ProofreadState::from_loaded(
                 loaded,
             ))),
+        }))
+    }
+
+    #[uniffi::constructor]
+    pub fn create_proofread_from_lp_text(
+        lp: String,
+        proofread_path: String,
+        presets: Vec<CategoryPreset>,
+        overwrite: bool,
+    ) -> Result<Arc<Self>, EngineError> {
+        let lp_path = PathBuf::from(&proofread_path);
+        let project_path = proofread_project_path(&lp_path);
+        if !overwrite && project_path.exists() {
+            return Err(EngineError::AlreadyExists {
+                path: project_path.to_string_lossy().into_owned(),
+            });
+        }
+
+        let project = ProjectHandle::from_sdk(labelplus_sdk::proofread::import_lp_text(&lp)?);
+        proofread_com::enable_proofread_mode(&project)?;
+
+        let category_count = proofread_com::category_count(&project);
+        let mut category_colors = Vec::with_capacity(category_count as usize);
+        for index in 0..category_count {
+            let name = proofread_com::category_name(&project, index).unwrap_or_default();
+            let color = presets
+                .iter()
+                .find(|preset| preset.name.trim() == name)
+                .and_then(|preset| normalize_color_hex(&preset.color_hex))
+                .unwrap_or_else(|| default_color_for_index(index as usize));
+            category_colors.push(color);
+        }
+
+        let page_count = proofread_com::page_count(&project);
+        let mut origins = Vec::with_capacity(page_count as usize);
+        for page in 0..page_count {
+            let count = proofread_com::proofread_count(&project, page)?;
+            origins.push((0..count).map(Some).collect());
+        }
+
+        let loaded = LoadedProofreadProject {
+            project,
+            category_colors,
+            project_path: Some(project_path),
+            lp_path: Some(lp_path),
+            origins,
+        };
+        let mut state = ProofreadState::from_loaded(loaded);
+        state.save()?;
+        Ok(Arc::new(Self {
+            inner: Mutex::new(SessionInner::from_proofread(state)),
         }))
     }
 
@@ -659,6 +749,12 @@ impl DocumentSession {
         category_index: u32,
         translation: String,
     ) -> Result<u32, EngineError> {
+        if self.is_proofread_session() {
+            let text = translation.clone();
+            return self.with_proofread(|state| {
+                state.add_label(page_index, x, y, category_index, text)
+            });
+        }
         validate_coords(x, y)?;
         let (label_index, event, listeners) = {
             let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -685,6 +781,13 @@ impl DocumentSession {
     }
 
     pub fn remove_label(&self, page_index: u32, label_index: u32) -> Result<(), EngineError> {
+        if self.is_proofread_session() {
+            return self.with_proofread(|state| {
+                state
+                    .remove_label(page_index, label_index)
+                    .map(|event| ((), event))
+            });
+        }
         let (event, listeners) = {
             let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let inner = session_guard.standard_mut()?;
@@ -728,6 +831,13 @@ impl DocumentSession {
         y: f64,
         coalesce: bool,
     ) -> Result<(), EngineError> {
+        if self.is_proofread_session() {
+            return self.with_proofread(|state| {
+                state
+                    .set_position(page_index, label_index, x, y, coalesce)
+                    .map(|event| ((), event))
+            });
+        }
         validate_coords(x, y)?;
         let (event, listeners) = {
             let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -773,6 +883,14 @@ impl DocumentSession {
         translation: String,
         coalesce: bool,
     ) -> Result<(), EngineError> {
+        if self.is_proofread_session() {
+            let text = translation.clone();
+            return self.with_proofread(|state| {
+                state
+                    .set_text(page_index, label_index, text, coalesce)
+                    .map(|event| ((), event))
+            });
+        }
         let (event, listeners) = {
             let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let inner = session_guard.standard_mut()?;
@@ -818,6 +936,14 @@ impl DocumentSession {
         proofread_text: String,
         confirmed: bool,
     ) -> Result<(), EngineError> {
+        if self.is_proofread_session() {
+            let text = proofread_text.clone();
+            return self.with_proofread(|state| {
+                state
+                    .set_text_confirmed(page_index, label_index, text, confirmed)
+                    .map(|event| ((), event))
+            });
+        }
         let (event, listeners) = {
             let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let inner = session_guard.standard_mut()?;
@@ -861,6 +987,13 @@ impl DocumentSession {
         label_index: u32,
         category_index: u32,
     ) -> Result<(), EngineError> {
+        if self.is_proofread_session() {
+            return self.with_proofread(|state| {
+                state
+                    .set_category(page_index, label_index, category_index)
+                    .map(|event| ((), event))
+            });
+        }
         let (event, listeners) = {
             let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let inner = session_guard.standard_mut()?;
@@ -905,6 +1038,13 @@ impl DocumentSession {
         from_index: u32,
         to_index: u32,
     ) -> Result<(), EngineError> {
+        if self.is_proofread_session() {
+            return self.with_proofread(|state| {
+                state
+                    .reorder_label(page_index, from_index, to_index)
+                    .map(|event| ((), event))
+            });
+        }
         let (event, listeners) = {
             let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let inner = session_guard.standard_mut()?;
@@ -935,7 +1075,56 @@ impl DocumentSession {
         Ok(())
     }
 
+    pub fn restore_label(&self, page_index: u32, label_index: u32) -> Result<(), EngineError> {
+        if self.is_proofread_session() {
+            return self.with_proofread(|state| {
+                state
+                    .restore_label(page_index, label_index)
+                    .map(|event| ((), event))
+            });
+        }
+        Err(EngineError::InvalidArgument {
+            message: "restore is only valid for proofread sessions".into(),
+        })
+    }
+
+    pub fn set_proofread_confirmed(
+        &self,
+        page_index: u32,
+        label_index: u32,
+        confirmed: bool,
+    ) -> Result<(), EngineError> {
+        if self.is_proofread_session() {
+            return self.with_proofread(|state| {
+                state
+                    .set_confirmed(page_index, label_index, confirmed)
+                    .map(|event| ((), event))
+            });
+        }
+        Err(EngineError::InvalidArgument {
+            message: "not a proofread session".into(),
+        })
+    }
+
+    pub fn confirm_all(&self, page_index: u32) -> Result<(), EngineError> {
+        if self.is_proofread_session() {
+            return self.with_proofread(|state| {
+                state
+                    .confirm_all(page_index)
+                    .map(|event| ((), event))
+            });
+        }
+        Err(EngineError::InvalidArgument {
+            message: "not a proofread session".into(),
+        })
+    }
+
     pub fn undo(&self) -> Result<(), EngineError> {
+        if self.is_proofread_session() {
+            return self.with_proofread(|state| {
+                state.undo().map(|event| ((), Some(event)))
+            });
+        }
         let (event, listeners) = {
             let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let inner = session_guard.standard_mut()?;
@@ -965,6 +1154,11 @@ impl DocumentSession {
     }
 
     pub fn redo(&self) -> Result<(), EngineError> {
+        if self.is_proofread_session() {
+            return self.with_proofread(|state| {
+                state.redo().map(|event| ((), Some(event)))
+            });
+        }
         let (event, listeners) = {
             let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let inner = session_guard.standard_mut()?;
@@ -1027,6 +1221,45 @@ impl DocumentSession {
             }
         };
         dispatch_event(event, listeners);
+    }
+
+    pub fn save_proofread(&self) -> Result<(), EngineError> {
+        let (event, listeners) = {
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            match &mut session_guard.backend {
+                Backend::Proofread(state) => {
+                    state.save()?;
+                    state.mark_saved();
+                    let event = DocumentEvent::SavedStateChanged {
+                        is_dirty: false,
+                        revision: state.revision,
+                    };
+                    let listeners = state
+                        .listeners
+                        .iter()
+                        .map(|e| Arc::clone(&e.listener))
+                        .collect::<Vec<_>>();
+                    (event, listeners)
+                }
+                Backend::Standard(_) => {
+                    return Err(EngineError::InvalidArgument {
+                        message: "not a proofread session".into(),
+                    });
+                }
+            }
+        };
+        dispatch_event(event, listeners);
+        Ok(())
+    }
+
+    pub fn export_proofread_json(&self) -> Result<String, EngineError> {
+        let session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        match &session_guard.backend {
+            Backend::Proofread(state) => state.export_json(),
+            Backend::Standard(_) => Err(EngineError::InvalidArgument {
+                message: "not a proofread session".into(),
+            }),
+        }
     }
 
     /// Marks a backup-recovered session as unsaved (`is_dirty == true`) and restores its target

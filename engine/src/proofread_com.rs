@@ -1,4 +1,4 @@
-use labelplus_sdk::interfaces::{ILpLabelBase, ILpProjectBase};
+use labelplus_sdk::string::LpStrSlice;
 use labelplus_sdk::proofread::{
     ILpProofreadLabel, ILpProofreadPage, ILpProofreadProject, ILpTranslationLabel,
 };
@@ -128,6 +128,127 @@ pub(crate) fn proofread_label(
         confirmed: unsafe { label.is_proofread_confirmed() },
         deleted: unsafe { label.is_deleted() },
     })
+}
+
+pub(crate) fn enable_proofread_mode(project: &ProjectHandle) -> Result<(), EngineError> {
+    check(unsafe { project.as_sdk().enable_proofread_mode() })
+}
+
+pub(crate) fn set_text(
+    project: &ProjectHandle,
+    page_index: u32,
+    label_index: u32,
+    text: &str,
+) -> Result<(), EngineError> {
+    let page = page(project, page_index)?;
+    let label = proofread_label_of(&page, label_index)?;
+    check(unsafe { label.set_text(LpStrSlice::from_str(text)) })
+}
+
+pub(crate) fn set_position(
+    project: &ProjectHandle,
+    page_index: u32,
+    label_index: u32,
+    x: f64,
+    y: f64,
+) -> Result<(), EngineError> {
+    let page = page(project, page_index)?;
+    let label = proofread_label_of(&page, label_index)?;
+    check(unsafe { label.set_position(x, y) })
+}
+
+pub(crate) fn set_category(
+    project: &ProjectHandle,
+    page_index: u32,
+    label_index: u32,
+    category_index: u32,
+) -> Result<(), EngineError> {
+    let page = page(project, page_index)?;
+    let label = proofread_label_of(&page, label_index)?;
+    check(unsafe { label.set_category_index(category_index) })
+}
+
+pub(crate) fn set_confirmed(
+    project: &ProjectHandle,
+    page_index: u32,
+    label_index: u32,
+    confirmed: bool,
+) -> Result<(), EngineError> {
+    let page = page(project, page_index)?;
+    let label = proofread_label_of(&page, label_index)?;
+    check(unsafe { label.set_proofread_confirmed(confirmed) })
+}
+
+pub(crate) fn add_proofread_label(
+    project: &ProjectHandle,
+    page_index: u32,
+    x: f64,
+    y: f64,
+    category_index: u32,
+    text: &str,
+) -> Result<u32, EngineError> {
+    let page = page(project, page_index)?;
+    let index = unsafe { page.proofread_label_count() };
+    check(unsafe {
+        page.add_proofread_label(
+            x,
+            y,
+            category_index,
+            LpStrSlice::from_str(text),
+            std::ptr::null_mut(),
+        )
+    })?;
+    Ok(index)
+}
+
+pub(crate) fn insert_proofread_label(
+    project: &ProjectHandle,
+    page_index: u32,
+    label_index: u32,
+    x: f64,
+    y: f64,
+    category_index: u32,
+    text: &str,
+) -> Result<(), EngineError> {
+    let page = page(project, page_index)?;
+    check(unsafe {
+        page.insert_proofread_label(
+            label_index,
+            x,
+            y,
+            category_index,
+            LpStrSlice::from_str(text),
+            std::ptr::null_mut(),
+        )
+    })
+}
+
+pub(crate) fn remove_proofread_label(
+    project: &ProjectHandle,
+    page_index: u32,
+    label_index: u32,
+) -> Result<(), EngineError> {
+    let page = page(project, page_index)?;
+    check(unsafe { page.remove_proofread_label(label_index) })
+}
+
+pub(crate) fn restore_proofread_label(
+    project: &ProjectHandle,
+    page_index: u32,
+    label_index: u32,
+) -> Result<(), EngineError> {
+    let page = page(project, page_index)?;
+    check(unsafe { page.restore_proofread_label(label_index) })
+}
+
+pub(crate) fn move_proofread_label(
+    project: &ProjectHandle,
+    page_index: u32,
+    from_index: u32,
+    to_index: u32,
+) -> Result<(), EngineError> {
+    let page = page(project, page_index)?;
+    check(unsafe { page.move_proofread_label(from_index, to_index) })
 }
 
 pub(crate) fn export_json(project: &ProjectHandle) -> Result<String, EngineError> {

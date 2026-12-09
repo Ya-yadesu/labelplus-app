@@ -22,6 +22,8 @@ pub enum EngineError {
     NothingToUndo,
     #[error("Nothing to redo")]
     NothingToRedo,
+    #[error("Already exists: {path}")]
+    AlreadyExists { path: String },
 }
 
 impl From<std::io::Error> for EngineError {
