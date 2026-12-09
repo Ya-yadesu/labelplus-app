@@ -13,6 +13,7 @@ use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
 use crate::error::EngineError;
+use crate::proofread_com::{self, ProjectHandle};
 use crate::model::{
     DocumentFormat, default_color_for_index, normalize_and_validate_category_name,
     normalize_and_validate_page_name, normalize_color_hex,
@@ -24,6 +25,32 @@ pub(crate) struct LoadedProject {
     pub project: ProjectData,
     pub category_colors: Vec<String>,
     pub source_format: DocumentFormat,
+}
+
+pub(crate) struct LoadedProofreadProject {
+    pub project: ProjectHandle,
+    pub category_colors: Vec<String>,
+    pub project_path: Option<PathBuf>,
+    pub lp_path: Option<PathBuf>,
+    pub origins: Vec<Vec<Option<u32>>>,
+}
+
+#[derive(Deserialize)]
+struct OriginIndexDoc {
+    #[serde(default)]
+    pages: Vec<OriginIndexPage>,
+}
+
+#[derive(Deserialize)]
+struct OriginIndexPage {
+    #[serde(default)]
+    proofread_labels: Vec<OriginIndexLabel>,
+}
+
+#[derive(Deserialize)]
+struct OriginIndexLabel {
+    #[serde(default)]
+    origin_translation_index: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -263,6 +290,59 @@ pub(crate) fn load_auto(input: &str) -> Result<LoadedProject, EngineError> {
 pub(crate) fn load_file(path: &Path) -> Result<LoadedProject, EngineError> {
     let content = fs::read_to_string(path)?;
     load_auto(&content)
+}
+
+pub(crate) fn load_proofread_json(input: &str) -> Result<LoadedProofreadProject, EngineError> {
+    let project = ProjectHandle::from_sdk(labelplus_sdk::proofread::load_json(input)?);
+    let category_colors =
+        default_colors_for_count(proofread_com::category_count(&project) as usize);
+    Ok(LoadedProofreadProject {
+        project,
+        category_colors,
+        project_path: None,
+        lp_path: None,
+        origins: parse_origin_indices(input),
+    })
+}
+
+/// The COM ABI has no origin-index accessor, and its interface wrappers are recreated per
+/// call so pointer identity cannot be used. The project JSON is the source of truth for
+/// the binding, so read it once at load and keep it in the session.
+fn parse_origin_indices(input: &str) -> Vec<Vec<Option<u32>>> {
+    let stripped = input.strip_prefix('\u{FEFF}').unwrap_or(input);
+    let Ok(doc) = serde_json::from_str::<OriginIndexDoc>(stripped) else {
+        return Vec::new();
+    };
+    doc.pages
+        .into_iter()
+        .map(|page| {
+            page.proofread_labels
+                .into_iter()
+                .map(|label| label.origin_translation_index)
+                .collect()
+        })
+        .collect()
+}
+
+pub(crate) fn load_proofread_file(path: &Path) -> Result<LoadedProofreadProject, EngineError> {
+    let mut loaded = load_proofread_json(&fs::read_to_string(path)?)?;
+    loaded.lp_path = Some(proofread_lp_path(path));
+    loaded.project_path = Some(path.to_path_buf());
+    Ok(loaded)
+}
+
+fn proofread_lp_path(project_path: &Path) -> PathBuf {
+    let name = project_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let stem = name.strip_suffix(".proofread.json").unwrap_or_else(|| {
+        project_path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or(name)
+    });
+    project_path.with_file_name(format!("{stem}.txt"))
 }
 
 /// Canonical UTF-8 BOM written to LP `.txt` files on disk for legacy LabelPlus / LabelPlusFX

@@ -271,6 +271,7 @@ dependencies = [
  "serde_json",
  "thiserror",
  "uniffi",
+ "windows-core",
 ]
 
 [[package]]

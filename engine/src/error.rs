@@ -39,3 +39,27 @@ impl From<labelplus_sdk::LpFormatError> for EngineError {
         }
     }
 }
+
+impl From<windows_core::HRESULT> for EngineError {
+    fn from(hr: windows_core::HRESULT) -> Self {
+        use labelplus_sdk::{
+            E_BOUNDS, E_INVALIDARG, LP_E_PROOFREAD_MODE_ACTIVE, LP_E_PROOFREAD_MODE_INACTIVE,
+        };
+        if hr == E_BOUNDS {
+            Self::OutOfBounds {
+                message: "sdk index out of bounds".into(),
+            }
+        } else if hr == E_INVALIDARG
+            || hr == LP_E_PROOFREAD_MODE_ACTIVE
+            || hr == LP_E_PROOFREAD_MODE_INACTIVE
+        {
+            Self::InvalidArgument {
+                message: format!("sdk rejected the operation (HRESULT 0x{:08X})", hr.0),
+            }
+        } else {
+            Self::InvalidFormat {
+                message: format!("sdk call failed (HRESULT 0x{:08X})", hr.0),
+            }
+        }
+    }
+}

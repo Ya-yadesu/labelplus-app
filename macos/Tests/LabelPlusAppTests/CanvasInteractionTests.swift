@@ -122,7 +122,14 @@ final class CanvasInteractionTests: XCTestCase {
                 translation: "First",
                 proofreadText: "",
                 proofreadConfirmed: false,
-                effectiveText: "First"
+                effectiveText: "First",
+                layer: .translation,
+                originIndex: nil,
+                originX: nil,
+                originY: nil,
+                originCategoryIndex: nil,
+                originText: nil,
+                isDeleted: false
             ),
             LabelSnapshot(
                 index: 1,
@@ -133,7 +140,14 @@ final class CanvasInteractionTests: XCTestCase {
                 translation: "Topmost",
                 proofreadText: "",
                 proofreadConfirmed: false,
-                effectiveText: "Topmost"
+                effectiveText: "Topmost",
+                layer: .translation,
+                originIndex: nil,
+                originX: nil,
+                originY: nil,
+                originCategoryIndex: nil,
+                originText: nil,
+                isDeleted: false
             ),
         ]
         let metrics = CanvasViewportMath.layoutMetrics(

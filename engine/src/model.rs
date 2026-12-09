@@ -1,4 +1,5 @@
 use labelplus_sdk::model::{LabelData, PageData, ProjectData};
+use std::sync::Arc;
 
 /// Default category hex palette matching LabelPlus / LabelPlusFX.
 pub const DEFAULT_COLOR_HEX_LIST: [&str; 9] = [
@@ -111,6 +112,12 @@ pub struct CategorySnapshot {
     pub color_hex: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum LabelLayer {
+    Translation,
+    Proofread,
+}
+
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct LabelSnapshot {
     pub index: u32,
@@ -122,6 +129,13 @@ pub struct LabelSnapshot {
     pub proofread_text: String,
     pub proofread_confirmed: bool,
     pub effective_text: String,
+    pub layer: LabelLayer,
+    pub origin_index: Option<u32>,
+    pub origin_x: Option<f64>,
+    pub origin_y: Option<f64>,
+    pub origin_category_index: Option<u32>,
+    pub origin_text: Option<String>,
+    pub is_deleted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -181,6 +195,11 @@ pub trait SessionEventListener: Send + Sync {
     fn on_event(&self, event: DocumentEvent);
 }
 
+pub(crate) struct ListenerEntry {
+    pub(crate) token: u64,
+    pub(crate) listener: Arc<dyn SessionEventListener>,
+}
+
 pub(crate) fn label_to_snapshot(index: u32, runtime_id: u64, label: &LabelData) -> LabelSnapshot {
     LabelSnapshot {
         index,
@@ -192,6 +211,13 @@ pub(crate) fn label_to_snapshot(index: u32, runtime_id: u64, label: &LabelData) 
         proofread_text: label.proofread_text.clone(),
         proofread_confirmed: label.proofread_confirmed,
         effective_text: label.effective_text().to_string(),
+        layer: LabelLayer::Translation,
+        origin_index: None,
+        origin_x: None,
+        origin_y: None,
+        origin_category_index: None,
+        origin_text: None,
+        is_deleted: false,
     }
 }
 

@@ -5,6 +5,8 @@ pub mod diff;
 pub mod error;
 pub mod format;
 pub mod model;
+mod proofread_com;
+mod proofread_state;
 pub mod session;
 
 pub use diff::{
@@ -14,8 +16,8 @@ pub use diff::{
 pub use error::EngineError;
 pub use model::{
     CategoryPreset, CategorySnapshot, DEFAULT_COLOR_HEX_LIST, DocumentEvent, DocumentFormat,
-    LabelSnapshot, PageRenameEntry, PageSnapshot, ProjectSnapshot, RestoreLabelInput,
-    SessionEventListener, TranslationUpdate,
+    LabelLayer, LabelSnapshot, PageRenameEntry, PageSnapshot, ProjectSnapshot, RestoreLabelInput,
+    SessionEventListener, SessionKind, TranslationUpdate,
 };
 pub use session::DocumentSession;
 
@@ -862,5 +864,83 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    const PROOFREAD_V2: &str = r#"{
+        "schema_version": 2, "lp_version": [1, 0],
+        "categories": ["框内", "框外"], "comment": "备注", "proofread_mode": true,
+        "pages": [{
+            "name": "001.jpg", "proofread_initialized": true,
+            "translation_labels": [
+                { "x": 0.25, "y": 0.5, "category_index": 1, "text": "原文一" },
+                { "x": 0.6, "y": 0.7, "category_index": 0, "text": "原文二" }
+            ],
+            "proofread_labels": [
+                { "x": 0.25, "y": 0.5, "category_index": 1, "text": "校对后一", "proofread_confirmed": true, "deleted": false, "origin_translation_index": 0 },
+                { "x": 0.6, "y": 0.7, "category_index": 0, "text": "原文二", "proofread_confirmed": false, "deleted": true, "origin_translation_index": 1 },
+                { "x": 0.3, "y": 0.4, "category_index": 0, "text": "新增", "proofread_confirmed": false, "deleted": false, "origin_translation_index": null }
+            ]
+        }]
+    }"#;
+
+    fn proofread_session() -> Arc<DocumentSession> {
+        DocumentSession::from_proofread_json(PROOFREAD_V2.to_string()).unwrap()
+    }
+
+    #[test]
+    fn proofread_project_loads_both_layers() {
+        let session = proofread_session();
+        assert_eq!(session.session_kind(), SessionKind::Proofread);
+        assert!(!session.is_dirty());
+        let snapshot = session.snapshot();
+        assert_eq!(snapshot.pages.len(), 1);
+        assert_eq!(snapshot.pages[0].name, "001.jpg");
+        assert_eq!(snapshot.pages[0].labels.len(), 3);
+        let first = &snapshot.pages[0].labels[0];
+        assert_eq!(first.layer, LabelLayer::Proofread);
+        assert_eq!(first.translation, "校对后一");
+        assert_eq!(first.effective_text, "校对后一");
+        assert!(first.proofread_confirmed);
+        assert!(!first.is_deleted);
+    }
+
+    #[test]
+    fn proofread_origins_bind_back_to_translation_layer() {
+        let snapshot = proofread_session().snapshot();
+        let derived = &snapshot.pages[0].labels[0];
+        assert_eq!(derived.origin_index, Some(0));
+        assert_eq!(derived.origin_text.as_deref(), Some("原文一"));
+        assert_eq!(derived.origin_x, Some(0.25));
+        assert_eq!(derived.origin_category_index, Some(1));
+
+        let added = &snapshot.pages[0].labels[2];
+        assert_eq!(added.origin_index, None);
+        assert_eq!(added.origin_text, None);
+    }
+
+    #[test]
+    fn proofread_deleted_and_added_flags_survive_load() {
+        let snapshot = proofread_session().snapshot();
+        assert!(snapshot.pages[0].labels[1].is_deleted);
+        assert!(!snapshot.pages[0].labels[2].is_deleted);
+        assert_eq!(snapshot.pages[0].labels[2].translation, "新增");
+    }
+
+    #[test]
+    fn proofread_project_rejects_mode_false_and_out_of_range_category() {
+        let mode_off = PROOFREAD_V2.replace("\"proofread_mode\": true", "\"proofread_mode\": false");
+        assert!(matches!(
+            DocumentSession::from_proofread_json(mode_off),
+            Err(EngineError::InvalidFormat { .. })
+        ));
+
+        let bad_category = PROOFREAD_V2.replace(
+            "{ \"x\": 0.3, \"y\": 0.4, \"category_index\": 0, \"text\": \"新增\"",
+            "{ \"x\": 0.3, \"y\": 0.4, \"category_index\": 9, \"text\": \"新增\"",
+        );
+        assert!(matches!(
+            DocumentSession::from_proofread_json(bad_category),
+            Err(EngineError::InvalidFormat { .. })
+        ));
     }
 }
