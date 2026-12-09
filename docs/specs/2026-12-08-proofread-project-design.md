@@ -115,10 +115,9 @@ SDK 导出 LP 时坐标格式化为 4 位小数（`lp_text.rs:196` 的 `{:.4}`�
 | `X.txt` | 同 stem 有 `.proofread.json` | 双层校对模式（以工程为准，先回流） |
 | `X.txt` | 无 | 翻译模式（现状，不变） |
 | `*.proofread.json` | 内容 `schema_version == 2` | 双层校对模式；若同 stem LP 存在则回流 |
-| `*.json`（v1） | `schema_version == 1` | 旧 SDK JSON（现状） |
 | `*.json`（Meo） | 有 `groupList` + `transMap` | 旧 Meo JSON（现状） |
 
-`format::load_auto` 必须按 `schema_version` 分流：`1 → load_sdk_json`，`2 → load_proofread_json`，并返回 `LoadedDocument` 枚举（详见 §4.1）。否则双击 `.proofread.json` 会掉进 v1 解析器报 `UnsupportedSchemaVersion`。
+`format::load_auto` 必须按 `schema_version` 分流：`2 → load_proofread_json`，并返回 `LoadedDocument` 枚举（详见 §4.1）。v1 SDK JSON 已移除，不保留分支；其它 `schema_version` 一律报 `InvalidFormat`。
 
 ### 3.2 创建校对工程与覆盖保护
 
@@ -183,11 +182,14 @@ enum Backend {
 
 ### 4.2 决策点 D1：engine 如何调用 SDK 双层模型
 
-`ProofreadPageData::initialize()`、`shared()`、`LpProofreadProject::from_data()` 均为 `pub(super)`，engine 只能走 `format` 函数（裸数据）或 COM 接口。三条语义（克隆初始化、软删/恢复、层锁）不在数据结构里，而在 `proofread/com.rs` 的实现里。
+**采用：直接使用现有 COM ABI（已与 SDK 作者沟通）**。engine 通过 `ILpProofreadProject` / `ILpProofreadPage` / `ILpProofreadLabel` / `ILpTranslationLabel` 读写校对文档，不在 SDK 侧新增 Rust 专属 API，也不在 engine 复制领域语义。
 
-**采用方案 a**：engine 自行实现约 60 行语义。理由：规则只有三条、边界清晰、集中在一个文件、有测试锁住；不值得为它把 `windows-core` 与 `unsafe` COM 引入 engine。
+理由：Rust 只是当前实现的便利选择，契约应停在跨语言的 COM ABI 上。初始化、软删/恢复、层锁、级联清理因此只有 SDK 内一份实现，SDK 保持现有 `pub(super)` 边界不变。
 
-**后续优化**：与 SDK 作者同步时，请其把 `initialize()` 设为 `pub` 或提供轻量安全 Rust wrapper，即可零成本消除这 60 行复制。
+影响：
+
+- `ProofreadState` 持有一个 `ILpProofreadProject`，打开、命令、快照、保存都经接口完成；不引入新的第三方 crate（`windows-core` 本就在依赖图中，engine 直接声明同版本以便命名 `HRESULT`）。COM 风格 vtable 在 macOS 上可用，不需要 Windows COM 运行时。
+- 接口没有 origin 索引访问器：快照的 `origin_index`（§4.3）由 engine 用 `get_origin_translation_label` 取出 origin，再遍历翻译标签、按 `IUnknown` 身份比对得出。
 
 ### 4.3 快照扩展
 
@@ -263,7 +265,7 @@ SDK 的 `proofread::format::from_json_str` 允许 `proofread_mode: false`、空�
 | 风险 | 影响 | 缓解 |
 |---|---|---|
 | `session.rs` 门面重构触及翻译主流程 | 既有行为回归 | 既有逻辑原样搬迁、不改语义；19 Rust + 44 Swift 用例为闸门；先提交纯重构（行为不变）再叠加校对后端 |
-| SDK 处于 feature 分支，接口会继续改 | 引擎返工 | 只接 `format` + 数据模型；语义集中在 `proofread_state.rs` |
+| SDK 处于 feature 分支，接口会继续改 | 引擎返工 | 只接现有 COM ABI；语义集中在 SDK，`proofread_state.rs` 只做命令与快照 |
 | 结构性变更无法回流 | 外部大改后用户需二选一 | 文档明确预期；面板给出清晰出口 |
 | Ambiguous 阈值靠猜 | 误配进面板或漏配 | 常量集中、真实样本校准（P2） |
 | 基准冻结：工程内基准是快照 | 翻译稿后续更新不同步 | 明确定义「工程 = 某一版翻译的快照」；「重新挂基」列为后续需求 |
