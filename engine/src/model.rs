@@ -71,6 +71,12 @@ pub enum DocumentFormat {
     MeoJson,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum SessionKind {
+    Translation,
+    Proofread,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct CategoryPreset {
     pub name: String,

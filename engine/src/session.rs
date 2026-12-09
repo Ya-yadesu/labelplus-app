@@ -14,8 +14,8 @@ use crate::format::{
 };
 use crate::model::{
     CategoryPreset, DocumentEvent, DocumentFormat, PageRenameEntry, PageSnapshot, ProjectSnapshot,
-    RestoreLabelInput, SessionEventListener, TranslationUpdate, build_categories_snapshot,
-    default_color_for_index, normalize_and_validate_category_name,
+    RestoreLabelInput, SessionEventListener, SessionKind, TranslationUpdate,
+    build_categories_snapshot, default_color_for_index, normalize_and_validate_category_name,
     normalize_and_validate_page_name, normalize_color_hex, page_to_snapshot,
     validate_comment_for_lp,
 };
@@ -25,7 +25,7 @@ struct ListenerEntry {
     listener: Arc<dyn SessionEventListener>,
 }
 
-struct SessionInner {
+struct StandardState {
     state: EngineState,
     source_format: DocumentFormat,
     undo_stack: Vec<Command>,
@@ -37,7 +37,7 @@ struct SessionInner {
     listeners: Vec<ListenerEntry>,
 }
 
-impl SessionInner {
+impl StandardState {
     fn from_loaded(loaded: LoadedProject) -> Self {
         Self {
             state: EngineState::new(loaded.project, loaded.category_colors),
@@ -158,6 +158,36 @@ fn validate_coords(x: f64, y: f64) -> Result<(), EngineError> {
     Ok(())
 }
 
+enum Backend {
+    Standard(StandardState),
+}
+
+/// Session storage. Task 1 keeps a single backend so behavior stays identical;
+/// the proofread backend is added on top of this dispatch.
+struct SessionInner {
+    backend: Backend,
+}
+
+impl SessionInner {
+    fn from_standard(state: StandardState) -> Self {
+        Self {
+            backend: Backend::Standard(state),
+        }
+    }
+
+    fn standard_mut(&mut self) -> &mut StandardState {
+        match &mut self.backend {
+            Backend::Standard(state) => state,
+        }
+    }
+
+    fn standard(&self) -> &StandardState {
+        match &self.backend {
+            Backend::Standard(state) => state,
+        }
+    }
+}
+
 #[derive(uniffi::Object)]
 pub struct DocumentSession {
     inner: Mutex<SessionInner>,
@@ -177,7 +207,7 @@ impl DocumentSession {
             source_format: DocumentFormat::LpText,
         };
         Arc::new(Self {
-            inner: Mutex::new(SessionInner::from_loaded(loaded)),
+            inner: Mutex::new(SessionInner::from_standard(StandardState::from_loaded(loaded))),
         })
     }
 
@@ -236,7 +266,7 @@ impl DocumentSession {
             source_format: default_format,
         };
         Ok(Arc::new(Self {
-            inner: Mutex::new(SessionInner::from_loaded(loaded)),
+            inner: Mutex::new(SessionInner::from_standard(StandardState::from_loaded(loaded))),
         }))
     }
 
@@ -244,7 +274,7 @@ impl DocumentSession {
     pub fn from_file(path: String) -> Result<Arc<Self>, EngineError> {
         let loaded = load_file(Path::new(&path))?;
         Ok(Arc::new(Self {
-            inner: Mutex::new(SessionInner::from_loaded(loaded)),
+            inner: Mutex::new(SessionInner::from_standard(StandardState::from_loaded(loaded))),
         }))
     }
 
@@ -252,7 +282,7 @@ impl DocumentSession {
     pub fn from_lp_text(text: String) -> Result<Arc<Self>, EngineError> {
         let loaded = load_lp_text(&text)?;
         Ok(Arc::new(Self {
-            inner: Mutex::new(SessionInner::from_loaded(loaded)),
+            inner: Mutex::new(SessionInner::from_standard(StandardState::from_loaded(loaded))),
         }))
     }
 
@@ -260,12 +290,13 @@ impl DocumentSession {
     pub fn from_meo_json(json: String) -> Result<Arc<Self>, EngineError> {
         let loaded = load_meo_json(&json)?;
         Ok(Arc::new(Self {
-            inner: Mutex::new(SessionInner::from_loaded(loaded)),
+            inner: Mutex::new(SessionInner::from_standard(StandardState::from_loaded(loaded))),
         }))
     }
 
     pub fn add_listener(&self, listener: Box<dyn SessionEventListener>) -> u64 {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = session_guard.standard_mut();
         let token = inner.next_listener_token;
         inner.next_listener_token += 1;
         inner.listeners.push(ListenerEntry {
@@ -276,17 +307,20 @@ impl DocumentSession {
     }
 
     pub fn remove_listener(&self, token: u64) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = session_guard.standard_mut();
         inner.listeners.retain(|e| e.token != token);
     }
 
     pub fn snapshot(&self) -> ProjectSnapshot {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = session_guard.standard();
         inner.snapshot()
     }
 
     pub fn page_snapshot(&self, page_index: u32) -> Result<PageSnapshot, EngineError> {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = session_guard.standard();
         let idx = inner.state.validate_page_index(page_index)?;
         let guard = inner.state.project.pages[idx]
             .read()
@@ -301,17 +335,24 @@ impl DocumentSession {
     }
 
     pub fn is_dirty(&self) -> bool {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = session_guard.standard();
         inner.is_dirty()
     }
 
+    pub fn session_kind(&self) -> SessionKind {
+        SessionKind::Translation
+    }
+
     pub fn can_undo(&self) -> bool {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = session_guard.standard();
         !inner.undo_stack.is_empty()
     }
 
     pub fn can_redo(&self) -> bool {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = session_guard.standard();
         !inner.redo_stack.is_empty()
     }
 
@@ -319,7 +360,8 @@ impl DocumentSession {
         validate_comment_for_lp(&comment)
             .map_err(|message| EngineError::InvalidArgument { message })?;
         let (event, listeners) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             if inner.state.project.comment == comment {
                 return Ok(());
             }
@@ -341,7 +383,8 @@ impl DocumentSession {
         let normalized = normalize_and_validate_category_name(&name)
             .map_err(|message| EngineError::InvalidArgument { message })?;
         let (new_index, event, listeners) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             if inner
                 .state
                 .project
@@ -384,7 +427,8 @@ impl DocumentSession {
             })?;
 
         let (event, listeners) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             let idx = inner.state.validate_category_index(index)?;
             if inner
                 .state
@@ -416,7 +460,8 @@ impl DocumentSession {
 
     pub fn remove_category(&self, index: u32) -> Result<(), EngineError> {
         let (event, listeners) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             let idx = inner.state.validate_category_index(index)?;
             if inner.state.project.categories.len() <= 1 {
                 return Err(EngineError::InvalidArgument {
@@ -443,7 +488,8 @@ impl DocumentSession {
         let trimmed = normalize_and_validate_page_name(&name)
             .map_err(|message| EngineError::InvalidArgument { message })?;
         let (new_idx, event, listeners) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             let exists = inner.state.project.pages.iter().any(|p| {
                 p.read()
                     .unwrap_or_else(|e| e.into_inner())
@@ -469,7 +515,8 @@ impl DocumentSession {
         let trimmed = normalize_and_validate_page_name(&name)
             .map_err(|message| EngineError::InvalidArgument { message })?;
         let (event, listeners) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             let idx = inner.state.validate_page_index(page_index)?;
             let old_name = inner.state.project.pages[idx]
                 .read()
@@ -508,7 +555,8 @@ impl DocumentSession {
 
     pub fn remove_page(&self, page_index: u32) -> Result<(), EngineError> {
         let (event, listeners) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             let idx = inner.state.validate_page_index(page_index)?;
             let (name, labels) = {
                 let page = inner.state.project.pages[idx]
@@ -536,7 +584,8 @@ impl DocumentSession {
 
     pub fn move_page(&self, from_index: u32, to_index: u32) -> Result<(), EngineError> {
         let (event, listeners) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             let from = inner.state.validate_page_index(from_index)?;
             let to = inner.state.validate_page_index(to_index)?;
             if from == to {
@@ -562,7 +611,8 @@ impl DocumentSession {
     ) -> Result<u32, EngineError> {
         validate_coords(x, y)?;
         let (label_index, event, listeners) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             let p_idx = inner.state.validate_page_index(page_index)?;
             inner.state.validate_category_index(category_index)?;
             let insert_index = inner.state.project.pages[p_idx]
@@ -586,7 +636,8 @@ impl DocumentSession {
 
     pub fn remove_label(&self, page_index: u32, label_index: u32) -> Result<(), EngineError> {
         let (event, listeners) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             let p_idx = inner.state.validate_page_index(page_index)?;
             let l_idx = label_index as usize;
             let label = {
@@ -629,7 +680,8 @@ impl DocumentSession {
     ) -> Result<(), EngineError> {
         validate_coords(x, y)?;
         let (event, listeners) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             let p_idx = inner.state.validate_page_index(page_index)?;
             let (old_x, old_y) = {
                 let page = inner.state.project.pages[p_idx]
@@ -672,7 +724,8 @@ impl DocumentSession {
         coalesce: bool,
     ) -> Result<(), EngineError> {
         let (event, listeners) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             let p_idx = inner.state.validate_page_index(page_index)?;
             let (old_text, old_proofread_confirmed) = {
                 let page = inner.state.project.pages[p_idx]
@@ -716,7 +769,8 @@ impl DocumentSession {
         confirmed: bool,
     ) -> Result<(), EngineError> {
         let (event, listeners) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             let p_idx = inner.state.validate_page_index(page_index)?;
             let (old_text, old_confirmed) = {
                 let page = inner.state.project.pages[p_idx]
@@ -758,7 +812,8 @@ impl DocumentSession {
         category_index: u32,
     ) -> Result<(), EngineError> {
         let (event, listeners) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             let p_idx = inner.state.validate_page_index(page_index)?;
             inner.state.validate_category_index(category_index)?;
             let old_category = {
@@ -801,7 +856,8 @@ impl DocumentSession {
         to_index: u32,
     ) -> Result<(), EngineError> {
         let (event, listeners) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             let p_idx = inner.state.validate_page_index(page_index)?;
             let len = inner.state.project.pages[p_idx]
                 .read()
@@ -831,7 +887,8 @@ impl DocumentSession {
 
     pub fn undo(&self) -> Result<(), EngineError> {
         let (event, listeners) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             let cmd = inner.undo_stack.pop().ok_or(EngineError::NothingToUndo)?;
             let next_rev = inner.revision + 1;
             match cmd.revert(&mut inner.state, next_rev) {
@@ -859,7 +916,8 @@ impl DocumentSession {
 
     pub fn redo(&self) -> Result<(), EngineError> {
         let (event, listeners) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             let cmd = inner.redo_stack.pop().ok_or(EngineError::NothingToRedo)?;
             let next_rev = inner.revision + 1;
             match cmd.apply(&mut inner.state, next_rev) {
@@ -886,7 +944,8 @@ impl DocumentSession {
 
     pub fn mark_saved(&self) {
         let (event, listeners) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             inner.saved_undo_depth = Some(inner.undo_stack.len());
             inner.coalesce_open = false;
             inner.revision += 1;
@@ -908,7 +967,8 @@ impl DocumentSession {
     /// save format so closing/quitting prompts to save and ⌘S / Save As writes the original format.
     pub fn mark_recovered(&self, target_format: DocumentFormat) {
         let (event, listeners) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             inner.source_format = target_format;
             inner.saved_undo_depth = None;
             inner.coalesce_open = false;
@@ -928,13 +988,15 @@ impl DocumentSession {
     }
 
     pub fn export_lp_text(&self) -> String {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = session_guard.standard();
         export_lp_text(&inner.state.project)
     }
 
     pub fn apply_preset_colors(&self, presets: Vec<CategoryPreset>) {
         let maybe_dispatch = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             let mut changed = false;
             let state = &mut inner.state;
             for (idx, cat_name) in state.project.categories.iter().enumerate() {
@@ -977,7 +1039,8 @@ impl DocumentSession {
     ) -> Result<u32, EngineError> {
         let mut seen = HashSet::with_capacity(updates.len());
         let (applied_count, maybe_dispatch) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             let mut entries = Vec::with_capacity(updates.len());
             for upd in updates {
                 if !seen.insert((upd.page_index, upd.label_index)) {
@@ -1060,7 +1123,8 @@ impl DocumentSession {
         }
 
         let maybe_dispatch = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             let old_pages = snapshot_saved_pages(&inner.state);
             let old_names: Vec<&str> = old_pages.iter().map(|p| p.name.as_str()).collect();
             let new_names: Vec<&str> = normalized.iter().map(String::as_str).collect();
@@ -1111,7 +1175,8 @@ impl DocumentSession {
         description: String,
     ) -> Result<u32, EngineError> {
         let (changed_count, maybe_dispatch) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             let old_pages = snapshot_saved_pages(&inner.state);
             let mut new_pages = old_pages.clone();
             let mut changed = 0u32;
@@ -1180,7 +1245,8 @@ impl DocumentSession {
         }
 
         let (new_page_idx, event, listeners) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             for lbl in &labels {
                 inner.state.validate_category_index(lbl.category_index)?;
             }
@@ -1226,7 +1292,8 @@ impl DocumentSession {
     }
 
     pub fn write_backup_file(&self, path: String) -> Result<(), EngineError> {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = session_guard.standard();
         write_file_for_format(
             Path::new(&path),
             &inner.state.project,
@@ -1251,13 +1318,15 @@ impl DocumentSession {
     }
 
     pub fn export_meo_json(&self) -> Result<String, EngineError> {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = session_guard.standard();
         export_meo_json(&inner.state.project, &inner.state.category_colors)
     }
 
     pub fn save_to_file(&self, path: String, format: DocumentFormat) -> Result<(), EngineError> {
         let (event, listeners) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = session_guard.standard_mut();
             write_file_for_format(
                 Path::new(&path),
                 &inner.state.project,
@@ -1289,7 +1358,8 @@ impl DocumentSession {
         &self,
         page_index: u32,
     ) -> Result<(ProjectData, Vec<String>), EngineError> {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = session_guard.standard();
         let idx = inner.state.validate_page_index(page_index)?;
         let page_guard = inner.state.project.pages[idx]
             .read()
