@@ -1205,7 +1205,7 @@ final class WorkspaceViewModel: ObservableObject {
         }
         persistCurrentFileProgress()
         do {
-            var loaded = try DocumentSession.fromFile(path: url.path)
+            var loaded = try DocumentSession.fromAnyFile(path: url.path)
             let originalFormat = loaded.snapshot().sourceFormat
             if originalFormat == .lpText {
                 loaded.applyPresetColors(presets: settingsStore.engineColorMatchingPresets)
@@ -1267,6 +1267,77 @@ final class WorkspaceViewModel: ObservableObject {
             }
         } catch {
             reportError(error)
+        }
+    }
+
+    var isProofreadSession: Bool {
+        session.sessionKind() == .proofread
+    }
+
+    /// Opens a v2 proofread project (.proofread.json) as the workspace document.
+    @discardableResult
+    func openProofreadProject(url: URL) -> Bool {
+        guard confirmDiscardUnsavedChanges(
+            actionDescription: "打开校对工程「" + url.lastPathComponent + "」"
+        ) else {
+            return false
+        }
+        persistCurrentFileProgress()
+        do {
+            let loaded = try DocumentSession.fromProofreadFile(path: url.path)
+            replaceSession(loaded, fileURL: url)
+            imagesDirectoryURL = url.deletingLastPathComponent()
+            hudState.elapsedSeconds = 0
+            hudState.lastBackupDate = nil
+            fetchAndApplySnapshot()
+            settingsStore.recordRecentFile(url: url, pageIndex: 0, labelIndex: -1)
+            statusMessage = "已打开校对工程「" + url.lastPathComponent + "」"
+            return true
+        } catch {
+            reportError(error)
+            return false
+        }
+    }
+
+    /// Creates a v2 proofread project from LP text and opens it.
+    @discardableResult
+    func createProofreadProject(lpText: String, proofreadURL: URL) -> Bool {
+        do {
+            let loaded = try DocumentSession.createProofreadFromLpText(
+                lp: lpText,
+                proofreadPath: proofreadURL.path,
+                presets: settingsStore.engineColorMatchingPresets,
+                overwrite: false
+            )
+            let projectURL = proofreadURL.deletingPathExtension().appendingPathExtension("proofread.json")
+            replaceSession(loaded, fileURL: projectURL)
+            imagesDirectoryURL = proofreadURL.deletingLastPathComponent()
+            fetchAndApplySnapshot()
+            settingsStore.recordRecentFile(url: projectURL, pageIndex: 0, labelIndex: -1)
+            statusMessage = "已创建校对工程「" + projectURL.lastPathComponent + "」"
+            return true
+        } catch {
+            reportError(error)
+            return false
+        }
+    }
+
+    /// LP text of the in-memory document (includes unsaved edits).
+    func currentLpText() -> String {
+        session.exportLpText()
+    }
+
+    @discardableResult
+    func saveProofreadDocument() -> Bool {
+        do {
+            try session.saveProofread()
+            resetTranslationCoalescing()
+            fetchAndApplySnapshot()
+            statusMessage = "已保存校对工程「" + (currentFileURL?.lastPathComponent ?? "") + "」"
+            return true
+        } catch {
+            reportError(error)
+            return false
         }
     }
 
@@ -1359,6 +1430,9 @@ final class WorkspaceViewModel: ObservableObject {
         useExportTemplate: Bool = true,
         bypassFormatCheck: Bool = false
     ) -> Bool {
+        if isProofreadSession {
+            return saveProofreadDocument()
+        }
         if interceptWithFormatCheckIfNeeded(bypassFormatCheck: bypassFormatCheck, onProceed: { [weak self] in
             _ = self?.saveDocumentAs(
                 format: format,
@@ -1394,6 +1468,9 @@ final class WorkspaceViewModel: ObservableObject {
 
     @discardableResult
     func saveDocument(to url: URL, format: DocumentFormat) -> Bool {
+        if isProofreadSession {
+            return saveProofreadDocument()
+        }
         if reviewMode.isInProofreadSession,
            let refURL = referenceTranslationURL,
            url.standardizedFileURL == refURL.standardizedFileURL {

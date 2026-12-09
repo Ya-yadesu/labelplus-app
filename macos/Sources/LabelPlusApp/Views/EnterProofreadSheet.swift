@@ -1,4 +1,5 @@
 import AppKit
+import LabelPlusEngine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -54,10 +55,17 @@ struct EnterProofreadSheet: View {
         return ref.standardizedFileURL == proof.standardizedFileURL
     }
 
+    private var proofreadIsProject: Bool {
+        guard let proof = selectedProofreadURL else { return false }
+        return isProofreadProjectFile(path: proof.path)
+    }
+
     private var canConfirm: Bool {
-        guard let ref = selectedReferenceURL, let proof = selectedProofreadURL else {
-            return false
+        guard let proof = selectedProofreadURL else { return false }
+        if proofreadIsProject {
+            return FileManager.default.fileExists(atPath: proof.path)
         }
+        guard let ref = selectedReferenceURL else { return false }
         return ref.standardizedFileURL != proof.standardizedFileURL
             && FileManager.default.fileExists(atPath: ref.path)
             && FileManager.default.fileExists(atPath: proof.path)
@@ -175,7 +183,11 @@ struct EnterProofreadSheet: View {
                     .font(.caption)
                     .foregroundStyle(Color.red)
             } else if selectedReferenceURL != nil && selectedProofreadURL == nil {
-                Text("还需要选择校对文件；没有校对文件时，可以先创建一份副本。")
+                Text("还需要选择校对文件；没有校对文件时，可以先创建校对工程。")
+                    .font(.caption)
+                    .foregroundStyle(Color.secondary)
+            } else if selectedReferenceURL == nil && selectedProofreadURL != nil && !proofreadIsProject {
+                Text("还需要选择翻译文件；校对工程（.proofread.json）可以直接打开。")
                     .font(.caption)
                     .foregroundStyle(Color.secondary)
             }
@@ -184,7 +196,7 @@ struct EnterProofreadSheet: View {
                 Button {
                     createProofreadCopy()
                 } label: {
-                    Label("创建校对副本并开始校对", systemImage: "doc.badge.plus")
+                    Label("创建校对工程并开始校对", systemImage: "doc.badge.plus")
                 }
                 .buttonStyle(.borderedProminent)
             }
@@ -248,10 +260,24 @@ struct EnterProofreadSheet: View {
     }
 
     private func confirmSelection() {
-        guard let ref = selectedReferenceURL, let proof = selectedProofreadURL else {
+        guard let proof = selectedProofreadURL else { return }
+        inlineErrorMessage = nil
+
+        if proofreadIsProject {
+            if viewModel.openProofreadProject(url: proof) {
+                dismiss()
+            } else if let message = viewModel.lastErrorMessage, !message.isEmpty {
+                inlineErrorMessage = message
+            }
             return
         }
-        inlineErrorMessage = nil
+
+        guard let ref = selectedReferenceURL else { return }
+        let projectURL = proof.deletingPathExtension().appendingPathExtension("proofread.json")
+        if FileManager.default.fileExists(atPath: projectURL.path) {
+            inlineErrorMessage = "发现同名校对工程「" + projectURL.lastPathComponent + "」，请直接打开工程。"
+            return
+        }
 
         let entered: Bool
         if proof.standardizedFileURL == openDocumentURL?.standardizedFileURL {
@@ -274,54 +300,45 @@ struct EnterProofreadSheet: View {
         if let ref = selectedReferenceURL {
             suggestedURL = ReviewProgressStore.suggestedProofreadCopyURL(for: ref)
         } else {
-            let ext = viewModel.settingsStore.defaultSaveFormat == .lpText ? "txt" : "json"
             let directory = viewModel.imagesDirectoryURL
                 ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-            suggestedURL = directory.appendingPathComponent("未命名翻译_校对.\(ext)")
+            suggestedURL = directory.appendingPathComponent("未命名翻译_校对.txt")
         }
 
         let panel = NSSavePanel()
         panel.nameFieldStringValue = suggestedURL.lastPathComponent
         panel.directoryURL = suggestedURL.deletingLastPathComponent()
-        panel.title = "创建校对稿文件（立即落盘）"
-        panel.prompt = "创建校对稿"
-        panel.allowedContentTypes = [.plainText, .json]
+        panel.title = "创建校对工程（立即落盘）"
+        panel.prompt = "创建校对工程"
+        panel.allowedContentTypes = [.plainText]
         guard panel.runModal() == .OK, let destination = panel.url else { return }
 
-        // The open document itself must be the copy source so unsaved edits survive.
-        if selectedReferenceURL == nil && untitledDocumentCanProvideCopy {
-            if viewModel.enterProofreadModeByCloningCurrentDocument(destinationURL: destination) {
-                dismiss()
+        let lpText: String
+        if let ref = selectedReferenceURL {
+            guard ref.pathExtension.lowercased() != "json" else {
+                inlineErrorMessage = "校对工程以 LP 文本为基准，请先把 MEO 翻译导出为 .txt。"
+                return
             }
+            if ref.standardizedFileURL == openDocumentURL?.standardizedFileURL {
+                lpText = viewModel.currentLpText()
+            } else {
+                do {
+                    lpText = try String(contentsOf: ref, encoding: .utf8)
+                } catch {
+                    inlineErrorMessage = error.localizedDescription
+                    return
+                }
+            }
+        } else if untitledDocumentCanProvideCopy {
+            lpText = viewModel.currentLpText()
+        } else {
             return
         }
 
-        guard let ref = selectedReferenceURL else { return }
-
-        if ref.standardizedFileURL == openDocumentURL?.standardizedFileURL {
-            if viewModel.enterProofreadModeByCloningCurrentDocument(destinationURL: destination) {
-                dismiss()
-            }
-            return
-        }
-
-        guard destination.standardizedFileURL != ref.standardizedFileURL else {
-            inlineErrorMessage = "校对稿路径不能与原翻译稿相同，避免覆盖原稿。"
-            return
-        }
-
-        do {
-            if FileManager.default.fileExists(atPath: destination.path) {
-                try FileManager.default.removeItem(at: destination)
-            }
-            try FileManager.default.copyItem(at: ref, to: destination)
-            if viewModel.enterProofreadModeWithPair(referenceURL: ref, proofreadURL: destination) {
-                dismiss()
-            } else if let message = viewModel.lastErrorMessage, !message.isEmpty {
-                inlineErrorMessage = message
-            }
-        } catch {
-            inlineErrorMessage = error.localizedDescription
+        if viewModel.createProofreadProject(lpText: lpText, proofreadURL: destination) {
+            dismiss()
+        } else if let message = viewModel.lastErrorMessage, !message.isEmpty {
+            inlineErrorMessage = message
         }
     }
 

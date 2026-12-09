@@ -27,6 +27,13 @@ pub fn engine_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
+#[uniffi::export]
+pub fn is_proofread_project_file(path: String) -> bool {
+    std::fs::read_to_string(path)
+        .map(|content| crate::format::is_proofread_json(&content))
+        .unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
@@ -1183,6 +1190,32 @@ mod tests {
             true,
         )
         .unwrap();
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn from_any_file_dispatches_proofread_meo_and_lp() {
+        let dir = proofread_temp_dir("lp-any-file");
+
+        let project_path = dir.join("a.proofread.json");
+        std::fs::write(&project_path, PROOFREAD_V2).unwrap();
+        let project = DocumentSession::from_any_file(project_path.to_string_lossy().into_owned()).unwrap();
+        assert_eq!(project.session_kind(), SessionKind::Proofread);
+
+        let lp_path = dir.join("a.txt");
+        std::fs::write(&lp_path, PROOFREAD_LP).unwrap();
+        let lp = DocumentSession::from_any_file(lp_path.to_string_lossy().into_owned()).unwrap();
+        assert_eq!(lp.session_kind(), SessionKind::Translation);
+
+        let meo_path = dir.join("b.json");
+        std::fs::write(
+            &meo_path,
+            r#"{"version":[1,0],"groupList":[{"name":"框内","color":"FF0000"}],"transMap":{"001.jpg":[{"index":1,"groupId":0,"x":0.5,"y":0.5,"text":"hi"}]}}"#,
+        )
+        .unwrap();
+        let meo = DocumentSession::from_any_file(meo_path.to_string_lossy().into_owned()).unwrap();
+        assert_eq!(meo.session_kind(), SessionKind::Translation);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -358,6 +358,15 @@ impl DocumentSession {
     }
 
     #[uniffi::constructor]
+    pub fn from_any_file(path: String) -> Result<Arc<Self>, EngineError> {
+        let content = std::fs::read_to_string(&path)?;
+        if crate::format::is_proofread_json(&content) {
+            return Self::from_proofread_file(path);
+        }
+        Self::from_file(path)
+    }
+
+    #[uniffi::constructor]
     pub fn create_proofread_from_lp_text(
         lp: String,
         proofread_path: String,

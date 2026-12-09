@@ -331,6 +331,23 @@ pub(crate) fn load_proofread_file(path: &Path) -> Result<LoadedProofreadProject,
     Ok(loaded)
 }
 
+#[derive(Deserialize)]
+struct SchemaVersionProbe {
+    schema_version: Option<u32>,
+}
+
+/// Detects a v2 proofread project without building a full JSON DOM.
+pub(crate) fn is_proofread_json(input: &str) -> bool {
+    let stripped = input.strip_prefix('\u{FEFF}').unwrap_or(input);
+    if !stripped.trim_start().starts_with('{') {
+        return false;
+    }
+    serde_json::from_str::<SchemaVersionProbe>(stripped)
+        .ok()
+        .and_then(|probe| probe.schema_version)
+        == Some(2)
+}
+
 pub(crate) fn proofread_project_path(proofread_path: &Path) -> PathBuf {
     let stem = proofread_path
         .file_stem()
