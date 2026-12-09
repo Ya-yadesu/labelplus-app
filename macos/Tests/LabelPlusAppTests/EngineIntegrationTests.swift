@@ -78,7 +78,7 @@ final class EngineIntegrationTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(recorder.events.count, 4)
     }
 
-    func testMeoJsonPreservesCategoryColorsAndRejectsInvalidSdkJson() throws {
+    func testMeoJsonPreservesCategoryColors() throws {
         let meo = """
         {
           "version": [1, 0],
@@ -95,8 +95,6 @@ final class EngineIntegrationTests: XCTestCase {
         }
         """
 
-        XCTAssertThrowsError(try DocumentSession.fromSdkJson(json: meo))
-
         let session = try DocumentSession.fromMeoJson(json: meo)
         let snap = session.snapshot()
         XCTAssertEqual(snap.categories[0].colorHex, "AA1122")
@@ -104,7 +102,7 @@ final class EngineIntegrationTests: XCTestCase {
         XCTAssertEqual(snap.pages[0].labels[0].effectiveText, "旁白内容")
     }
 
-    func testSdkJsonColorRoundtripMeoPageOrderAndCoalesceNoop() throws {
+    func testMeoJsonPreservesPageOrderAndCoalesceNoop() throws {
         let session = DocumentSession()
         try session.updateCategory(index: 0, name: "框内", colorHex: "#123456")
         let cat2 = try session.addCategory(name: "旁白", colorHex: "#778899EE")
@@ -114,12 +112,6 @@ final class EngineIntegrationTests: XCTestCase {
         _ = try session.addPage(name: "10.jpg")
         _ = try session.addPage(name: "1.jpg")
         try session.movePage(fromIndex: 2, toIndex: 0)
-
-        // SDK JSON preserves custom 6-digit & 8-digit colors
-        let sdkJson = try session.exportSdkJson()
-        let reloadedSdk = try DocumentSession.fromSdkJson(json: sdkJson)
-        XCTAssertEqual(reloadedSdk.snapshot().categories[0].colorHex, "123456")
-        XCTAssertEqual(reloadedSdk.snapshot().categories[2].colorHex, "778899EE")
 
         // Meo JSON preserves page order including movePage
         let meoJson = try session.exportMeoJson()

@@ -96,7 +96,7 @@ mod tests {
     }
 
     #[test]
-    fn strict_sdk_json_rejects_meo_json_and_meo_loader_preserves_colors() {
+    fn meo_loader_preserves_colors_and_sorts_labels_by_index() {
         let meo = r#"{
             "version": [1, 0],
             "comment": "Meo 项目",
@@ -111,9 +111,6 @@ mod tests {
                 ]
             }
         }"#;
-
-        // SDK JSON loader MUST reject Meo JSON rather than returning an empty project!
-        assert!(DocumentSession::from_sdk_json(meo.to_string()).is_err());
 
         // Meo JSON loader preserves custom colors and sorts labels by index
         let session = DocumentSession::from_meo_json(meo.to_string()).unwrap();
@@ -204,29 +201,6 @@ mod tests {
     }
 
     #[test]
-    fn sdk_json_roundtrip_preserves_custom_and_8digit_category_colors() {
-        let session = DocumentSession::new();
-        session
-            .update_category(0, "框内".into(), "#112233".into())
-            .unwrap();
-        session
-            .add_category("旁白".into(), Some("#445566CC".into()))
-            .unwrap();
-        let page = session.add_page("001.jpg".into()).unwrap();
-        session
-            .add_label(page, 0.2, 0.3, 2, "旁白测试".into())
-            .unwrap();
-
-        let exported = session.export_sdk_json().unwrap();
-        let reloaded = DocumentSession::from_sdk_json(exported).unwrap();
-        let snap = reloaded.snapshot();
-        assert_eq!(snap.categories.len(), 3);
-        assert_eq!(snap.categories[0].color_hex, "112233");
-        assert_eq!(snap.categories[2].name, "旁白");
-        assert_eq!(snap.categories[2].color_hex, "445566CC");
-    }
-
-    #[test]
     fn meo_json_preserves_page_order_and_move_page_results() {
         let meo = r#"{
             "version": [1, 0],
@@ -272,12 +246,9 @@ mod tests {
 
     #[test]
     fn loaders_and_editors_enforce_invariants_and_legacy_group_rules() {
-        // Empty categories rejected across LP, SDK JSON, Meo JSON
+        // Empty categories rejected across LP and Meo JSON
         let empty_cat_lp = "1,0\n-\n-\n\n";
         assert!(DocumentSession::from_lp_text(empty_cat_lp.into()).is_err());
-
-        let empty_cat_sdk = r#"{"schema_version":1,"categories":[],"pages":[]}"#;
-        assert!(DocumentSession::from_sdk_json(empty_cat_sdk.into()).is_err());
 
         let empty_cat_meo = r#"{"version":[1,0],"groupList":[],"transMap":{}}"#;
         assert!(DocumentSession::from_meo_json(empty_cat_meo.into()).is_err());
@@ -286,18 +257,15 @@ mod tests {
         let oob_lp = "1,0\n-\n框内\n-\n\n>>>>>>>>[01.jpg]<<<<<<<<\n----------------[1]----------------[0.5,0.5,3]\nhi\n";
         assert!(DocumentSession::from_lp_text(oob_lp.into()).is_err());
 
-        let oob_sdk = r#"{"schema_version":1,"categories":["框内"],"pages":[{"name":"01.jpg","labels":[{"x":0.5,"y":0.5,"category_index":2,"translation":"hi"}]}]}"#;
-        assert!(DocumentSession::from_sdk_json(oob_sdk.into()).is_err());
-
         let oob_meo = r#"{"version":[1,0],"groupList":[{"name":"框内","color":"FF0000"}],"transMap":{"01.jpg":[{"index":1,"groupId":5,"x":0.5,"y":0.5,"text":"hi"}]}}"#;
         assert!(DocumentSession::from_meo_json(oob_meo.into()).is_err());
 
         // Duplicate categories & duplicate pages rejected
-        let dup_cat_sdk = r#"{"schema_version":1,"categories":["框内","框内"],"pages":[]}"#;
-        assert!(DocumentSession::from_sdk_json(dup_cat_sdk.into()).is_err());
+        let dup_cat_meo = r#"{"version":[1,0],"groupList":[{"name":"框内","color":"FF0000"},{"name":"框内","color":"00FF00"}],"transMap":{}}"#;
+        assert!(DocumentSession::from_meo_json(dup_cat_meo.into()).is_err());
 
-        let dup_page_sdk = r#"{"schema_version":1,"categories":["框内"],"pages":[{"name":"01.jpg","labels":[]},{"name":"01.jpg","labels":[]}]}"#;
-        assert!(DocumentSession::from_sdk_json(dup_page_sdk.into()).is_err());
+        let dup_page_lp = "1,0\n-\n框内\n-\n\n>>>>>>>>[01.jpg]<<<<<<<<\n----------------[1]----------------[0.1,0.1,1]\na\n\n>>>>>>>>[01.jpg]<<<<<<<<\n----------------[1]----------------[0.2,0.2,1]\nb\n";
+        assert!(DocumentSession::from_lp_text(dup_page_lp.into()).is_err());
 
         // Legacy TransGroup constraint: no whitespace or '|' in category names
         let session = DocumentSession::new();
@@ -383,14 +351,14 @@ mod tests {
 
         let file_path = tmp_dir.join("project.json");
         session
-            .save_to_file(file_path.to_string_lossy().into(), DocumentFormat::SdkJson)
+            .save_to_file(file_path.to_string_lossy().into(), DocumentFormat::MeoJson)
             .unwrap();
         // Overwrite same path a second time
         session
             .set_label_translation(page, 0, "第二次原子写入".into(), false)
             .unwrap();
         session
-            .save_to_file(file_path.to_string_lossy().into(), DocumentFormat::SdkJson)
+            .save_to_file(file_path.to_string_lossy().into(), DocumentFormat::MeoJson)
             .unwrap();
 
         let reloaded = DocumentSession::from_file(file_path.to_string_lossy().into()).unwrap();
@@ -652,22 +620,16 @@ mod tests {
         assert_eq!(page_diff.deleted_count, 1);
         assert_eq!(page_diff.added_count, 1);
 
-        // 2. Editing translation on an external SDK JSON label with proofread_confirmed = true
-        // clears proofread_confirmed so effective_text updates immediately, and undo restores it!
-        let sdk = r#"{
-            "schema_version": 1,
-            "categories": ["框内"],
-            "pages": [{
-                "name": "01.jpg",
-                "labels": [{
-                    "x": 0.5, "y": 0.5, "category_index": 0,
-                    "translation": "旧初翻",
-                    "proofread_text": "外部已确认校对",
-                    "proofread_confirmed": true
-                }]
-            }]
-        }"#;
-        let session = DocumentSession::from_sdk_json(sdk.into()).unwrap();
+        // 2. Editing translation on a label with proofread_confirmed = true clears
+        // proofread_confirmed so effective_text updates immediately, and undo restores it!
+        let session = DocumentSession::new();
+        let page = session.add_page("01.jpg".into()).unwrap();
+        session
+            .add_label(page, 0.5, 0.5, 0, "旧初翻".into())
+            .unwrap();
+        session
+            .set_label_proofread(page, 0, "外部已确认校对".into(), true)
+            .unwrap();
         assert_eq!(session.snapshot().pages[0].labels[0].effective_text, "外部已确认校对");
 
         session

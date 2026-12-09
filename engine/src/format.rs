@@ -7,11 +7,10 @@ use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use indexmap::IndexMap;
-use labelplus_sdk::format::{json as sdk_json, lp_text};
+use labelplus_sdk::format::lp_text;
 use labelplus_sdk::model::{DEFAULT_LP_VERSION, LabelData, PageData, ProjectData};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::error::EngineError;
 use crate::model::{
@@ -57,8 +56,8 @@ struct MeoFile {
     trans_map: IndexMap<String, Vec<MeoLabel>>,
 }
 
-/// Lightweight schema probes using `IgnoredAny` so `load_auto` and `load_sdk_json`
-/// never build a full `serde_json::Value` DOM just to sniff keys or extract colors.
+/// Lightweight schema probes using `IgnoredAny` so `load_auto` never builds a full
+/// `serde_json::Value` DOM just to sniff keys.
 #[derive(Deserialize)]
 struct AutoSchemaProbe {
     schema_version: Option<IgnoredAny>,
@@ -66,14 +65,6 @@ struct AutoSchemaProbe {
     group_list: Option<IgnoredAny>,
     #[serde(rename = "transMap")]
     trans_map: Option<IgnoredAny>,
-}
-
-#[derive(Deserialize)]
-struct SdkHeaderProbe {
-    schema_version: Option<IgnoredAny>,
-    pages: Option<IgnoredAny>,
-    categories: Option<IgnoredAny>,
-    category_colors: Option<Vec<String>>,
 }
 
 fn default_meo_version() -> Vec<u32> {
@@ -185,48 +176,6 @@ pub(crate) fn load_lp_text(input: &str) -> Result<LoadedProject, EngineError> {
     })
 }
 
-/// Strict SDK JSON loader: rejects arbitrary JSON objects (such as Meo JSON)
-/// that lack `schema_version` or expected SDK keys, preventing silent empty-project loads.
-pub(crate) fn load_sdk_json(input: &str) -> Result<LoadedProject, EngineError> {
-    let stripped = input.strip_prefix('\u{FEFF}').unwrap_or(input);
-    let probe: SdkHeaderProbe =
-        serde_json::from_str(stripped).map_err(|e| EngineError::InvalidFormat {
-            message: format!("invalid SDK JSON: {e}"),
-        })?;
-    if probe.schema_version.is_none() {
-        return Err(EngineError::InvalidFormat {
-            message: "missing required 'schema_version' field for SDK JSON".into(),
-        });
-    }
-    if probe.pages.is_none() && probe.categories.is_none() {
-        return Err(EngineError::InvalidFormat {
-            message: "SDK JSON must contain 'pages' or 'categories'".into(),
-        });
-    }
-
-    let mut project = sdk_json::from_json_str(stripped)?;
-    let mut category_colors = default_colors_for_count(project.categories.len());
-
-    // Optional forward-compatible color array if present in extended JSON.
-    if let Some(arr) = probe.category_colors {
-        for (idx, item) in arr.iter().enumerate() {
-            if idx < category_colors.len()
-                && let Some(hex) = normalize_color_hex(item)
-            {
-                category_colors[idx] = hex;
-            }
-        }
-    }
-
-    validate_loaded_project(&mut project, &mut category_colors)?;
-
-    Ok(LoadedProject {
-        project,
-        category_colors,
-        source_format: DocumentFormat::SdkJson,
-    })
-}
-
 /// Loader for legacy LabelPlusFX Meo JSON (`version`, `comment`, `groupList`, `transMap`).
 /// Parses directly in a single pass into `IndexMap`-backed `MeoFile` to preserve page order.
 pub(crate) fn load_meo_json(input: &str) -> Result<LoadedProject, EngineError> {
@@ -285,8 +234,8 @@ pub(crate) fn load_meo_json(input: &str) -> Result<LoadedProject, EngineError> {
     })
 }
 
-/// Auto-detects LP text, SDK JSON, or Meo JSON from file contents without
-/// building a full `serde_json::Value` AST during format detection.
+/// Auto-detects LP text or Meo JSON from file contents without building a full
+/// `serde_json::Value` AST during format detection.
 pub(crate) fn load_auto(input: &str) -> Result<LoadedProject, EngineError> {
     let stripped = input.strip_prefix('\u{FEFF}').unwrap_or(input);
     let trimmed = stripped.trim_start();
@@ -296,13 +245,15 @@ pub(crate) fn load_auto(input: &str) -> Result<LoadedProject, EngineError> {
                 message: format!("invalid JSON: {e}"),
             })?;
         if probe.schema_version.is_some() {
-            return load_sdk_json(stripped);
+            return Err(EngineError::InvalidFormat {
+                message: "unsupported JSON schema_version (only Meo JSON with 'groupList' & 'transMap' is supported)".into(),
+            });
         }
         if probe.group_list.is_some() && probe.trans_map.is_some() {
             return load_meo_json(stripped);
         }
         return Err(EngineError::InvalidFormat {
-            message: "unrecognized JSON schema (expected SDK JSON with 'schema_version' or Meo JSON with 'groupList' & 'transMap')".into(),
+            message: "unrecognized JSON schema (expected Meo JSON with 'groupList' & 'transMap')".into(),
         });
     }
 
@@ -330,35 +281,6 @@ pub(crate) const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
 pub(crate) fn export_lp_text(project: &ProjectData) -> String {
     let raw = lp_text::export_lp_text(project);
     raw.strip_prefix('\u{FEFF}').unwrap_or(&raw).to_string()
-}
-
-pub(crate) fn export_sdk_json(
-    project: &ProjectData,
-    category_colors: &[String],
-) -> Result<String, EngineError> {
-    let base = sdk_json::to_json_string(project)?;
-    let mut value: Value = serde_json::from_str(&base).map_err(|e| EngineError::InvalidFormat {
-        message: format!("failed to parse serialized SDK JSON: {e}"),
-    })?;
-    if let Some(obj) = value.as_object_mut() {
-        let colors: Vec<Value> = project
-            .categories
-            .iter()
-            .enumerate()
-            .map(|(idx, _)| {
-                Value::String(
-                    category_colors
-                        .get(idx)
-                        .cloned()
-                        .unwrap_or_else(|| default_color_for_index(idx)),
-                )
-            })
-            .collect();
-        obj.insert("category_colors".to_string(), Value::Array(colors));
-    }
-    serde_json::to_string_pretty(&value).map_err(|e| EngineError::InvalidFormat {
-        message: format!("failed to serialize SDK JSON: {e}"),
-    })
 }
 
 pub(crate) fn export_meo_json(
@@ -496,10 +418,6 @@ pub(crate) fn write_file_for_format(
             bytes.extend_from_slice(UTF8_BOM);
             bytes.extend_from_slice(text.as_bytes());
             write_atomic(path, &bytes)?;
-        }
-        DocumentFormat::SdkJson => {
-            let text = export_sdk_json(project, category_colors)?;
-            write_atomic(path, text.as_bytes())?;
         }
         DocumentFormat::MeoJson => {
             let text = export_meo_json(project, category_colors)?;

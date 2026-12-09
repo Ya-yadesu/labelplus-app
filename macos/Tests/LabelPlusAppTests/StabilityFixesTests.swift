@@ -225,8 +225,8 @@ final class StabilityFixesTests: XCTestCase {
         let legacyBakURL = tempDir.appendingPathComponent("backup/legacy.bak")
         XCTAssertNil(BackupManager.inferredSourceFilename(forBackupURL: legacyBakURL))
         XCTAssertEqual(
-            BackupManager.inferredSourceFormat(forBackupURL: legacyBakURL, fallback: .sdkJson),
-            .sdkJson
+            BackupManager.inferredSourceFormat(forBackupURL: legacyBakURL, fallback: .meoJson),
+            .meoJson
         )
 
         let vm = WorkspaceViewModel(settingsStore: store)

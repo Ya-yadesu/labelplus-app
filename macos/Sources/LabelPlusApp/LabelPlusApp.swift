@@ -481,10 +481,6 @@ struct LabelPlusApp: App {
                 Button(settingsStore.t("menu.export.meo")) {
                     viewModel.saveDocumentAs(format: .meoJson)
                 }
-
-                Button(settingsStore.t("menu.export.sdk")) {
-                    viewModel.saveDocumentAs(format: .sdkJson)
-                }
             }
 
             // 导航与工具菜单（对齐旧版快捷键）

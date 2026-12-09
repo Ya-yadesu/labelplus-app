@@ -68,7 +68,6 @@ pub fn validate_comment_for_lp(comment: &str) -> Result<(), String> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum DocumentFormat {
     LpText,
-    SdkJson,
     MeoJson,
 }
 

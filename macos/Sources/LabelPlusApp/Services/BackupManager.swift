@@ -62,7 +62,7 @@ enum BackupManager {
         case "txt":
             return .lpText
         case "json":
-            return fallback == .sdkJson ? .sdkJson : .meoJson
+            return .meoJson
         default:
             return fallback
         }

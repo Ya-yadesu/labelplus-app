@@ -322,11 +322,6 @@ final class WorkspaceViewModel: ObservableObject {
         return (completed, page.labels.count)
     }
 
-    var savedReviewReferenceURLForCurrentFile: URL? {
-        guard let url = currentFileURL else { return nil }
-        return ReviewProgressStore.peekSavedReferenceURL(for: url)
-    }
-
     /// Reference pages that were completely deleted from the editable proofread document.
     var missingReferencePages: [PageDiffSnapshot] {
         guard reviewMode == .proofreadDual, let diff = projectDiff else { return [] }
@@ -1711,20 +1706,6 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     @discardableResult
-    func enterProofreadModeByChoosingReferencePanel() -> Bool {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.title = "选择只读原翻译稿文件（.txt / .json）"
-        if let dir = currentFileURL?.deletingLastPathComponent() ?? imagesDirectoryURL {
-            panel.directoryURL = dir
-        }
-        guard panel.runModal() == .OK, let refURL = panel.url else { return false }
-        return enterProofreadModeWithReference(referenceURL: refURL)
-    }
-
-    @discardableResult
     func enterProofreadModeWithReference(referenceURL: URL) -> Bool {
         if let currentURL = currentFileURL,
            referenceURL.standardizedFileURL == currentURL.standardizedFileURL {
@@ -2946,20 +2927,19 @@ final class WorkspaceViewModel: ObservableObject {
     private func formatName(_ format: DocumentFormat) -> String {
         switch format {
         case .lpText: return "LP 文本"
-        case .sdkJson: return "SDK JSON"
         case .meoJson: return "MEO JSON"
         }
     }
 }
 
 /// Native AppKit accessory view for the New Translation `NSSavePanel` letting the user pick
-/// `.txt` (LP Text), `.json` (MEO JSON), or `.json` (SDK JSON) and auto-syncing the filename extension.
+/// `.txt` (LP Text) or `.json` (MEO JSON) and auto-syncing the filename extension.
 @MainActor
 private final class NewTranslationFormatAccessory: NSObject {
     let containerView: NSView
     private let popup: NSPopUpButton
     private weak var panel: NSSavePanel?
-    private let formats: [DefaultSaveFormat] = [.lpText, .meoJson, .sdkJson]
+    private let formats: [DefaultSaveFormat] = [.lpText, .meoJson]
     private(set) var selectedFormat: DefaultSaveFormat
 
     init(initialFormat: DefaultSaveFormat, panel: NSSavePanel) {

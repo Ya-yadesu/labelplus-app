@@ -386,7 +386,6 @@ enum L10n {
             "menu.export.lp": "导出为 LP 文件 (.txt)…",
             "menu.export.lp_page": "导出当前页为 LP 文件 (.txt)…",
             "menu.export.meo": "导出为 MEO 文件 (.json)…",
-            "menu.export.sdk": "导出为 SDK JSON (.json)…",
 
             // Tools menu
             "menu.tools": "工具",
@@ -510,7 +509,6 @@ enum L10n {
             // Dynamic enums
             "enum.save_format.lp": "LP 文本 (.txt)",
             "enum.save_format.meo": "喵版翻译文件 MEO (.json)",
-            "enum.save_format.sdk": "SDK JSON (.json)",
             "enum.scale.default": "使用初始值（80%）",
             "enum.scale.full": "全尺寸（100%）",
             "enum.scale.fit": "适应窗口",
@@ -747,7 +745,6 @@ enum L10n {
             "menu.export.lp": "匯出為 LP 檔案 (.txt)…",
             "menu.export.lp_page": "匯出目前頁為 LP 檔案 (.txt)…",
             "menu.export.meo": "匯出為 MEO 檔案 (.json)…",
-            "menu.export.sdk": "匯出為 SDK JSON (.json)…",
 
             // Tools menu
             "menu.tools": "工具",
@@ -871,7 +868,6 @@ enum L10n {
             // Dynamic enums
             "enum.save_format.lp": "LP 文字 (.txt)",
             "enum.save_format.meo": "喵版翻譯檔案 MEO (.json)",
-            "enum.save_format.sdk": "SDK JSON (.json)",
             "enum.scale.default": "使用初始值（80%）",
             "enum.scale.full": "全尺寸（100%）",
             "enum.scale.fit": "符合視窗",
@@ -1108,7 +1104,6 @@ enum L10n {
             "menu.export.lp": "Export as LP File (.txt)…",
             "menu.export.lp_page": "Export Current Page as LP (.txt)…",
             "menu.export.meo": "Export as MEO File (.json)…",
-            "menu.export.sdk": "Export as SDK JSON (.json)…",
 
             // Tools menu
             "menu.tools": "Tools",
@@ -1232,7 +1227,6 @@ enum L10n {
             // Dynamic enums
             "enum.save_format.lp": "LP Text (.txt)",
             "enum.save_format.meo": "MEO Translation (.json)",
-            "enum.save_format.sdk": "SDK JSON (.json)",
             "enum.scale.default": "Default Scale (80%)",
             "enum.scale.full": "Actual Size (100%)",
             "enum.scale.fit": "Fit to Window",

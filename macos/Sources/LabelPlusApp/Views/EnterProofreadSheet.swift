@@ -2,11 +2,25 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Entry dialog for starting Dual-File Proofread / Review Mode with strict translation-vs-proofread isolation.
+/// One-page entry dialog for Dual-File Proofread / Review Mode.
+///
+/// The page always shows both sides of the pair: a read-only translation reference and the
+/// editable proofread file. When a document is already open the user tells us which role that
+/// document plays, so its slot is filled without browsing the disk again. When only the
+/// translation side is known, a copy button creates the _校对 sibling and starts the session.
 struct EnterProofreadSheet: View {
-    private enum SheetStep {
-        case chooseEntry
-        case pickDualFiles
+    private enum CurrentFileRole: String, CaseIterable, Identifiable, Hashable {
+        case translation
+        case proofread
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .translation: return "翻译文件"
+            case .proofread: return "校对文件"
+            }
+        }
     }
 
     @ObservedObject var viewModel: WorkspaceViewModel
@@ -17,18 +31,20 @@ struct EnterProofreadSheet: View {
         viewModel.settingsStore.uiTheme.palette(for: colorScheme)
     }
 
-    @State private var step: SheetStep = .chooseEntry
     @State private var selectedReferenceURL: URL?
     @State private var selectedProofreadURL: URL?
-    @State private var autoFilledReferenceFromHistory: Bool = false
+    @State private var autoFilledReferenceFromHistory = false
+    @State private var currentFileRole: CurrentFileRole = .translation
     @State private var inlineErrorMessage: String?
 
-    private var suggestedCopyName: String {
-        if let url = viewModel.currentFileURL {
-            return ReviewProgressStore.suggestedProofreadCopyURL(for: url).lastPathComponent
-        }
-        let ext = viewModel.settingsStore.defaultSaveFormat == .lpText ? "txt" : "json"
-        return "未命名翻译_校对.\(ext)"
+    // MARK: - Derived state
+
+    private var openDocumentURL: URL? {
+        viewModel.currentFileURL
+    }
+
+    private var untitledDocumentCanProvideCopy: Bool {
+        openDocumentURL == nil && viewModel.hasOpenDocumentForProofread
     }
 
     private var isSameFileSelected: Bool {
@@ -38,7 +54,7 @@ struct EnterProofreadSheet: View {
         return ref.standardizedFileURL == proof.standardizedFileURL
     }
 
-    private var canConfirmDualPair: Bool {
+    private var canConfirm: Bool {
         guard let ref = selectedReferenceURL, let proof = selectedProofreadURL else {
             return false
         }
@@ -47,25 +63,25 @@ struct EnterProofreadSheet: View {
             && FileManager.default.fileExists(atPath: proof.path)
     }
 
-    var body: some View {
-        Group {
-            switch step {
-            case .chooseEntry:
-                chooseEntryView
-            case .pickDualFiles:
-                pickDualFilesView
-            }
-        }
-        .padding(20)
-        .frame(width: 560)
-        .background(palette.panelBackground)
+    private var canCreateCopy: Bool {
+        selectedProofreadURL == nil && (selectedReferenceURL != nil || untitledDocumentCanProvideCopy)
     }
 
-    // MARK: - Step 1: Entry Options
+    private var referenceHelperText: String? {
+        if autoFilledReferenceFromHistory {
+            return "已根据校对历史自动关联原翻译稿，可点击右侧按钮更改。"
+        }
+        if let ref = selectedReferenceURL,
+           ref.standardizedFileURL == openDocumentURL?.standardizedFileURL {
+            return "已默认填入当前打开的翻译文件，可点击右侧按钮更改。"
+        }
+        return nil
+    }
 
-    private var chooseEntryView: some View {
-        let p = palette
-        return VStack(alignment: .leading, spacing: 16) {
+    // MARK: - Body
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
             ThemeSheetHeader(
                 icon: "doc.on.doc.fill",
                 tint: .accentColor,
@@ -73,224 +89,239 @@ struct EnterProofreadSheet: View {
                 subtitle: "原翻译稿将锁定为只读参照，一切编辑、保存与自动备份仅作用于校对稿。"
             )
 
-            p.horizontalHairline
+            palette.horizontalHairline
 
-            VStack(spacing: 10) {
-                if let savedRef = viewModel.savedReviewReferenceURLForCurrentFile {
-                    optionCard(
-                        icon: "arrow.counterclockwise.circle.fill",
-                        tint: .green,
-                        title: "一键恢复上次校对会话",
-                        subtitle: "继续以「\(savedRef.lastPathComponent)」作为只读原翻译稿对照审阅，并自动恢复已完成的勾选进度。",
-                        buttonTitle: "恢复上次校对",
-                        isProminent: true
-                    ) {
-                        if viewModel.enterProofreadModeWithReference(referenceURL: savedRef) {
-                            dismiss()
+            if openDocumentURL != nil {
+                HStack(spacing: 10) {
+                    Text("当前打开的文档是")
+                        .font(.caption)
+                        .foregroundStyle(Color.secondary)
+
+                    Picker("", selection: $currentFileRole) {
+                        ForEach(CurrentFileRole.allCases) { role in
+                            Text(role.title).tag(role)
                         }
                     }
-                }
-
-                optionCard(
-                    icon: "doc.badge.plus",
-                    tint: .accentColor,
-                    title: "基于当前翻译稿新建校对副本（立即落盘）",
-                    subtitle: viewModel.hasOpenDocumentForProofread
-                        ? (viewModel.currentFileURL != nil
-                            ? "将在同目录直接创建「\(suggestedCopyName)」并切入双文件校对，原翻译稿保持只读。"
-                            : "当前文档尚未保存，点击后将先选择校对稿保存位置并立即落盘。")
-                        : "当前尚未打开翻译文档，请先打开文档或使用下方入口手动选择翻译与校对文件。",
-                    buttonTitle: "创建并开始校对",
-                    isDisabled: !viewModel.hasOpenDocumentForProofread
-                ) {
-                    if viewModel.enterProofreadModeByCloningCurrentDocument() {
-                        dismiss()
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 220)
+                    .onChange(of: currentFileRole) { _ in
+                        applyCurrentFileRole()
+                        inlineErrorMessage = nil
                     }
-                }
 
-                optionCard(
-                    icon: "arrow.left.arrow.right.square",
-                    tint: .purple,
-                    title: "打开已有校对稿，与翻译稿对照审阅",
-                    subtitle: "手动选择只读原翻译稿与已有的 .txt / .json 校对稿，确认后载入双文件对照审阅。",
-                    buttonTitle: "选择文件…",
-                    isProminent: !viewModel.hasOpenDocumentForProofread
-                ) {
-                    openDualFilePickerStep()
+                    Spacer()
                 }
-
-                optionCard(
-                    icon: "text.book.closed",
-                    tint: .orange,
-                    title: "当前文件已是校对稿，加载只读翻译稿作参照",
-                    subtitle: viewModel.hasOpenDocumentForProofread
-                        ? "保留当前文档作为可编辑校对稿，另外指定一份只读初翻稿进行坐标+文本智能对比。"
-                        : "当前尚未打开校对文档，请先打开文档或使用上方入口手动选择两个文件。",
-                    buttonTitle: "选择翻译稿…",
-                    isDisabled: !viewModel.hasOpenDocumentForProofread
-                ) {
-                    if viewModel.enterProofreadModeByChoosingReferencePanel() {
-                        dismiss()
-                    }
-                }
-            }
-
-            HStack {
-                Text("提示：校对完成勾选进度保存在 backup/review_progress/，不修改 .txt 格式。")
+            } else if untitledDocumentCanProvideCopy {
+                Text("当前文档尚未保存；创建副本时会先选择保存位置。")
                     .font(.caption)
                     .foregroundStyle(Color.secondary)
-                Spacer()
-                Button("取消") {
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
             }
-        }
-    }
 
-    // MARK: - Step 2: Manual Dual-File Picker (Translation + Proofread)
-
-    private var pickDualFilesView: some View {
-        let p = palette
-        return VStack(alignment: .leading, spacing: 16) {
-            ThemeSheetHeader(
-                icon: "arrow.left.arrow.right.square.fill",
-                tint: .purple,
-                title: "选择翻译文件与校对文件",
-                subtitle: "请分别指定只读参照的原翻译稿与可编辑的校对稿，确认后进入双文件校对模式。"
-            )
-
-            p.horizontalHairline
-
-            VStack(spacing: 10) {
-                fileSelectionCard(
-                    roleTitle: "原翻译稿",
-                    roleBadge: "只读参照",
-                    badgeColor: .blue,
-                    icon: "doc.text",
-                    placeholder: "请选择原翻译文件（.txt / .json）",
-                    selectedURL: selectedReferenceURL,
-                    helperText: autoFilledReferenceFromHistory
-                        ? "已根据校对历史自动关联原翻译稿，可点击右侧按钮更改。"
-                        : (selectedReferenceURL != nil && selectedReferenceURL == viewModel.currentFileURL
-                            ? "已默认填入当前打开的翻译文件，可点击右侧按钮更改。"
-                            : nil)
+            fileSelectionCard(
+                roleTitle: "翻译文件",
+                roleBadge: "只读参照",
+                badgeColor: .blue,
+                icon: "doc.text",
+                placeholder: "请选择原翻译文件（.txt / .json）",
+                selectedURL: selectedReferenceURL,
+                helperText: referenceHelperText
+            ) {
+                if let url = pickTranslationOrProofreadFile(
+                    title: "选择原翻译稿文件（只读参照）",
+                    initialDirectory: selectedReferenceURL?.deletingLastPathComponent()
+                        ?? selectedProofreadURL?.deletingLastPathComponent()
+                        ?? openDocumentURL?.deletingLastPathComponent()
+                        ?? viewModel.imagesDirectoryURL
                 ) {
-                    if let url = pickTranslationOrProofreadFile(
-                        title: "选择原翻译稿文件（只读参照）",
-                        initialDirectory: selectedReferenceURL?.deletingLastPathComponent()
-                            ?? selectedProofreadURL?.deletingLastPathComponent()
-                            ?? viewModel.currentFileURL?.deletingLastPathComponent()
-                            ?? viewModel.imagesDirectoryURL
-                    ) {
-                        selectedReferenceURL = url
-                        autoFilledReferenceFromHistory = false
-                        inlineErrorMessage = nil
-                    }
+                    selectedReferenceURL = url
+                    autoFilledReferenceFromHistory = false
+                    inlineErrorMessage = nil
                 }
+            }
 
-                HStack {
-                    Spacer()
-                    Button {
-                        let tmp = selectedReferenceURL
-                        selectedReferenceURL = selectedProofreadURL
-                        selectedProofreadURL = tmp
-                        autoFilledReferenceFromHistory = false
-                        inlineErrorMessage = nil
-                    } label: {
-                        Label("互换翻译稿与校对稿", systemImage: "arrow.up.arrow.down")
-                            .font(.caption)
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(selectedReferenceURL == nil && selectedProofreadURL == nil)
-                    Spacer()
-                }
-                .padding(.vertical, -4)
-
-                fileSelectionCard(
-                    roleTitle: "校对稿",
-                    roleBadge: "可编辑",
-                    badgeColor: .purple,
-                    icon: "doc.text.magnifyingglass",
-                    placeholder: "请选择已有的校对文件（.txt / .json）",
-                    selectedURL: selectedProofreadURL,
-                    helperText: nil
+            fileSelectionCard(
+                roleTitle: "校对文件",
+                roleBadge: "可编辑",
+                badgeColor: .purple,
+                icon: "doc.text.magnifyingglass",
+                placeholder: "请选择已有的校对文件（.txt / .json）",
+                selectedURL: selectedProofreadURL,
+                helperText: nil
+            ) {
+                if let url = pickTranslationOrProofreadFile(
+                    title: "选择已有的校对稿文件（可编辑）",
+                    initialDirectory: selectedProofreadURL?.deletingLastPathComponent()
+                        ?? selectedReferenceURL?.deletingLastPathComponent()
+                        ?? openDocumentURL?.deletingLastPathComponent()
+                        ?? viewModel.imagesDirectoryURL
                 ) {
-                    if let url = pickTranslationOrProofreadFile(
-                        title: "选择已有的校对稿文件（可编辑）",
-                        initialDirectory: selectedProofreadURL?.deletingLastPathComponent()
-                            ?? selectedReferenceURL?.deletingLastPathComponent()
-                            ?? viewModel.currentFileURL?.deletingLastPathComponent()
-                            ?? viewModel.imagesDirectoryURL
-                    ) {
-                        selectedProofreadURL = url
-                        inlineErrorMessage = nil
-                        if selectedReferenceURL == nil,
-                           let savedRef = ReviewProgressStore.peekSavedReferenceURL(for: url) {
-                            selectedReferenceURL = savedRef
-                            autoFilledReferenceFromHistory = true
-                        }
+                    selectedProofreadURL = url
+                    inlineErrorMessage = nil
+                    if selectedReferenceURL == nil,
+                       let savedRef = ReviewProgressStore.peekSavedReferenceURL(for: url) {
+                        selectedReferenceURL = savedRef
+                        autoFilledReferenceFromHistory = true
                     }
                 }
             }
 
             if isSameFileSelected {
-                Label("原翻译稿与校对稿不能是同一个文件，请重新选择。", systemImage: "exclamationmark.triangle.fill")
+                Label("翻译文件与校对文件不能是同一个文件，请重新选择。", systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(Color.red)
-            } else if let errorMsg = inlineErrorMessage, !errorMsg.isEmpty {
-                Label(errorMsg, systemImage: "exclamationmark.triangle.fill")
+            } else if let message = inlineErrorMessage, !message.isEmpty {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(Color.red)
+            } else if selectedReferenceURL != nil && selectedProofreadURL == nil {
+                Text("还需要选择校对文件；没有校对文件时，可以先创建一份副本。")
+                    .font(.caption)
+                    .foregroundStyle(Color.secondary)
+            }
+
+            if canCreateCopy {
+                Button {
+                    createProofreadCopy()
+                } label: {
+                    Label("创建校对副本并开始校对", systemImage: "doc.badge.plus")
+                }
+                .buttonStyle(.borderedProminent)
             }
 
             Divider()
 
             HStack {
-                Button {
-                    step = .chooseEntry
-                    inlineErrorMessage = nil
-                } label: {
-                    Label("返回", systemImage: "chevron.left")
-                }
-                .buttonStyle(.bordered)
-
-                Spacer()
-
                 Button("取消") {
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
 
-                Button("确认进入校对") {
-                    confirmDualPairSelection()
+                Spacer()
+
+                Button("开始校对") {
+                    confirmSelection()
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(!canConfirmDualPair)
+                .disabled(!canConfirm)
+            }
+        }
+        .padding(20)
+        .frame(width: 560)
+        .background(palette.panelBackground)
+        .onAppear {
+            prepareInitialState()
+        }
+    }
+
+    // MARK: - Actions
+
+    private func prepareInitialState() {
+        guard let url = openDocumentURL else { return }
+        if ReviewProgressStore.peekSavedReferenceURL(for: url) != nil {
+            currentFileRole = .proofread
+        }
+        applyCurrentFileRole()
+    }
+
+    private func applyCurrentFileRole() {
+        guard let url = openDocumentURL else { return }
+        if selectedReferenceURL?.standardizedFileURL == url.standardizedFileURL {
+            selectedReferenceURL = nil
+        }
+        if selectedProofreadURL?.standardizedFileURL == url.standardizedFileURL {
+            selectedProofreadURL = nil
+        }
+
+        switch currentFileRole {
+        case .translation:
+            selectedReferenceURL = url
+        case .proofread:
+            selectedProofreadURL = url
+            if selectedReferenceURL == nil,
+               let savedRef = ReviewProgressStore.peekSavedReferenceURL(for: url) {
+                selectedReferenceURL = savedRef
+                autoFilledReferenceFromHistory = true
             }
         }
     }
 
-    // MARK: - Actions & Helpers
-
-    private func openDualFilePickerStep() {
-        selectedReferenceURL = viewModel.currentFileURL
-        selectedProofreadURL = nil
-        autoFilledReferenceFromHistory = false
-        inlineErrorMessage = nil
-        step = .pickDualFiles
-    }
-
-    private func confirmDualPairSelection() {
-        guard let refURL = selectedReferenceURL, let proofURL = selectedProofreadURL else {
+    private func confirmSelection() {
+        guard let ref = selectedReferenceURL, let proof = selectedProofreadURL else {
             return
         }
         inlineErrorMessage = nil
-        if viewModel.enterProofreadModeWithPair(referenceURL: refURL, proofreadURL: proofURL) {
+
+        let entered: Bool
+        if proof.standardizedFileURL == openDocumentURL?.standardizedFileURL {
+            entered = viewModel.enterProofreadModeWithReference(referenceURL: ref)
+        } else {
+            entered = viewModel.enterProofreadModeWithPair(referenceURL: ref, proofreadURL: proof)
+        }
+
+        if entered {
             dismiss()
-        } else if let err = viewModel.lastErrorMessage, !err.isEmpty {
-            inlineErrorMessage = err
+        } else if let message = viewModel.lastErrorMessage, !message.isEmpty {
+            inlineErrorMessage = message
+        }
+    }
+
+    private func createProofreadCopy() {
+        inlineErrorMessage = nil
+
+        let suggestedURL: URL
+        if let ref = selectedReferenceURL {
+            suggestedURL = ReviewProgressStore.suggestedProofreadCopyURL(for: ref)
+        } else {
+            let ext = viewModel.settingsStore.defaultSaveFormat == .lpText ? "txt" : "json"
+            let directory = viewModel.imagesDirectoryURL
+                ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            suggestedURL = directory.appendingPathComponent("未命名翻译_校对.\(ext)")
+        }
+
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = suggestedURL.lastPathComponent
+        panel.directoryURL = suggestedURL.deletingLastPathComponent()
+        panel.title = "创建校对稿文件（立即落盘）"
+        panel.prompt = "创建校对稿"
+        panel.allowedContentTypes = [.plainText, .json]
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+
+        // The open document itself must be the copy source so unsaved edits survive.
+        if selectedReferenceURL == nil && untitledDocumentCanProvideCopy {
+            if viewModel.enterProofreadModeByCloningCurrentDocument(destinationURL: destination) {
+                dismiss()
+            }
+            return
+        }
+
+        guard let ref = selectedReferenceURL else { return }
+
+        if ref.standardizedFileURL == openDocumentURL?.standardizedFileURL {
+            if viewModel.enterProofreadModeByCloningCurrentDocument(destinationURL: destination) {
+                dismiss()
+            }
+            return
+        }
+
+        guard destination.standardizedFileURL != ref.standardizedFileURL else {
+            inlineErrorMessage = "校对稿路径不能与原翻译稿相同，避免覆盖原稿。"
+            return
+        }
+
+        do {
+            if FileManager.default.fileExists(atPath: destination.path) {
+                try FileManager.default.removeItem(at: destination)
+            }
+            try FileManager.default.copyItem(at: ref, to: destination)
+            if viewModel.enterProofreadModeWithPair(referenceURL: ref, proofreadURL: destination) {
+                dismiss()
+            } else if let message = viewModel.lastErrorMessage, !message.isEmpty {
+                inlineErrorMessage = message
+            }
+        } catch {
+            inlineErrorMessage = error.localizedDescription
         }
     }
 
@@ -307,6 +338,8 @@ struct EnterProofreadSheet: View {
         guard panel.runModal() == .OK else { return nil }
         return panel.url
     }
+
+    // MARK: - Shared card
 
     private func fileSelectionCard(
         roleTitle: String,
@@ -378,62 +411,6 @@ struct EnterProofreadSheet: View {
                 .strokeBorder(
                     selectedURL != nil ? badgeColor.opacity(0.45) : palette.hairline,
                     lineWidth: selectedURL != nil ? 1.1 : 0.8
-                )
-        )
-    }
-
-    private func optionCard(
-        icon: String,
-        tint: Color,
-        title: String,
-        subtitle: String,
-        buttonTitle: String,
-        isProminent: Bool = false,
-        isDisabled: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        let p = palette
-        return HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.title2)
-                .foregroundStyle(isDisabled ? Color.secondary : tint)
-                .frame(width: 30)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(isDisabled ? Color.secondary : Color.primary)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(Color.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 8)
-
-            if isProminent && !isDisabled {
-                Button(buttonTitle, action: action)
-                    .buttonStyle(.borderedProminent)
-                    .tint(tint)
-                    .controlSize(.small)
-            } else {
-                Button(buttonTitle, action: action)
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(isDisabled)
-            }
-        }
-        .padding(12)
-        .opacity(isDisabled ? 0.65 : 1.0)
-        .background(
-            RoundedRectangle(cornerRadius: p.cardCornerRadius, style: .continuous)
-                .fill(isProminent && !isDisabled ? tint.opacity(0.10) : p.cardBackground)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: p.cardCornerRadius, style: .continuous)
-                .strokeBorder(
-                    isProminent && !isDisabled ? tint.opacity(0.48) : p.hairline,
-                    lineWidth: 1
                 )
         )
     }

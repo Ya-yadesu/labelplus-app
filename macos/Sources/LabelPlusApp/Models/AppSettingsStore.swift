@@ -9,7 +9,6 @@ import SwiftUI
 enum DefaultSaveFormat: String, Codable, CaseIterable, Identifiable {
     case lpText = "lpText"
     case meoJson = "meoJson"
-    case sdkJson = "sdkJson"
 
     var id: String { rawValue }
 
@@ -21,7 +20,6 @@ enum DefaultSaveFormat: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .lpText: return L10n.t("enum.save_format.lp", language: language)
         case .meoJson: return L10n.t("enum.save_format.meo", language: language)
-        case .sdkJson: return L10n.t("enum.save_format.sdk", language: language)
         }
     }
 
@@ -29,7 +27,6 @@ enum DefaultSaveFormat: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .lpText: return .lpText
         case .meoJson: return .meoJson
-        case .sdkJson: return .sdkJson
         }
     }
 }

@@ -9,8 +9,8 @@ use crate::command::{
 };
 use crate::error::EngineError;
 use crate::format::{
-    LoadedProject, export_lp_text, export_meo_json, export_sdk_json, load_file, load_lp_text,
-    load_meo_json, load_sdk_json, write_file_for_format,
+    LoadedProject, export_lp_text, export_meo_json, load_file, load_lp_text, load_meo_json,
+    write_file_for_format,
 };
 use crate::model::{
     CategoryPreset, DocumentEvent, DocumentFormat, PageRenameEntry, PageSnapshot, ProjectSnapshot,
@@ -251,14 +251,6 @@ impl DocumentSession {
     #[uniffi::constructor]
     pub fn from_lp_text(text: String) -> Result<Arc<Self>, EngineError> {
         let loaded = load_lp_text(&text)?;
-        Ok(Arc::new(Self {
-            inner: Mutex::new(SessionInner::from_loaded(loaded)),
-        }))
-    }
-
-    #[uniffi::constructor]
-    pub fn from_sdk_json(json: String) -> Result<Arc<Self>, EngineError> {
-        let loaded = load_sdk_json(&json)?;
         Ok(Arc::new(Self {
             inner: Mutex::new(SessionInner::from_loaded(loaded)),
         }))
@@ -1256,11 +1248,6 @@ impl DocumentSession {
             &colors,
             DocumentFormat::LpText,
         )
-    }
-
-    pub fn export_sdk_json(&self) -> Result<String, EngineError> {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        export_sdk_json(&inner.state.project, &inner.state.category_colors)
     }
 
     pub fn export_meo_json(&self) -> Result<String, EngineError> {
