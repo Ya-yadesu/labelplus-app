@@ -37,6 +37,7 @@ struct EnterProofreadSheet: View {
     @State private var autoFilledReferenceFromHistory = false
     @State private var currentFileRole: CurrentFileRole = .translation
     @State private var inlineErrorMessage: String?
+    @State private var selectedProofreadIsProject = false
 
     // MARK: - Derived state
 
@@ -56,8 +57,7 @@ struct EnterProofreadSheet: View {
     }
 
     private var proofreadIsProject: Bool {
-        guard let proof = selectedProofreadURL else { return false }
-        return isProofreadProjectFile(path: proof.path)
+        selectedProofreadIsProject
     }
 
     private var canConfirm: Bool {
@@ -94,7 +94,7 @@ struct EnterProofreadSheet: View {
                 icon: "doc.on.doc.fill",
                 tint: .accentColor,
                 title: "进入双文件审阅校对模式",
-                subtitle: "原翻译稿将锁定为只读参照，一切编辑、保存与自动备份仅作用于校对稿。"
+                subtitle: "原翻译稿锁定为只读参照；也可以直接导入 .proofread.json 校对工程。"
             )
 
             palette.horizontalHairline
@@ -153,7 +153,7 @@ struct EnterProofreadSheet: View {
                 roleBadge: "可编辑",
                 badgeColor: .purple,
                 icon: "doc.text.magnifyingglass",
-                placeholder: "请选择已有的校对文件（.txt / .json）",
+                placeholder: "选择校对文件（.txt），或导入 .proofread.json 工程",
                 selectedURL: selectedProofreadURL,
                 helperText: nil
             ) {
@@ -165,6 +165,7 @@ struct EnterProofreadSheet: View {
                         ?? viewModel.imagesDirectoryURL
                 ) {
                     selectedProofreadURL = url
+                    selectedProofreadIsProject = isProofreadProjectFile(path: url.path)
                     inlineErrorMessage = nil
                     if selectedReferenceURL == nil,
                        let savedRef = ReviewProgressStore.peekSavedReferenceURL(for: url) {
@@ -173,6 +174,33 @@ struct EnterProofreadSheet: View {
                     }
                 }
             }
+
+            HStack(spacing: 8) {
+                Button {
+                    if let url = pickProofreadProjectFile() {
+                        selectedProofreadURL = url
+                        selectedProofreadIsProject = true
+                        autoFilledReferenceFromHistory = false
+                        inlineErrorMessage = nil
+                    }
+                } label: {
+                    Label("导入校对工程…", systemImage: "doc.badge.gearshape")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                if selectedProofreadIsProject {
+                    Text("已识别为 v2 校对工程：JSON 为真源，保存时同时写回压平 LP。")
+                        .font(.caption2)
+                        .foregroundStyle(Color.accentColor)
+                } else {
+                    Text("支持 .proofread.json（schema_version 2）")
+                        .font(.caption2)
+                        .foregroundStyle(Color.secondary)
+                }
+                Spacer()
+            }
+            .padding(.leading, 34)
 
             if isSameFileSelected {
                 Label("翻译文件与校对文件不能是同一个文件，请重新选择。", systemImage: "exclamationmark.triangle.fill")
@@ -244,6 +272,7 @@ struct EnterProofreadSheet: View {
         }
         if selectedProofreadURL?.standardizedFileURL == url.standardizedFileURL {
             selectedProofreadURL = nil
+            selectedProofreadIsProject = false
         }
 
         switch currentFileRole {
@@ -251,6 +280,7 @@ struct EnterProofreadSheet: View {
             selectedReferenceURL = url
         case .proofread:
             selectedProofreadURL = url
+            selectedProofreadIsProject = isProofreadProjectFile(path: url.path)
             if selectedReferenceURL == nil,
                let savedRef = ReviewProgressStore.peekSavedReferenceURL(for: url) {
                 selectedReferenceURL = savedRef
@@ -340,6 +370,26 @@ struct EnterProofreadSheet: View {
         } else if let message = viewModel.lastErrorMessage, !message.isEmpty {
             inlineErrorMessage = message
         }
+    }
+
+    private func pickProofreadProjectFile() -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.json]
+        panel.title = "选择校对工程（.proofread.json）"
+        if let dir = selectedProofreadURL?.deletingLastPathComponent()
+            ?? openDocumentURL?.deletingLastPathComponent()
+            ?? viewModel.imagesDirectoryURL {
+            panel.directoryURL = dir
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        guard isProofreadProjectFile(path: url.path) else {
+            inlineErrorMessage = "「" + url.lastPathComponent + "」不是 v2 校对工程（schema_version 2）。"
+            return nil
+        }
+        return url
     }
 
     private func pickTranslationOrProofreadFile(title: String, initialDirectory: URL?) -> URL? {
