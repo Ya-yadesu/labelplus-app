@@ -259,7 +259,9 @@ struct EnterProofreadSheet: View {
 
     private func prepareInitialState() {
         guard let url = openDocumentURL else { return }
-        if ReviewProgressStore.peekSavedReferenceURL(for: url) != nil {
+        if isProofreadProjectFile(path: url.path) {
+            currentFileRole = .proofread
+        } else if ReviewProgressStore.peekSavedReferenceURL(for: url) != nil {
             currentFileRole = .proofread
         }
         applyCurrentFileRole()
