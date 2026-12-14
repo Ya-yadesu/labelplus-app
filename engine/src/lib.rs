@@ -1609,4 +1609,41 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn proofread_lp_path_handles_multibyte_utf8_without_panic_and_fallback_cleans_up_on_error() {
+        // R6: Multibyte UTF-8 filenames where `len - suffix.len()` lands inside a UTF-8 char must never panic
+        assert_eq!(
+            crate::format::proofread_lp_path(std::path::Path::new("/tmp/中文测试文件.json")),
+            None
+        );
+        assert_eq!(
+            crate::format::proofread_lp_path(std::path::Path::new("/tmp/日本語ファイル.json")),
+            None
+        );
+        assert_eq!(
+            crate::format::proofread_lp_path(std::path::Path::new("/tmp/.proofread.json")),
+            None
+        );
+        assert_eq!(
+            crate::format::proofread_lp_path(std::path::Path::new("/tmp/第01话.PROOFREAD.JSON")),
+            Some(std::path::PathBuf::from("/tmp/第01话.txt"))
+        );
+
+        // R7: Direct fallback write cleans up newly created target file if write/sync fails mid-way
+        let dir = proofread_temp_dir("lp-fallback-cleanup");
+        let target = dir.join("partial.txt");
+        let err = crate::format::write_new_direct_fallback_with(&target, |file| {
+            use std::io::Write;
+            file.write_all(b"partial")?;
+            Err(std::io::Error::new(
+                std::io::ErrorKind::StorageFull,
+                "simulated disk full",
+            ))
+        });
+        assert!(err.is_err());
+        assert!(!target.exists(), "failed fallback write must not leave a truncated file on disk");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

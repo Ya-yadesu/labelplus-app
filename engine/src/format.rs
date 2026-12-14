@@ -385,13 +385,13 @@ pub(crate) fn has_extension_ignore_ascii_case(path: &Path, expected: &str) -> bo
 pub(crate) fn proofread_lp_path(project_path: &Path) -> Option<PathBuf> {
     let name = project_path.file_name()?.to_str()?;
     let suffix = ".proofread.json";
-    if name.len() > suffix.len()
-        && name[name.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
-    {
-        let stem = &name[..name.len() - suffix.len()];
-        return (!stem.is_empty()).then(|| project_path.with_file_name(format!("{stem}.txt")));
+    let offset = name.len().checked_sub(suffix.len())?;
+    let tail = name.get(offset..)?;
+    if !tail.eq_ignore_ascii_case(suffix) {
+        return None;
     }
-    None
+    let stem = name.get(..offset)?;
+    (!stem.is_empty()).then(|| project_path.with_file_name(format!("{stem}.txt")))
 }
 
 /// Canonical UTF-8 BOM written to LP `.txt` files on disk for legacy LabelPlus / LabelPlusFX
@@ -559,6 +559,29 @@ fn map_create_new_io_error(err: std::io::Error, target_path: &Path) -> EngineErr
     }
 }
 
+/// Non-atomic fallback for filesystems lacking both `RENAME_EXCL` and hard links
+/// (e.g. FAT32 / exFAT / SMB / FUSE). Exclusively creates `target_path` and removes
+/// the newly created file if writing or syncing fails so no truncated/empty file remains.
+pub(crate) fn write_new_direct_fallback_with<F>(
+    target_path: &Path,
+    write_fn: F,
+) -> Result<(), std::io::Error>
+where
+    F: FnOnce(&mut fs::File) -> Result<(), std::io::Error>,
+{
+    let mut direct = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target_path)?;
+    let write_res = write_fn(&mut direct);
+    drop(direct);
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(target_path);
+        return Err(err);
+    }
+    Ok(())
+}
+
 fn publish_atomic(target_path: &Path, data: &[u8], overwrite: bool) -> Result<(), EngineError> {
     let existing_perms = fs::metadata(target_path).ok().map(|m| m.permissions());
     let tmp_path = temp_path_for(target_path);
@@ -599,14 +622,11 @@ fn publish_atomic(target_path: &Path, data: &[u8], overwrite: bool) -> Result<()
             }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => return Err(err),
             Err(err) if is_link_or_rename_excl_unsupported(&err) => {
-                // 3. Final fallback for filesystems lacking both RENAME_EXCL and hard links
-                //    (e.g. FAT32 / exFAT / SMB / FUSE): exclusive create_new direct write.
-                let mut direct = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(target_path)?;
-                direct.write_all(data)?;
-                direct.sync_all()?;
+                // 3. Final non-atomic fallback with guaranteed cleanup on mid-write failure.
+                write_new_direct_fallback_with(target_path, |direct| {
+                    direct.write_all(data)?;
+                    direct.sync_all()
+                })?;
                 let _ = fs::remove_file(&tmp_path);
                 return Ok(());
             }
