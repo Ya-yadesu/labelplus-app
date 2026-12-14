@@ -74,11 +74,12 @@ struct GroupBarView: View {
                             Button(viewModel.settingsStore.t("groupbar.rename_color")) {
                                 editingCategory = EditableCategory(category: cat)
                             }
+                            .disabled(viewModel.isProofreadSession)
                             Divider()
                             Button(viewModel.settingsStore.t("groupbar.delete"), role: .destructive) {
                                 viewModel.removeCategory(index: cat.index)
                             }
-                            .disabled(viewModel.snapshot.categories.count <= 1)
+                            .disabled(viewModel.isProofreadSession || viewModel.snapshot.categories.count <= 1)
                         }
                     }
                 }
@@ -107,6 +108,7 @@ struct GroupBarView: View {
             .onHover { hovering in
                 isHoveringAddButton = hovering
             }
+            .disabled(viewModel.isProofreadSession)
             .help(viewModel.settingsStore.t("groupbar.add_help"))
         }
         .padding(.horizontal, 10)

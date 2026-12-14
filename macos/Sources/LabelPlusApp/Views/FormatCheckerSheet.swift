@@ -82,6 +82,7 @@ struct FormatCheckerSheet: View {
                     Button(store.t("format.fix_all")) {
                         viewModel.fixAllFormatIssues()
                     }
+                    .disabled(viewModel.isProofreadSession)
                     .help(store.t("format.fix_all_help"))
                 }
 

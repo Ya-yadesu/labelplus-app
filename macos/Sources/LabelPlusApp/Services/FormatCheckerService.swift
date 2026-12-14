@@ -73,7 +73,7 @@ enum FormatCheckerService {
         var issues: [FormatIssue] = []
         for (pageIdx, page) in snapshot.pages.enumerated() {
             if let targetPageIndex, pageIdx != targetPageIndex { continue }
-            for (labelIdx, label) in page.labels.enumerated() {
+            for (labelIdx, label) in page.labels.enumerated() where !label.isDeleted {
                 let rawText = label.effectiveText
                 guard !rawText.isEmpty else { continue }
                 let text = normalizeNewlines(rawText)
@@ -130,7 +130,7 @@ enum FormatCheckerService {
         var updates: [TranslationUpdate] = []
         for (pageIdx, page) in snapshot.pages.enumerated() {
             if let targetPageIndex, pageIdx != targetPageIndex { continue }
-            for (labelIdx, label) in page.labels.enumerated() {
+            for (labelIdx, label) in page.labels.enumerated() where !label.isDeleted {
                 let normalized = normalizeNewlines(label.effectiveText)
                 let fixed = autoFixText(normalized)
                 if fixed != normalized {

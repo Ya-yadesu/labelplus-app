@@ -297,20 +297,119 @@ final class WorkspaceViewModel: ObservableObject {
             return deleted
         }
         guard let idx = selectedLabelIndex else { return nil }
+        if isProofreadSession, let label = currentLabel, label.isDeleted {
+            return currentPageDiff?.entries.first(where: { $0.candidateRuntimeId == label.runtimeId })
+        }
         return diffEntry(forCandidateLabelIndex: idx)
     }
 
+    func displayNumber(forRawLabelIndex rawIndex: Int, in page: PageSnapshot? = nil) -> Int? {
+        guard let targetPage = page ?? currentPage else { return nil }
+        return ProofreadTableBuilder.displayNumber(forRawLabelIndex: rawIndex, in: targetPage)
+    }
+
+    func adjacentActiveLabelIndex(from rawIndex: Int, delta: Int) -> Int? {
+        guard let page = currentPage else { return nil }
+        return ProofreadTableBuilder.adjacentActiveLabelIndex(from: rawIndex, delta: delta, in: page)
+    }
+
+    /// Unified rows for the two-column proofread correspondence table ("翻译 | 校对"),
+    /// transparently supporting both v2 proofread projects and legacy dual-file sessions.
+    func proofreadTableRows(for page: PageSnapshot) -> [ProofreadTableRow] {
+        let pageDiff = projectDiff?.pages.first(where: { $0.pageName == page.name })
+        if isProofreadSession {
+            return ProofreadTableBuilder.buildRowsForV2(
+                page: page,
+                categories: snapshot.categories,
+                pageDiff: pageDiff,
+                markedLabelIDs: markedLabelIDs,
+                filter: reviewFilter
+            )
+        }
+        return ProofreadTableBuilder.buildRowsForLegacy(
+            page: page,
+            categories: snapshot.categories,
+            pageDiff: pageDiff,
+            completedIDs: completedReviewLabelIDs,
+            markedLabelIDs: markedLabelIDs,
+            filter: reviewFilter
+        )
+    }
+
+    func selectProofreadRow(_ row: ProofreadTableRow, focusEditor: Bool = false) {
+        if let rawIdx = row.proofreadRawIndex {
+            selectLabel(rawIdx, focusEditor: focusEditor)
+            return
+        }
+        switch row.restoreAction {
+        case .v2SoftDeleted(let rawIdx):
+            selectedDeletedReferenceEntry = nil
+            selectedLabelIndex = rawIdx
+            isEditorExpanded = true
+            requestAutoCenterOnCurrentLabel(animated: true)
+        case .legacyDeletedReference(let entry):
+            selectDeletedReferenceEntry(entry)
+        case nil:
+            if let entry = row.diffEntry, entry.status == .deleted {
+                selectDeletedReferenceEntry(entry)
+            }
+        }
+    }
+
+    func restoreProofreadRow(_ row: ProofreadTableRow) {
+        switch row.restoreAction {
+        case .v2SoftDeleted(let rawIdx):
+            restoreLabel(at: rawIdx)
+        case .legacyDeletedReference(let entry):
+            restoreDeletedReferenceLabel(entry)
+        case nil:
+            if let entry = row.diffEntry, entry.status == .deleted {
+                restoreDeletedReferenceLabel(entry)
+            }
+        }
+    }
+
+    func isProofreadRowSelected(_ row: ProofreadTableRow) -> Bool {
+        if let rawIdx = row.proofreadRawIndex {
+            return selectedLabelIndex == rawIdx && selectedDeletedReferenceEntry == nil
+        }
+        switch row.restoreAction {
+        case .v2SoftDeleted(let rawIdx):
+            if selectedLabelIndex == rawIdx && selectedDeletedReferenceEntry == nil {
+                return true
+            }
+            if let del = selectedDeletedReferenceEntry,
+               let entry = row.diffEntry,
+               del.candidateRuntimeId != nil && del.candidateRuntimeId == entry.candidateRuntimeId {
+                return true
+            }
+            return false
+        case .legacyDeletedReference(let entry):
+            return selectedDeletedReferenceEntry?.referenceIndex == entry.referenceIndex
+        case nil:
+            return false
+        }
+    }
+
     func isLabelReviewCompleted(runtimeID: UInt64) -> Bool {
-        reviewMode.isInProofreadSession && completedReviewLabelIDs.contains(runtimeID)
+        if isProofreadSession {
+            return completedReviewLabelIDs.contains(runtimeID)
+        }
+        return reviewMode.isInProofreadSession && completedReviewLabelIDs.contains(runtimeID)
     }
 
     var reviewCompletionStats: (completed: Int, total: Int) {
         var total = 0
         var completed = 0
         for page in snapshot.pages {
-            total += page.labels.count
-            for label in page.labels where completedReviewLabelIDs.contains(label.runtimeId) {
-                completed += 1
+            for label in page.labels where !label.isDeleted {
+                total += 1
+                let isDone = isProofreadSession
+                    ? label.proofreadConfirmed
+                    : completedReviewLabelIDs.contains(label.runtimeId)
+                if isDone {
+                    completed += 1
+                }
             }
         }
         return (completed, total)
@@ -318,8 +417,38 @@ final class WorkspaceViewModel: ObservableObject {
 
     var currentPageReviewStats: (completed: Int, total: Int) {
         guard let page = currentPage else { return (0, 0) }
-        let completed = page.labels.filter { completedReviewLabelIDs.contains($0.runtimeId) }.count
-        return (completed, page.labels.count)
+        var total = 0
+        var completed = 0
+        for label in page.labels where !label.isDeleted {
+            total += 1
+            let isDone = isProofreadSession
+                ? label.proofreadConfirmed
+                : completedReviewLabelIDs.contains(label.runtimeId)
+            if isDone {
+                completed += 1
+            }
+        }
+        return (completed, total)
+    }
+
+    private func syncCompletedIDsFromV2Snapshot() {
+        guard isProofreadSession else { return }
+        var ids: Set<UInt64> = []
+        for page in snapshot.pages {
+            for label in page.labels where !label.isDeleted && label.proofreadConfirmed {
+                ids.insert(label.runtimeId)
+            }
+        }
+        completedReviewLabelIDs = ids
+    }
+
+    private func activateV2ProofreadReviewMode() {
+        guard isProofreadSession else { return }
+        reviewMode = .proofreadDual
+        reviewFilter = .all
+        selectedDeletedReferenceEntry = nil
+        syncCompletedIDsFromV2Snapshot()
+        recomputeProjectDiff(forceFull: true)
     }
 
     /// Reference pages that were completely deleted from the editable proofread document.
@@ -360,7 +489,7 @@ final class WorkspaceViewModel: ObservableObject {
     private static func computeTotalCharCount(_ snapshot: ProjectSnapshot) -> Int {
         snapshot.pages.reduce(0) { acc, page in
             acc + page.labels.reduce(0) { labelAcc, label in
-                labelAcc + label.effectiveText.filter { !$0.isWhitespace }.count
+                label.isDeleted ? labelAcc : labelAcc + label.effectiveText.filter { !$0.isWhitespace }.count
             }
         }
     }
@@ -600,8 +729,11 @@ final class WorkspaceViewModel: ObservableObject {
     func selectPreviousLabel(crossPage: Bool = false) {
         guard let page = currentPage else { return }
         resetTranslationCoalescing()
-        if let idx = selectedLabelIndex, idx > 0 {
-            selectedLabelIndex = idx - 1
+        let activeIndices = ProofreadTableBuilder.activeLabelIndices(in: page)
+        if let idx = selectedLabelIndex,
+           let prevActive = activeIndices.last(where: { $0 < idx }) {
+            selectedDeletedReferenceEntry = nil
+            selectedLabelIndex = prevActive
             if let label = currentLabel {
                 activeCategoryIndex = label.categoryIndex
             }
@@ -613,10 +745,11 @@ final class WorkspaceViewModel: ObservableObject {
             guard !snapshot.pages.isEmpty else { return }
             let current = selectedPageIndex ?? 0
             let target = (current - 1 + snapshot.pages.count) % snapshot.pages.count
-            let prevLabels = snapshot.pages[target].labels
-            selectPage(target, preferredLabelIndex: prevLabels.isEmpty ? nil : prevLabels.count - 1)
-        } else if !page.labels.isEmpty {
-            selectedLabelIndex = page.labels.count - 1
+            let prevActive = ProofreadTableBuilder.activeLabelIndices(in: snapshot.pages[target]).last
+            selectPage(target, preferredLabelIndex: prevActive)
+        } else if let lastActive = activeIndices.last {
+            selectedDeletedReferenceEntry = nil
+            selectedLabelIndex = lastActive
             if let label = currentLabel {
                 activeCategoryIndex = label.categoryIndex
             }
@@ -628,8 +761,11 @@ final class WorkspaceViewModel: ObservableObject {
     func selectNextLabel(crossPage: Bool = false) {
         guard let page = currentPage else { return }
         resetTranslationCoalescing()
-        if let idx = selectedLabelIndex, idx + 1 < page.labels.count {
-            selectedLabelIndex = idx + 1
+        let activeIndices = ProofreadTableBuilder.activeLabelIndices(in: page)
+        if let idx = selectedLabelIndex,
+           let nextActive = activeIndices.first(where: { $0 > idx }) {
+            selectedDeletedReferenceEntry = nil
+            selectedLabelIndex = nextActive
             if let label = currentLabel {
                 activeCategoryIndex = label.categoryIndex
             }
@@ -639,9 +775,11 @@ final class WorkspaceViewModel: ObservableObject {
         }
         if crossPage {
             guard let current = selectedPageIndex, current + 1 < snapshot.pages.count else { return }
-            selectPage(current + 1)
-        } else if !page.labels.isEmpty {
-            selectedLabelIndex = 0
+            let nextActive = ProofreadTableBuilder.activeLabelIndices(in: snapshot.pages[current + 1]).first
+            selectPage(current + 1, preferredLabelIndex: nextActive)
+        } else if let firstActive = activeIndices.first {
+            selectedDeletedReferenceEntry = nil
+            selectedLabelIndex = firstActive
             if let label = currentLabel {
                 activeCategoryIndex = label.categoryIndex
             }
@@ -686,16 +824,21 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func toggleMarkOnSelectedLabel() {
-        guard let label = currentLabel, let labelIndex = selectedLabelIndex else { return }
-        toggleMark(label: label, displayNumber: labelIndex + 1)
+        guard let label = currentLabel, let labelIndex = selectedLabelIndex, !label.isDeleted else { return }
+        let number = displayNumber(forRawLabelIndex: labelIndex) ?? (labelIndex + 1)
+        toggleMark(label: label, displayNumber: number)
     }
 
     func moveSelectedLabelIndex(delta: Int) {
-        guard let page = currentPage,
-              let currentIdx = selectedLabelIndex else { return }
-        let targetIdx = currentIdx + delta
-        guard targetIdx >= 0, targetIdx < page.labels.count else { return }
-        reorderLabel(from: currentIdx, to: targetIdx)
+        guard let currentIdx = selectedLabelIndex else { return }
+        moveLabelByActiveStep(from: currentIdx, delta: delta)
+    }
+
+    /// Reorders an active label by `delta` (`-1` or `+1`) in sequential active order,
+    /// skipping any soft-deleted slots so each step changes the visible display number by ±1.
+    func moveLabelByActiveStep(from rawIndex: Int, delta: Int) {
+        guard let targetIdx = adjacentActiveLabelIndex(from: rawIndex, delta: delta) else { return }
+        reorderLabel(from: rawIndex, to: targetIdx)
     }
 
     func cycleSelectedLabelCategory(delta: Int) {
@@ -902,6 +1045,7 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func presentEditProjectPicturesPanel() {
+        guard !isProofreadSession else { return }
         guard let targetDirectory = imagesDirectoryURL ?? currentFileURL?.deletingLastPathComponent() else {
             lastErrorMessage = "当前尚未打开或新建翻译项目，请先新建或打开一个翻译文件。"
             return
@@ -911,6 +1055,7 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func presentPictureRemapSheet() {
+        guard !isProofreadSession else { return }
         guard !snapshot.pages.isEmpty else {
             statusMessage = "当前项目暂无页面需要匹配图片"
             return
@@ -977,6 +1122,7 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func addExternalPicturesPanel() {
+        guard !isProofreadSession else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -991,6 +1137,7 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func importExternalImageURLs(_ urls: [URL]) {
+        guard !isProofreadSession else { return }
         let validImages = urls
             .filter { $0.isFileURL && ProjectImageScanner.isSupportedImageFile($0) }
             .sorted {
@@ -1206,13 +1353,14 @@ final class WorkspaceViewModel: ObservableObject {
         persistCurrentFileProgress()
         do {
             var loaded = try DocumentSession.fromAnyFile(path: url.path)
+            if loaded.sessionKind() == .proofread, !validateProjectName(url) { return }
             let originalFormat = loaded.snapshot().sourceFormat
             if originalFormat == .lpText {
                 loaded.applyPresetColors(presets: settingsStore.engineColorMatchingPresets)
             }
 
             var recoveredFromBackupName: String?
-            if promptForBackup && settingsStore.autoCheckBackup,
+            if loaded.sessionKind() != .proofread && promptForBackup && settingsStore.autoCheckBackup,
                let newerBackup = BackupManager.findNewerDifferentBackup(
                    for: url,
                    currentSnapshot: loaded.snapshot()
@@ -1235,6 +1383,9 @@ final class WorkspaceViewModel: ObservableObject {
             imagesDirectoryURL = url.deletingLastPathComponent()
             hudState.elapsedSeconds = 0
             hudState.lastBackupDate = nil
+            if isProofreadSession {
+                activateV2ProofreadReviewMode()
+            }
 
             // Restore prior page & label progress if still valid
             if let savedProgress,
@@ -1274,9 +1425,19 @@ final class WorkspaceViewModel: ObservableObject {
         session.sessionKind() == .proofread
     }
 
+    private func validateProjectName(_ url: URL) -> Bool {
+        let suffix = ".proofread.json"
+        guard url.lastPathComponent.hasSuffix(suffix), url.lastPathComponent.count > suffix.count else {
+            lastErrorMessage = "请先将工程重命名为「名称.proofread.json」，保存时会同时写入同目录的「名称.txt」。"
+            return false
+        }
+        return true
+    }
+
     /// Opens a v2 proofread project (.proofread.json) as the workspace document.
     @discardableResult
     func openProofreadProject(url: URL) -> Bool {
+        guard validateProjectName(url) else { return false }
         guard confirmDiscardUnsavedChanges(
             actionDescription: "打开校对工程「" + url.lastPathComponent + "」"
         ) else {
@@ -1290,6 +1451,7 @@ final class WorkspaceViewModel: ObservableObject {
             hudState.elapsedSeconds = 0
             hudState.lastBackupDate = nil
             fetchAndApplySnapshot()
+            activateV2ProofreadReviewMode()
             settingsStore.recordRecentFile(url: url, pageIndex: 0, labelIndex: -1)
             statusMessage = "已打开校对工程「" + url.lastPathComponent + "」"
             return true
@@ -1301,7 +1463,28 @@ final class WorkspaceViewModel: ObservableObject {
 
     /// Creates a v2 proofread project from LP text and opens it.
     @discardableResult
-    func createProofreadProject(lpText: String, proofreadURL: URL) -> Bool {
+    func createProofreadProject(
+        lpText: String, proofreadURL: URL, referenceURL: URL?,
+        confirmSwitch: (() -> Bool)? = nil
+    ) -> Bool {
+        lastErrorMessage = nil
+        let destination = proofreadURL.standardizedFileURL.resolvingSymlinksInPath()
+        guard proofreadURL.pathExtension == "txt",
+              destination != referenceURL?.standardizedFileURL.resolvingSymlinksInPath(),
+              destination != currentFileURL?.standardizedFileURL.resolvingSymlinksInPath() else {
+            lastErrorMessage = "请为校对稿选择新的 .txt 文件，不能覆盖原翻译稿或当前文档。"
+            return false
+        }
+        let projectURL = proofreadURL.deletingPathExtension().appendingPathExtension("proofread.json")
+        if let existing = [proofreadURL, projectURL].first(where: { FileManager.default.fileExists(atPath: $0.path) }) {
+            lastErrorMessage = "「\(existing.lastPathComponent)」已存在，请选择新名称或打开已有工程。"
+            return false
+        }
+        if snapshot.isDirty {
+            let confirmed = confirmSwitch?() ?? confirmDiscardUnsavedChanges(actionDescription: "创建校对工程并切换文档")
+            guard confirmed else { return false }
+        }
+        persistCurrentFileProgress()
         do {
             let loaded = try DocumentSession.createProofreadFromLpText(
                 lp: lpText,
@@ -1309,10 +1492,12 @@ final class WorkspaceViewModel: ObservableObject {
                 presets: settingsStore.engineColorMatchingPresets,
                 overwrite: false
             )
-            let projectURL = proofreadURL.deletingPathExtension().appendingPathExtension("proofread.json")
+            hudState.elapsedSeconds = 0
+            hudState.lastBackupDate = nil
             replaceSession(loaded, fileURL: projectURL)
             imagesDirectoryURL = proofreadURL.deletingLastPathComponent()
             fetchAndApplySnapshot()
+            activateV2ProofreadReviewMode()
             settingsStore.recordRecentFile(url: projectURL, pageIndex: 0, labelIndex: -1)
             statusMessage = "已创建校对工程「" + projectURL.lastPathComponent + "」"
             return true
@@ -1336,6 +1521,7 @@ final class WorkspaceViewModel: ObservableObject {
             statusMessage = "已保存校对工程「" + (currentFileURL?.lastPathComponent ?? "") + "」"
             return true
         } catch {
+            fetchAndApplySnapshot(force: true)
             reportError(error)
             return false
         }
@@ -1389,7 +1575,7 @@ final class WorkspaceViewModel: ObservableObject {
 
     @discardableResult
     func performBackupNow(force: Bool = false) -> URL? {
-        guard force || settingsStore.autoCheckBackup else { return nil }
+        guard !isProofreadSession, force || settingsStore.autoCheckBackup else { return nil }
         guard let url = currentFileURL, snapshot.isDirty else { return nil }
         // Never back up the read-only translation reference while in proofread / pseudo-translation mode
         if reviewMode.isInProofreadSession,
@@ -1430,8 +1616,9 @@ final class WorkspaceViewModel: ObservableObject {
         useExportTemplate: Bool = true,
         bypassFormatCheck: Bool = false
     ) -> Bool {
-        if isProofreadSession {
-            return saveProofreadDocument()
+        if isProofreadSession && (!useExportTemplate || format != .lpText) {
+            lastErrorMessage = "校对工程仅支持原地保存或导出 LP 副本。"
+            return false
         }
         if interceptWithFormatCheckIfNeeded(bypassFormatCheck: bypassFormatCheck, onProceed: { [weak self] in
             _ = self?.saveDocumentAs(
@@ -1459,16 +1646,46 @@ final class WorkspaceViewModel: ObservableObject {
         if let dir = currentFileURL?.deletingLastPathComponent() ?? imagesDirectoryURL {
             panel.directoryURL = dir
         }
+        if isProofreadSession {
+            panel.allowedContentTypes = [.plainText]
+            panel.message = "导出压平的 LP 副本。请选择新的 .txt 文件，不会覆盖已有文件。"
+        }
         panel.title = useExportTemplate ? "导出为 \(formatName(format))" : "保存为 \(formatName(format))"
         if panel.runModal() == .OK, let url = panel.url {
+            if isProofreadSession { return exportProofreadLP(to: url) }
             return saveDocument(to: url, format: format)
         }
         return false
     }
 
+    /// Export is a copy: it must not change the paired files, identity or undo checkpoint.
+    @discardableResult
+    func exportProofreadLP(to url: URL) -> Bool {
+        guard isProofreadSession, let project = currentFileURL else { return false }
+        let pairedLP = project.deletingPathExtension().deletingPathExtension().appendingPathExtension("txt")
+        guard url.pathExtension == "txt",
+              url.resolvingSymlinksInPath().standardizedFileURL != pairedLP.resolvingSymlinksInPath().standardizedFileURL else {
+            lastErrorMessage = "请选择独立的 .txt 副本，工程配套文件请使用 ⌘S 保存。"
+            return false
+        }
+        guard !FileManager.default.fileExists(atPath: url.path) else {
+            lastErrorMessage = "为防止覆盖原翻译稿，请为 LP 副本选择新文件名。"
+            return false
+        }
+        do {
+            try session.exportProofreadLpCopy(path: url.path)
+            statusMessage = "已导出校对稿：\(url.lastPathComponent)"
+            return true
+        } catch {
+            reportError(error)
+            return false
+        }
+    }
+
     @discardableResult
     func saveDocument(to url: URL, format: DocumentFormat) -> Bool {
         if isProofreadSession {
+            guard url.standardizedFileURL == currentFileURL?.standardizedFileURL, format == .lpText else { return false }
             return saveProofreadDocument()
         }
         if reviewMode.isInProofreadSession,
@@ -1826,21 +2043,37 @@ final class WorkspaceViewModel: ObservableObject {
 
     func resumeDualProofreadMode() {
         guard reviewMode == .proofreadSingleHidden,
-              referenceTranslationSnapshot != nil else { return }
+              isProofreadSession || referenceTranslationSnapshot != nil else { return }
         reviewMode = .proofreadDual
         recomputeProjectDiff(forceFull: true)
         let stats = reviewCompletionStats
-        statusMessage = "已恢复双文件校对模式（延续进度：已完成 \(stats.completed) / \(stats.total)）"
+        statusMessage = "已恢复校对对照模式（延续进度：已完成 \(stats.completed) / \(stats.total)）"
     }
 
     func exitProofreadMode() {
-        guard reviewMode.isInProofreadSession else { return }
+        guard reviewMode.isInProofreadSession, !isProofreadSession else { return }
         persistReviewProgress()
         resetReviewSessionState()
         statusMessage = "已退出双文件校对模式"
     }
 
     func recomputeProjectDiff(forceFull: Bool = false) {
+        if isProofreadSession {
+            guard reviewMode == .proofreadDual else {
+                projectDiff = nil
+                diffCacheCandidateSnapshot = nil
+                diffCacheByPageName.removeAll()
+                return
+            }
+            let full = ProofreadTableBuilder.buildV2ProjectDiff(snapshot: snapshot)
+            projectDiff = full
+            diffCacheCandidateSnapshot = snapshot
+            diffCacheByPageName = Dictionary(
+                uniqueKeysWithValues: full.pages.map { ($0.pageName, $0) }
+            )
+            return
+        }
+
         guard reviewMode == .proofreadDual,
               let refSnap = referenceTranslationSnapshot else {
             projectDiff = nil
@@ -1961,6 +2194,24 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func toggleReviewCompleted(runtimeID: UInt64) {
+        if isProofreadSession {
+            for (pIdx, page) in snapshot.pages.enumerated() {
+                if let lIdx = page.labels.firstIndex(where: { $0.runtimeId == runtimeID }),
+                   !page.labels[lIdx].isDeleted {
+                    let target = !page.labels[lIdx].proofreadConfirmed
+                    perform {
+                        try session.setProofreadConfirmed(
+                            pageIndex: UInt32(pIdx),
+                            labelIndex: UInt32(lIdx),
+                            confirmed: target
+                        )
+                    }
+                    return
+                }
+            }
+            return
+        }
+
         guard reviewMode.isInProofreadSession else { return }
         if completedReviewLabelIDs.contains(runtimeID) {
             completedReviewLabelIDs.remove(runtimeID)
@@ -1971,9 +2222,9 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func toggleReviewCompletedOnSelectedLabel() {
-        guard reviewMode.isInProofreadSession, let label = currentLabel else { return }
+        guard reviewMode.isInProofreadSession, let label = currentLabel, !label.isDeleted else { return }
         toggleReviewCompleted(runtimeID: label.runtimeId)
-        let done = completedReviewLabelIDs.contains(label.runtimeId)
+        let done = isLabelReviewCompleted(runtimeID: label.runtimeId)
         statusMessage = done ? "已标记为校对完成 ✓" : "已取消校对完成标记"
     }
 
@@ -1982,14 +2233,33 @@ final class WorkspaceViewModel: ObservableObject {
             selectNextLabel(crossPage: true)
             return
         }
-        if let label = currentLabel {
-            completedReviewLabelIDs.insert(label.runtimeId)
-            persistReviewProgress()
+        if let label = currentLabel, !label.isDeleted {
+            if isProofreadSession {
+                if let pageIndex = selectedPageIndex,
+                   let labelIndex = selectedLabelIndex,
+                   !label.proofreadConfirmed {
+                    perform {
+                        try session.setProofreadConfirmed(
+                            pageIndex: UInt32(pageIndex),
+                            labelIndex: UInt32(labelIndex),
+                            confirmed: true
+                        )
+                    }
+                }
+            } else {
+                completedReviewLabelIDs.insert(label.runtimeId)
+                persistReviewProgress()
+            }
         }
 
         guard !snapshot.pages.isEmpty else { return }
         let startPage = selectedPageIndex ?? 0
         let startLabel = (selectedLabelIndex ?? -1) + 1
+
+        func isUnreviewed(_ label: LabelSnapshot) -> Bool {
+            guard !label.isDeleted else { return false }
+            return isProofreadSession ? !label.proofreadConfirmed : !completedReviewLabelIDs.contains(label.runtimeId)
+        }
 
         // Search forward across all pages, wrapping once to catch earlier unreviewed items
         for pageOffset in 0..<snapshot.pages.count {
@@ -1998,7 +2268,7 @@ final class WorkspaceViewModel: ObservableObject {
             let firstIdx = (pageOffset == 0) ? startLabel : 0
             if firstIdx < page.labels.count {
                 for lIdx in firstIdx..<page.labels.count {
-                    if !completedReviewLabelIDs.contains(page.labels[lIdx].runtimeId) {
+                    if isUnreviewed(page.labels[lIdx]) {
                         if selectedPageIndex != pIdx {
                             selectPage(pIdx)
                         }
@@ -2013,7 +2283,7 @@ final class WorkspaceViewModel: ObservableObject {
             let page = snapshot.pages[startPage]
             let upper = min(startLabel, page.labels.count)
             for lIdx in 0..<upper {
-                if !completedReviewLabelIDs.contains(page.labels[lIdx].runtimeId) {
+                if isUnreviewed(page.labels[lIdx]) {
                     selectLabel(lIdx, focusEditor: true, centerCanvas: true)
                     return
                 }
@@ -2112,8 +2382,24 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func restoreDeletedReferenceLabel(_ entry: LabelDiffEntry) {
-        guard entry.status == .deleted,
-              let pageIndex = selectedPageIndex,
+        guard entry.status == .deleted else { return }
+        if isProofreadSession {
+            if let page = currentPage {
+                let rawIdx = entry.candidateRuntimeId.flatMap { rid in
+                    page.labels.firstIndex(where: { $0.runtimeId == rid && $0.isDeleted })
+                } ?? entry.referenceIndex.flatMap { refIdx in
+                    page.labels.firstIndex(where: { $0.originIndex == refIdx && $0.isDeleted })
+                }
+                if let rawIdx {
+                    selectedDeletedReferenceEntry = nil
+                    restoreLabel(at: rawIdx)
+                    requestAutoCenterOnCurrentLabel(animated: true)
+                }
+            }
+            return
+        }
+
+        guard let pageIndex = selectedPageIndex,
               let rx = entry.referenceX,
               let ry = entry.referenceY else { return }
 
@@ -2140,28 +2426,56 @@ final class WorkspaceViewModel: ObservableObject {
         requestAutoCenterOnCurrentLabel(animated: true)
     }
 
-    func revertSelectedLabelToReference() {
+    func revertLabelToReference(at labelIndex: Int) {
         guard reviewMode == .proofreadDual,
               let pageIndex = selectedPageIndex,
-              let labelIndex = selectedLabelIndex,
-              let entry = diffEntry(forCandidateLabelIndex: labelIndex),
-              entry.referenceIndex != nil,
-              entry.textChanged else {
+              let page = currentPage,
+              page.labels.indices.contains(labelIndex),
+              !page.labels[labelIndex].isDeleted else {
             return
         }
+        let targetText: String
+        if isProofreadSession {
+            let label = page.labels[labelIndex]
+            guard label.originIndex != nil, let originText = label.originText, originText != label.effectiveText else {
+                return
+            }
+            targetText = originText
+        } else {
+            guard let entry = diffEntry(forCandidateLabelIndex: labelIndex),
+                  entry.referenceIndex != nil,
+                  entry.textChanged else {
+                return
+            }
+            targetText = entry.referenceText
+        }
+        let displayNum = displayNumber(forRawLabelIndex: labelIndex, in: page) ?? (labelIndex + 1)
         perform {
             try session.setLabelTranslation(
                 pageIndex: UInt32(pageIndex),
                 labelIndex: UInt32(labelIndex),
-                translation: entry.referenceText,
+                translation: targetText,
                 coalesce: false
             )
-            statusMessage = "已还原标号 #\(labelIndex + 1) 为原翻译稿文本（支持 ⌘Z 撤销）"
+            statusMessage = "已还原标号 #\(displayNum) 为原翻译稿文本（支持 ⌘Z 撤销）"
         }
+    }
+
+    func revertSelectedLabelToReference() {
+        guard let labelIndex = selectedLabelIndex else { return }
+        revertLabelToReference(at: labelIndex)
     }
 
     func markCurrentPageReviewCompleted() {
         guard reviewMode.isInProofreadSession, let page = currentPage else { return }
+        if isProofreadSession, let pageIndex = selectedPageIndex {
+            let activeCount = page.labels.filter { !$0.isDeleted }.count
+            perform {
+                try session.confirmAll(pageIndex: UInt32(pageIndex))
+            }
+            statusMessage = "已将当前页 \(activeCount) 条标号全部标为校对完成 ✓"
+            return
+        }
         for label in page.labels {
             completedReviewLabelIDs.insert(label.runtimeId)
         }
@@ -2171,6 +2485,15 @@ final class WorkspaceViewModel: ObservableObject {
 
     func markAllProjectReviewCompleted() {
         guard reviewMode.isInProofreadSession else { return }
+        if isProofreadSession {
+            perform {
+                for pIdx in snapshot.pages.indices {
+                    try session.confirmAll(pageIndex: UInt32(pIdx))
+                }
+            }
+            statusMessage = "已将全项目标号全部标为校对完成 ✓"
+            return
+        }
         for page in snapshot.pages {
             for label in page.labels {
                 completedReviewLabelIDs.insert(label.runtimeId)
@@ -2181,7 +2504,8 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func persistReviewProgress() {
-        guard reviewMode.isInProofreadSession,
+        guard !isProofreadSession,
+              reviewMode.isInProofreadSession,
               let proofURL = currentFileURL else {
             return
         }
@@ -2195,6 +2519,22 @@ final class WorkspaceViewModel: ObservableObject {
 
     private func autoCompleteIfInSingleHiddenProofread(runtimeID: UInt64?) {
         guard reviewMode == .proofreadSingleHidden, let runtimeID else { return }
+        if isProofreadSession {
+            if let pageIndex = selectedPageIndex,
+               let page = currentPage,
+               let lIdx = page.labels.firstIndex(where: { $0.runtimeId == runtimeID }),
+               !page.labels[lIdx].isDeleted,
+               !page.labels[lIdx].proofreadConfirmed {
+                perform {
+                    try session.setProofreadConfirmed(
+                        pageIndex: UInt32(pageIndex),
+                        labelIndex: UInt32(lIdx),
+                        confirmed: true
+                    )
+                }
+            }
+            return
+        }
         if completedReviewLabelIDs.insert(runtimeID).inserted {
             persistReviewProgress()
         }
@@ -2392,6 +2732,7 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func replaceAllSearchMatches() {
+        guard !isProofreadSession else { return }
         guard !searchQuery.isEmpty else { return }
         let plan = SearchReplaceService.buildReplaceAllUpdates(
             in: snapshot,
@@ -2493,6 +2834,7 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func fixAllFormatIssues() {
+        guard !isProofreadSession else { return }
         let updates = FormatCheckerService.buildBatchFixUpdates(
             snapshot: snapshot,
             pageIndex: formatCheckerPageIndexFilter
@@ -2525,6 +2867,7 @@ final class WorkspaceViewModel: ObservableObject {
     // MARK: - Traditional <-> Simplified Batch Conversion
 
     func convertAllTranslations(direction: ScriptConversionDirection) async {
+        guard !isProofreadSession else { return }
         guard !isConvertingScript else { return }
         let startRevision = snapshot.revision
         var targets: [(pageIndex: Int, labelIndex: Int, text: String)] = []
@@ -2636,6 +2979,7 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func exportCurrentPageAsLP(bypassFormatCheck: Bool = false) {
+        guard !isProofreadSession else { return }
         guard let pageIndex = selectedPageIndex, let page = currentPage else { return }
         if interceptWithFormatCheckIfNeeded(
             pageIndex: pageIndex,
@@ -2705,7 +3049,17 @@ final class WorkspaceViewModel: ObservableObject {
         autoCompleteIfInSingleHiddenProofread(runtimeID: currentLabel?.runtimeId)
     }
 
+    func restoreLabel(at labelIndex: Int) {
+        guard let pageIndex = selectedPageIndex, let page = currentPage,
+              page.labels.indices.contains(labelIndex), page.labels[labelIndex].isDeleted else { return }
+        perform {
+            try session.restoreLabel(pageIndex: UInt32(pageIndex), labelIndex: UInt32(labelIndex))
+            selectedLabelIndex = labelIndex
+        }
+    }
+
     func removeLabel(at labelIndex: Int) {
+        guard let page = currentPage, page.labels.indices.contains(labelIndex), !page.labels[labelIndex].isDeleted else { return }
         guard let pageIndex = selectedPageIndex else { return }
         perform {
             try session.removeLabel(pageIndex: UInt32(pageIndex), labelIndex: UInt32(labelIndex))
@@ -2720,6 +3074,7 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func moveLabel(labelIndex: Int, x: Double, y: Double, coalesce: Bool) {
+        guard let page = currentPage, page.labels.indices.contains(labelIndex), !page.labels[labelIndex].isDeleted else { return }
         guard let pageIndex = selectedPageIndex else { return }
         perform {
             try session.moveLabelPosition(
@@ -2736,6 +3091,7 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func reorderLabel(from fromIndex: Int, to toIndex: Int) {
+        guard let page = currentPage, page.labels.indices.contains(fromIndex), !page.labels[fromIndex].isDeleted else { return }
         guard let pageIndex = selectedPageIndex, fromIndex != toIndex else { return }
         perform {
             try session.reorderLabel(
@@ -2750,7 +3106,7 @@ final class WorkspaceViewModel: ObservableObject {
     func updateSelectedTranslation(_ text: String) {
         guard let pageIndex = selectedPageIndex,
               let labelIndex = selectedLabelIndex,
-              currentLabel?.effectiveText != text else { return }
+              currentLabel?.isDeleted == false, currentLabel?.effectiveText != text else { return }
 
         let now = Date()
         let isSameTarget = lastTranslationEditTarget?.pageIndex == pageIndex
@@ -2774,6 +3130,7 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func updateLabelCategory(labelIndex: Int, categoryIndex: UInt32) {
+        guard let page = currentPage, page.labels.indices.contains(labelIndex), !page.labels[labelIndex].isDeleted else { return }
         guard let pageIndex = selectedPageIndex else { return }
         perform {
             try session.setLabelCategory(
@@ -2888,6 +3245,9 @@ final class WorkspaceViewModel: ObservableObject {
 
         snapshot = newSnapshot
         totalCharCount = Self.computeTotalCharCount(newSnapshot)
+        if isProofreadSession {
+            syncCompletedIDsFromV2Snapshot()
+        }
 
         if pagesChanged {
             refreshCachedCurrentImageURL()

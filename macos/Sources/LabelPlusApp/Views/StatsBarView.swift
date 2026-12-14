@@ -93,6 +93,7 @@ struct StatsBarView: View {
     }
 
     private var backupText: String {
+        if viewModel.isProofreadSession { return viewModel.settingsStore.t("stats.proofread_no_backup") }
         if let timeStr = hudState.formattedLastBackupTime {
             return "\(viewModel.settingsStore.t("stats.last_backup"))\(timeStr)"
         }

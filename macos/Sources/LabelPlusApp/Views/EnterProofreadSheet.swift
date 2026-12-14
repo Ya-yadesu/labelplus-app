@@ -343,6 +343,7 @@ struct EnterProofreadSheet: View {
         panel.title = "创建校对工程（立即落盘）"
         panel.prompt = "创建校对工程"
         panel.allowedContentTypes = [.plainText]
+        panel.message = "请选择新的 .txt 文件。已有翻译稿、校对稿和工程不会被覆盖。使用当前稿时，副本包含未保存的修改。"
         guard panel.runModal() == .OK, let destination = panel.url else { return }
 
         let lpText: String
@@ -367,7 +368,7 @@ struct EnterProofreadSheet: View {
             return
         }
 
-        if viewModel.createProofreadProject(lpText: lpText, proofreadURL: destination) {
+        if viewModel.createProofreadProject(lpText: lpText, proofreadURL: destination, referenceURL: selectedReferenceURL) {
             dismiss()
         } else if let message = viewModel.lastErrorMessage, !message.isEmpty {
             inlineErrorMessage = message

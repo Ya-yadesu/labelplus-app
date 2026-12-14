@@ -148,7 +148,7 @@ enum CanvasViewportMath {
     ) -> Int? {
         let hitRadius = max(effectivePinRadius, 7.0) + extraHitSlop
         let hitRadiusSq = hitRadius * hitRadius
-        for idx in labels.indices.reversed() {
+        for idx in labels.indices.reversed() where !labels[idx].isDeleted {
             let label = labels[idx]
             let cx = metrics.imageOrigin.x + CGFloat(label.x) * metrics.scaledSize.width
             let cy = metrics.imageOrigin.y + CGFloat(label.y) * metrics.scaledSize.height

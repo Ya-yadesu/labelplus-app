@@ -184,6 +184,7 @@ struct CanvasWorkspaceView: View {
                         .menuIndicator(.hidden)
                         .controlSize(.small)
                         .frame(width: 24, height: 20)
+                        .disabled(viewModel.isProofreadSession)
                         .help(viewModel.settingsStore.t("canvas.menu.plus_help"))
                     }
                 }
@@ -417,7 +418,10 @@ private struct CanvasVisualLayer: View {
                     }
 
                     let diffMap = diffStatusByCandidateIndex
-                    ForEach(Array(page.labels.enumerated()), id: \.offset) { idx, label in
+                    let activeLabels = page.labels.enumerated().filter { !$0.element.isDeleted }
+                    ForEach(Array(activeLabels.enumerated()), id: \.element.element.runtimeId) { seqIdx, pair in
+                        let idx = pair.offset
+                        let label = pair.element
                         let isSelected = selectedLabelIndex == idx
                         let color = categoryColorMap[label.categoryIndex] ?? .red
                         let isMarked = markedLabelIDs.contains(label.runtimeId)
@@ -425,7 +429,7 @@ private struct CanvasVisualLayer: View {
                         let diffStatus = showReviewOverlays ? diffMap[UInt32(idx)] : nil
 
                         LabelPinView(
-                            number: idx + 1,
+                            number: seqIdx + 1,
                             color: color,
                             isSelected: isSelected,
                             isMarked: isMarked,
@@ -841,7 +845,8 @@ private struct InteractiveCanvasRepresentable: NSViewRepresentable {
                 showReviewOverlays: viewModel.reviewMode.showsDualReviewUI,
                 completedReviewLabelIDs: viewModel.completedReviewLabelIDs,
                 pageDiff: viewModel.currentPageDiff,
-                selectedDeletedReferenceIndex: viewModel.selectedDeletedReferenceEntry?.referenceIndex,
+                selectedDeletedReferenceIndex: viewModel.selectedDeletedReferenceEntry?.referenceIndex
+                    ?? (viewModel.currentLabel?.isDeleted == true ? viewModel.currentLabel?.originIndex : nil),
                 effectivePinRadius: effectivePinRadius,
                 colorOpacity: settingsStore.labelColorOpacity,
                 textOpaque: settingsStore.labelTextOpaque,
@@ -1016,8 +1021,10 @@ private struct InteractiveCanvasRepresentable: NSViewRepresentable {
 
                 menu.addItem(NSMenuItem.separator())
 
+                let displayNum = viewModel.displayNumber(forRawLabelIndex: idx, in: page) ?? (idx + 1)
+
                 let deleteItem = NSMenuItem(
-                    title: "删除标号 #\(idx + 1)",
+                    title: "删除标号 #\(displayNum)",
                     action: #selector(contextMenuDeleteLabel(_:)),
                     keyEquivalent: ""
                 )
@@ -1065,7 +1072,8 @@ private struct InteractiveCanvasRepresentable: NSViewRepresentable {
             guard let idx = pendingContextMenuLabelIndex,
                   let page = viewModel.currentPage,
                   idx < page.labels.count else { return }
-            viewModel.toggleMark(label: page.labels[idx], displayNumber: idx + 1)
+            let displayNum = viewModel.displayNumber(forRawLabelIndex: idx, in: page) ?? (idx + 1)
+            viewModel.toggleMark(label: page.labels[idx], displayNumber: displayNum)
         }
 
         @objc private func contextMenuChangeGroup(_ sender: NSMenuItem) {

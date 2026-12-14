@@ -341,3 +341,284 @@ final class DualFileProofreadTests: XCTestCase {
         XCTAssertEqual(entries.first(where: { $0.status == .modified })?.candidateText, "润色后的台词")
     }
 }
+
+extension DualFileProofreadTests {
+    @MainActor
+    private func withProjectFixture(_ body: (WorkspaceViewModel, URL, URL, String) throws -> Void) throws {
+        let (store, suiteName) = try makeIsolatedStore()
+        defer { cleanupDefaults(suiteName) }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appendingPathComponent("chapter.txt")
+        let destination = dir.appendingPathComponent("review.txt")
+        let seed = try DocumentSession.withPresetsAndPages(
+            presets: store.engineCreationPresets, pageNames: ["001.jpg"], defaultFormat: .lpText
+        )
+        _ = try seed.addLabel(pageIndex: 0, x: 0.25, y: 0.25, categoryIndex: 0, translation: "原文一")
+        _ = try seed.addLabel(pageIndex: 0, x: 0.75, y: 0.75, categoryIndex: 0, translation: "原文二")
+        try seed.saveToFile(path: source.path, format: .lpText)
+        let vm = WorkspaceViewModel(settingsStore: store)
+        vm.openFile(url: source, skipUnsavedCheck: true, promptForBackup: false)
+        try body(vm, source, destination, seed.exportLpText())
+    }
+
+    @MainActor
+    func testCancelProjectSwitchBeforeWritingEitherFile() throws {
+        try withProjectFixture { vm, source, destination, lp in
+            vm.updateSelectedTranslation("未保存")
+            let other = source.deletingLastPathComponent().appendingPathComponent("other.txt")
+            try lp.write(to: other, atomically: true, encoding: .utf8)
+            var asked = false
+            XCTAssertFalse(vm.createProofreadProject(lpText: lp, proofreadURL: destination, referenceURL: other) {
+                asked = true
+                return false
+            })
+            XCTAssertTrue(asked)
+            XCTAssertEqual(vm.currentFileURL, source)
+            XCTAssertEqual(vm.currentLabel?.effectiveText, "未保存")
+            XCTAssertTrue(vm.snapshot.isDirty)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: destination.deletingPathExtension().appendingPathExtension("proofread.json").path))
+        }
+    }
+
+    @MainActor
+    func testProjectCreationProtectsSourceAndExistingLP() throws {
+        try withProjectFixture { vm, source, destination, lp in
+            let original = try Data(contentsOf: source)
+            XCTAssertFalse(vm.createProofreadProject(lpText: lp, proofreadURL: source, referenceURL: source))
+            XCTAssertEqual(try Data(contentsOf: source), original)
+            try "人工校对".write(to: destination, atomically: true, encoding: .utf8)
+            XCTAssertFalse(vm.createProofreadProject(lpText: lp, proofreadURL: destination, referenceURL: source))
+            XCTAssertEqual(try String(contentsOf: destination, encoding: .utf8), "人工校对")
+            XCTAssertEqual(vm.currentFileURL, source)
+        }
+    }
+
+    @MainActor
+    func testProjectExportIsIndependentOfSaveAndBackup() throws {
+        try withProjectFixture { vm, source, destination, lp in
+            XCTAssertTrue(vm.createProofreadProject(lpText: lp, proofreadURL: destination, referenceURL: source))
+            let project = try XCTUnwrap(vm.currentFileURL)
+            let original = try Data(contentsOf: project)
+            let paired = try Data(contentsOf: destination)
+            vm.updateSelectedTranslation("新校对")
+            XCTAssertFalse(vm.saveDocumentAs(format: .lpText, useExportTemplate: false))
+            XCTAssertFalse(vm.saveDocumentAs(format: .meoJson))
+            XCTAssertFalse(vm.exportProofreadLP(to: destination))
+            XCTAssertFalse(vm.exportProofreadLP(to: source))
+            let copy = source.deletingLastPathComponent().appendingPathComponent("copy.txt")
+            XCTAssertFalse(vm.saveDocument(to: copy, format: .lpText))
+            XCTAssertTrue(vm.exportProofreadLP(to: copy))
+            XCTAssertEqual(try Data(contentsOf: copy).prefix(3), Data([0xef, 0xbb, 0xbf]))
+            XCTAssertTrue(try String(contentsOf: copy, encoding: .utf8).contains("新校对"))
+            XCTAssertEqual(try Data(contentsOf: project), original)
+            XCTAssertEqual(try Data(contentsOf: destination), paired)
+            XCTAssertEqual(vm.currentFileURL, project)
+            XCTAssertTrue(vm.snapshot.isDirty)
+            XCTAssertNil(vm.performBackupNow(force: true))
+            XCTAssertTrue(vm.saveDocument(bypassFormatCheck: true))
+            XCTAssertFalse(vm.snapshot.isDirty)
+            XCTAssertEqual(try Data(contentsOf: destination), try Data(contentsOf: copy))
+            XCTAssertNotEqual(try Data(contentsOf: project), original)
+        }
+    }
+
+    @MainActor
+    func testDeletedLabelIsReadOnlyAndHiddenFromHitTestingAndExport() throws {
+        try withProjectFixture { vm, source, destination, lp in
+            XCTAssertTrue(vm.createProofreadProject(lpText: lp, proofreadURL: destination, referenceURL: source))
+            vm.removeLabel(at: 0)
+            let labels = try XCTUnwrap(vm.currentPage?.labels)
+            XCTAssertTrue(labels[0].isDeleted)
+            vm.updateSelectedTranslation("无效修改")
+            XCTAssertEqual(vm.currentLabel?.effectiveText, "原文一")
+            let metrics = CanvasLayoutMetrics(scaledSize: CGSize(width: 200, height: 200), documentSize: CGSize(width: 200, height: 200), imageOrigin: .zero)
+            XCTAssertNil(CanvasViewportMath.hitTestLabelIndex(atDocumentPoint: CGPoint(x: 50, y: 50), labels: labels, metrics: metrics, effectivePinRadius: 8))
+            XCTAssertEqual(CanvasViewportMath.hitTestLabelIndex(atDocumentPoint: CGPoint(x: 150, y: 150), labels: labels, metrics: metrics, effectivePinRadius: 8), 1)
+            XCTAssertEqual(SearchReplaceService.findAllMatches(in: vm.snapshot, query: "原文").matches.map(\.labelIndex), [1])
+            XCTAssertFalse(vm.currentLpText().contains("原文一"))
+            vm.restoreLabel(at: 0)
+            XCTAssertTrue(vm.currentLpText().contains("原文一"))
+            vm.undo()
+            XCTAssertTrue(vm.currentLabel?.isDeleted == true)
+            vm.redo()
+            XCTAssertTrue(vm.currentLabel?.isDeleted == false)
+        }
+    }
+
+    @MainActor
+    func testSaveCheckpointDivergenceAndPartialWriteRecovery() throws {
+        try withProjectFixture { vm, source, destination, lp in
+            XCTAssertTrue(vm.createProofreadProject(lpText: lp, proofreadURL: destination, referenceURL: source))
+            vm.updateSelectedTranslation("保存点")
+            XCTAssertTrue(vm.saveDocument(bypassFormatCheck: true))
+            vm.undo()
+            vm.updateSelectedTranslation("新分支")
+            XCTAssertTrue(vm.snapshot.isDirty)
+            XCTAssertFalse(vm.snapshot.canRedo)
+            try FileManager.default.removeItem(at: destination)
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+            XCTAssertFalse(vm.saveDocument(bypassFormatCheck: true))
+            XCTAssertTrue(vm.snapshot.isDirty)
+            let project = try XCTUnwrap(vm.currentFileURL)
+            XCTAssertTrue(try String(contentsOf: project, encoding: .utf8).contains("新分支"))
+            try FileManager.default.removeItem(at: destination)
+            XCTAssertTrue(vm.saveDocument(bypassFormatCheck: true))
+            XCTAssertFalse(vm.snapshot.isDirty)
+            XCTAssertTrue(try String(contentsOf: destination, encoding: .utf8).contains("新分支"))
+        }
+    }
+
+    @MainActor
+    func testNoncanonicalProjectDoesNotReplaceWorkspace() throws {
+        try withProjectFixture { vm, source, destination, lp in
+            _ = try DocumentSession.createProofreadFromLpText(lp: lp, proofreadPath: destination.path, presets: [], overwrite: false)
+            let ambiguous = source.deletingPathExtension().appendingPathExtension("json")
+            try FileManager.default.copyItem(at: destination.deletingPathExtension().appendingPathExtension("proofread.json"), to: ambiguous)
+            vm.openFile(url: ambiguous, skipUnsavedCheck: true, promptForBackup: false)
+            XCTAssertEqual(vm.currentFileURL, source)
+            XCTAssertFalse(vm.isProofreadSession)
+            XCTAssertNotNil(vm.lastErrorMessage)
+        }
+    }
+
+    @MainActor
+    func testV2ProofreadTableDeletionSequentialNumberingReorderAndRestore() throws {
+        let (store, suiteName) = try makeIsolatedStore()
+        defer { cleanupDefaults(suiteName) }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let source = dir.appendingPathComponent("chapter.txt")
+        let destination = dir.appendingPathComponent("chapter_校对.txt")
+        let seed = try DocumentSession.withPresetsAndPages(
+            presets: store.engineCreationPresets,
+            pageNames: ["001.jpg"],
+            defaultFormat: .lpText
+        )
+        for i in 1...20 {
+            let x = 0.05 + Double((i - 1) % 5) * 0.2
+            let y = 0.1 + Double((i - 1) / 5) * 0.2
+            _ = try seed.addLabel(
+                pageIndex: 0,
+                x: x,
+                y: y,
+                categoryIndex: UInt32(i % 2 == 0 ? 1 : 0),
+                translation: "第\(i)句"
+            )
+        }
+        try seed.saveToFile(path: source.path, format: .lpText)
+
+        let vm = WorkspaceViewModel(settingsStore: store)
+        vm.openFile(url: source, skipUnsavedCheck: true, promptForBackup: false)
+        XCTAssertTrue(vm.createProofreadProject(lpText: seed.exportLpText(), proofreadURL: destination, referenceURL: source))
+        XCTAssertTrue(vm.isProofreadSession)
+        XCTAssertEqual(vm.reviewMode, .proofreadDual)
+
+        // Delete label #15 (raw index 14)
+        vm.removeLabel(at: 14)
+
+        let page = try XCTUnwrap(vm.currentPage)
+        let rows = vm.proofreadTableRows(for: page)
+        XCTAssertEqual(rows.count, 20)
+        XCTAssertEqual(Set(rows.map(\.id)).count, 20)
+
+        // 1..14 align 1:1
+        for i in 0..<14 {
+            XCTAssertFalse(rows[i].isDeleted)
+            XCTAssertEqual(rows[i].translationNumber, i + 1)
+            XCTAssertEqual(rows[i].proofreadDisplayNumber, i + 1)
+        }
+        // #15 is deleted: translation keeps #15, proofread cell is blank
+        XCTAssertTrue(rows[14].isDeleted)
+        XCTAssertEqual(rows[14].translationNumber, 15)
+        XCTAssertNil(rows[14].proofreadDisplayNumber)
+        XCTAssertNil(rows[14].proofreadText)
+
+        // #16..#20 remain visible with sequential proofread numbers 15..19
+        for i in 15..<20 {
+            XCTAssertFalse(rows[i].isDeleted)
+            XCTAssertEqual(rows[i].translationNumber, i + 1)
+            XCTAssertEqual(rows[i].proofreadDisplayNumber, i)
+        }
+
+        // Active-only review stats count 19 active labels
+        XCTAssertEqual(vm.currentPageReviewStats.total, 19)
+        let row16Runtime = try XCTUnwrap(rows[15].proofreadRuntimeId)
+        vm.toggleReviewCompleted(runtimeID: row16Runtime)
+        XCTAssertEqual(vm.currentPageReviewStats.completed, 1)
+
+        // Reorder display #15 (raw index 15) up by 1 skips soft-deleted slot #14 and lands before display #14
+        vm.moveLabelByActiveStep(from: 15, delta: -1)
+        let pageAfterMove = try XCTUnwrap(vm.currentPage)
+        let rowsAfterMove = vm.proofreadTableRows(for: pageAfterMove)
+        XCTAssertEqual(rowsAfterMove[13].translationNumber, 16)
+        XCTAssertEqual(rowsAfterMove[13].proofreadDisplayNumber, 14)
+        XCTAssertEqual(rowsAfterMove[14].translationNumber, 14)
+        XCTAssertEqual(rowsAfterMove[14].proofreadDisplayNumber, 15)
+
+        // Category change updates group bucketing cleanly
+        let movedRawIdx = try XCTUnwrap(rowsAfterMove[13].proofreadRawIndex)
+        vm.updateLabelCategory(labelIndex: movedRawIdx, categoryIndex: 0)
+        let pageAfterCat = try XCTUnwrap(vm.currentPage)
+        XCTAssertEqual(vm.proofreadTableRows(for: pageAfterCat)[13].groupCategoryIndex, 0)
+
+        // Restore deleted #15 brings active count back to 20
+        let deletedRow = try XCTUnwrap(vm.proofreadTableRows(for: pageAfterCat).first(where: \.isDeleted))
+        vm.restoreProofreadRow(deletedRow)
+        let pageAfterRestore = try XCTUnwrap(vm.currentPage)
+        XCTAssertEqual(vm.proofreadTableRows(for: pageAfterRestore).filter { !$0.isDeleted }.count, 20)
+        XCTAssertEqual(vm.currentPageReviewStats.total, 20)
+    }
+
+    @MainActor
+    func testLegacyDualFileProofreadTableDeletionPreservesAll20Rows() throws {
+        let (store, suiteName) = try makeIsolatedStore()
+        defer { cleanupDefaults(suiteName) }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let refURL = dir.appendingPathComponent("ref.txt")
+        let proofURL = dir.appendingPathComponent("proof.txt")
+        let seed = try DocumentSession.withPresetsAndPages(
+            presets: store.engineCreationPresets,
+            pageNames: ["001.jpg"],
+            defaultFormat: .lpText
+        )
+        for i in 1...20 {
+            let x = 0.05 + Double((i - 1) % 5) * 0.2
+            let y = 0.1 + Double((i - 1) / 5) * 0.2
+            _ = try seed.addLabel(pageIndex: 0, x: x, y: y, categoryIndex: 0, translation: "台词-\(i)")
+        }
+        try seed.saveToFile(path: refURL.path, format: .lpText)
+        try seed.saveToFile(path: proofURL.path, format: .lpText)
+
+        let vm = WorkspaceViewModel(settingsStore: store)
+        XCTAssertTrue(vm.enterProofreadModeWithPair(referenceURL: refURL, proofreadURL: proofURL, skipUnsavedCheck: true))
+
+        // Delete #15 (index 14)
+        vm.removeLabel(at: 14)
+        let page = try XCTUnwrap(vm.currentPage)
+        let rows = vm.proofreadTableRows(for: page)
+        XCTAssertEqual(rows.count, 20)
+        XCTAssertEqual(Set(rows.map(\.id)).count, 20)
+
+        for i in 0..<14 {
+            XCTAssertFalse(rows[i].isDeleted)
+            XCTAssertEqual(rows[i].translationNumber, i + 1)
+            XCTAssertEqual(rows[i].proofreadDisplayNumber, i + 1)
+        }
+        XCTAssertTrue(rows[14].isDeleted)
+        XCTAssertEqual(rows[14].translationNumber, 15)
+        XCTAssertNil(rows[14].proofreadDisplayNumber)
+        for i in 15..<20 {
+            XCTAssertFalse(rows[i].isDeleted)
+            XCTAssertEqual(rows[i].translationNumber, i + 1)
+            XCTAssertEqual(rows[i].proofreadDisplayNumber, i)
+        }
+    }
+}

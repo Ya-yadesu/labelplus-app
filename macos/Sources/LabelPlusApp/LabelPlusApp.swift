@@ -336,6 +336,7 @@ struct LabelPlusApp: App {
                     )
                 }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(viewModel.isProofreadSession)
 
                 Divider()
 
@@ -379,21 +380,22 @@ struct LabelPlusApp: App {
                 Button(settingsStore.t("menu.edit.project_pics")) {
                     viewModel.presentEditProjectPicturesPanel()
                 }
-                .disabled(viewModel.currentFileURL == nil && viewModel.imagesDirectoryURL == nil)
+                .disabled(viewModel.isProofreadSession || (viewModel.currentFileURL == nil && viewModel.imagesDirectoryURL == nil))
 
                 Button(settingsStore.t("menu.edit.add_external_pics")) {
                     viewModel.addExternalPicturesPanel()
                 }
-                .disabled(viewModel.currentFileURL == nil && viewModel.imagesDirectoryURL == nil)
+                .disabled(viewModel.isProofreadSession || (viewModel.currentFileURL == nil && viewModel.imagesDirectoryURL == nil))
 
                 Button(settingsStore.t("menu.edit.remap_pics")) {
                     viewModel.presentPictureRemapSheet()
                 }
-                .disabled(viewModel.snapshot.pages.isEmpty || viewModel.imagesDirectoryURL == nil)
+                .disabled(viewModel.isProofreadSession || viewModel.snapshot.pages.isEmpty || viewModel.imagesDirectoryURL == nil)
 
                 Button(settingsStore.t("menu.edit.comment")) {
                     isEditingComment = true
                 }
+                .disabled(viewModel.isProofreadSession)
 
                 Button(settingsStore.t("menu.edit.toggle_mark")) {
                     viewModel.toggleMarkOnSelectedLabel()
@@ -407,40 +409,43 @@ struct LabelPlusApp: App {
                     viewModel.moveSelectedLabelIndex(delta: -1)
                 }
                 .configuredShortcut(settingsStore.binding(for: .labelIndexPrev))
-                .disabled((viewModel.selectedLabelIndex ?? 0) <= 0)
+                .disabled(
+                    viewModel.currentLabel?.isDeleted != false
+                        || viewModel.selectedLabelIndex.flatMap { viewModel.adjacentActiveLabelIndex(from: $0, delta: -1) } == nil
+                )
 
                 Button(settingsStore.t("menu.edit.move_index_next")) {
                     viewModel.moveSelectedLabelIndex(delta: 1)
                 }
                 .configuredShortcut(settingsStore.binding(for: .labelIndexNext))
                 .disabled(
-                    viewModel.currentPage == nil
-                        || (viewModel.selectedLabelIndex ?? .max) >= (viewModel.currentPage?.labels.count ?? 0) - 1
+                    viewModel.currentLabel?.isDeleted != false
+                        || viewModel.selectedLabelIndex.flatMap { viewModel.adjacentActiveLabelIndex(from: $0, delta: 1) } == nil
                 )
 
                 Button(settingsStore.t("menu.edit.cycle_group_prev")) {
                     viewModel.cycleSelectedLabelCategory(delta: -1)
                 }
                 .configuredShortcut(settingsStore.binding(for: .labelGroupPrev))
-                .disabled(viewModel.snapshot.categories.count <= 1)
+                .disabled(viewModel.currentLabel?.isDeleted == true || viewModel.snapshot.categories.count <= 1)
 
                 Button(settingsStore.t("menu.edit.cycle_group_next")) {
                     viewModel.cycleSelectedLabelCategory(delta: 1)
                 }
                 .configuredShortcut(settingsStore.binding(for: .labelGroupNext))
-                .disabled(viewModel.snapshot.categories.count <= 1)
+                .disabled(viewModel.currentLabel?.isDeleted == true || viewModel.snapshot.categories.count <= 1)
 
                 Divider()
 
                 Button(settingsStore.t("menu.edit.delete_label")) {
                     viewModel.removeSelectedLabel()
                 }
-                .disabled(viewModel.currentLabel == nil)
+                .disabled(viewModel.currentLabel?.isDeleted != false)
 
                 Button(settingsStore.t("menu.edit.remove_page")) {
                     viewModel.removeSelectedPage()
                 }
-                .disabled(viewModel.currentPage == nil)
+                .disabled(viewModel.isProofreadSession || viewModel.currentPage == nil)
             }
 
             // 替换系统默认查找子菜单，使 ⌘F 直接唤起全项目查找与替换栏
@@ -474,13 +479,14 @@ struct LabelPlusApp: App {
                     viewModel.exportCurrentPageAsLP()
                 }
                 .configuredShortcut(settingsStore.binding(for: .exportCurrentPageLP))
-                .disabled(viewModel.currentPage == nil)
+                .disabled(viewModel.isProofreadSession || viewModel.currentPage == nil)
 
                 Divider()
 
                 Button(settingsStore.t("menu.export.meo")) {
                     viewModel.saveDocumentAs(format: .meoJson)
                 }
+                .disabled(viewModel.isProofreadSession)
             }
 
             // 导航与工具菜单（对齐旧版快捷键）
@@ -519,14 +525,14 @@ struct LabelPlusApp: App {
                         await viewModel.convertAllTranslations(direction: .toSimplified)
                     }
                 }
-                .disabled(viewModel.isConvertingScript || viewModel.snapshot.pages.isEmpty)
+                .disabled(viewModel.isProofreadSession || viewModel.isConvertingScript || viewModel.snapshot.pages.isEmpty)
 
                 Button(settingsStore.t("menu.tools.zh2cht")) {
                     Task {
                         await viewModel.convertAllTranslations(direction: .toTraditional)
                     }
                 }
-                .disabled(viewModel.isConvertingScript || viewModel.snapshot.pages.isEmpty)
+                .disabled(viewModel.isProofreadSession || viewModel.isConvertingScript || viewModel.snapshot.pages.isEmpty)
 
                 Button(settingsStore.t("menu.tools.format_check")) {
                     viewModel.runManualFormatCheck()
@@ -555,7 +561,7 @@ struct LabelPlusApp: App {
                         viewModel.toggleReviewCompletedOnSelectedLabel()
                     }
                     .keyboardShortcut(.return, modifiers: [.command, .option])
-                    .disabled(viewModel.currentLabel == nil)
+                    .disabled(viewModel.currentLabel == nil || viewModel.currentLabel?.isDeleted == true)
 
                     Button(settingsStore.t("menu.review.prev_diff")) {
                         viewModel.jumpToPreviousDiffEntry()
@@ -579,8 +585,10 @@ struct LabelPlusApp: App {
                             || viewModel.currentSelectedDiffEntry?.referenceIndex == nil
                     )
 
-                    Button(settingsStore.t("menu.review.exit")) {
-                        viewModel.exitProofreadMode()
+                    if !viewModel.isProofreadSession {
+                        Button(settingsStore.t("menu.review.exit")) {
+                            viewModel.exitProofreadMode()
+                        }
                     }
                 }
 
