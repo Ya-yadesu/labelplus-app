@@ -1112,6 +1112,139 @@ mod tests {
     const PROOFREAD_LP: &str = "1,0\n-\n框内\n框外\n-\n备注\n\n\n>>>>>>>>[001.jpg]<<<<<<<<\n----------------[1]----------------[0.2500,0.5000,1]\n第一句\n\n----------------[2]----------------[0.6000,0.7000,0]\n第二句\n\n";
 
     #[test]
+    fn proofread_undo_then_diverge_invalidates_saved_branch() {
+        let session = proofread_session();
+        session.set_label_translation(0, 0, "A".into(), false).unwrap();
+        session.mark_saved();
+        session.undo().unwrap();
+        session.set_label_translation(0, 0, "B".into(), false).unwrap();
+        assert!(session.is_dirty());
+        assert!(!session.snapshot().can_redo);
+        session.undo().unwrap();
+        session.redo().unwrap();
+        assert!(session.is_dirty());
+    }
+
+    #[test]
+    fn proofread_coalescing_respects_save_and_history_boundaries() {
+        let s = proofread_session();
+        s.set_label_translation(0, 0, "A".into(), false).unwrap();
+        s.mark_saved();
+        s.set_label_translation(0, 0, "B".into(), true).unwrap();
+        s.set_label_translation(0, 0, "C".into(), true).unwrap();
+        assert!(s.is_dirty());
+        s.undo().unwrap();
+        assert!(!s.is_dirty());
+        assert_eq!(s.snapshot().pages[0].labels[0].translation, "A");
+        s.set_label_translation(0, 0, "D".into(), true).unwrap();
+        assert!(!s.snapshot().can_redo);
+        s.move_label_position(0, 0, 0.3, 0.4, false).unwrap();
+        s.mark_saved();
+        s.move_label_position(0, 0, 0.6, 0.8, true).unwrap();
+        s.undo().unwrap();
+        assert_eq!(s.snapshot().pages[0].labels[0].x, 0.3);
+        assert!(!s.is_dirty());
+        s.redo().unwrap();
+        s.move_label_position(0, 0, 0.1, 0.2, true).unwrap();
+        s.undo().unwrap();
+        assert_eq!(s.snapshot().pages[0].labels[0].x, 0.6);
+    }
+
+    #[test]
+    fn proofread_creation_protects_existing_lp_without_json() {
+        let dir = proofread_temp_dir("lp-protected");
+        let lp = dir.join("original.txt");
+        std::fs::write(&lp, "manual edits").unwrap();
+        assert!(matches!(DocumentSession::create_proofread_from_lp_text(
+            PROOFREAD_LP.into(), lp.to_string_lossy().into_owned(), vec![], false
+        ), Err(EngineError::AlreadyExists { .. })));
+        assert!(!dir.join("original.proofread.json").exists());
+        assert!(crate::format::write_new_atomic(&lp, b"replacement").is_err());
+        assert_eq!(std::fs::read_to_string(lp).unwrap(), "manual edits");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn proofread_companion_cannot_redirect_save_to_source() {
+        let dir = proofread_temp_dir("lp-link");
+        let source = dir.join("source.txt");
+        let project = dir.join("review.proofread.json");
+        std::fs::write(&project, PROOFREAD_V2).unwrap();
+        std::fs::write(&source, "original").unwrap();
+        std::os::unix::fs::symlink(&source, dir.join("review.txt")).unwrap();
+        let s = DocumentSession::from_proofread_file(project.to_string_lossy().into_owned()).unwrap();
+        s.remove_label(0, 0).unwrap();
+        assert!(s.save_proofread().is_err());
+        assert!(s.export_proofread_lp_copy(source.to_string_lossy().into_owned()).is_err());
+        assert_eq!(std::fs::read_to_string(source).unwrap(), "original");
+        assert_eq!(std::fs::read_to_string(project).unwrap(), PROOFREAD_V2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn proofread_noncanonical_name_has_no_implicit_lp_target() {
+        let dir = proofread_temp_dir("lp-ambiguous");
+        let path = dir.join("chapter.json");
+        let lp = dir.join("chapter.txt");
+        std::fs::write(&path, PROOFREAD_V2).unwrap();
+        std::fs::write(&lp, "unrelated").unwrap();
+        let s = DocumentSession::from_any_file(path.to_string_lossy().into_owned()).unwrap();
+        s.remove_label(0, 0).unwrap();
+        assert!(s.save_proofread().is_err());
+        assert!(s.is_dirty());
+        assert_eq!(std::fs::read_to_string(lp).unwrap(), "unrelated");
+        assert_eq!(std::fs::read_to_string(path).unwrap(), PROOFREAD_V2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn proofread_partial_save_invalidates_checkpoint_until_retry() {
+        let dir = proofread_temp_dir("lp-partial");
+        let path = dir.join("chapter.proofread.json");
+        let lp = dir.join("chapter.txt");
+        std::fs::write(&path, PROOFREAD_V2).unwrap();
+        std::fs::create_dir(&lp).unwrap();
+        let s = DocumentSession::from_proofread_file(path.to_string_lossy().into_owned()).unwrap();
+        s.set_label_translation(0, 0, "edited".into(), false).unwrap();
+        assert!(s.save_proofread().is_err());
+        assert!(s.is_dirty());
+        assert!(std::fs::read_to_string(path).unwrap().contains("edited"));
+        s.undo().unwrap();
+        assert!(s.is_dirty());
+        std::fs::remove_dir(&lp).unwrap();
+        s.save_proofread().unwrap();
+        assert!(!s.is_dirty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn proofread_move_delete_history_preserves_origin_and_identity() {
+        let s = proofread_session();
+        let before = s.snapshot().pages[0].labels.clone();
+        s.reorder_label(0, 2, 0).unwrap();
+        s.remove_label(0, 1).unwrap();
+        assert!(s.set_label_translation(0, 1, "invalid".into(), false).is_err());
+        assert!(s.remove_label(0, 1).is_err());
+        s.undo().unwrap();
+        s.undo().unwrap();
+        assert_eq!(s.snapshot().pages[0].labels, before);
+        s.redo().unwrap();
+        s.redo().unwrap();
+        let after = &s.snapshot().pages[0].labels;
+        assert_eq!(after[0].runtime_id, before[2].runtime_id);
+        assert_eq!(after[1].origin_index, Some(0));
+        assert!(after[1].is_deleted);
+        s.restore_label(0, 1).unwrap();
+        s.set_proofread_confirmed(0, 1, true).unwrap();
+        let reopened = DocumentSession::from_proofread_json(s.export_proofread_json().unwrap()).unwrap();
+        let labels = &reopened.snapshot().pages[0].labels;
+        assert!(labels[1].proofread_confirmed);
+        assert!(labels[2].is_deleted);
+        assert_eq!(labels[1].origin_text.as_deref(), Some("原文一"));
+    }
+
+    #[test]
     fn create_proofread_project_writes_json_and_lp() {
         let dir = proofread_temp_dir("lp-proofread-create");
         let lp_path = dir.join("001_校对.txt");

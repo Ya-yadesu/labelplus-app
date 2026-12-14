@@ -296,24 +296,34 @@ pub(crate) fn load_proofread_json(input: &str) -> Result<LoadedProofreadProject,
     let project = ProjectHandle::from_sdk(labelplus_sdk::proofread::load_json(input)?);
     let category_colors =
         default_colors_for_count(proofread_com::category_count(&project) as usize);
+    let origins = parse_origin_indices(input)?;
+    if origins.len() != proofread_com::page_count(&project) as usize {
+        return Err(EngineError::InvalidFormat { message: "origin page count mismatch".into() });
+    }
+    for (page, indices) in origins.iter().enumerate() {
+        let translations = proofread_com::translation_count(&project, page as u32)?;
+        if indices.len() != proofread_com::proofread_count(&project, page as u32)? as usize
+            || indices.iter().flatten().any(|&index| index >= translations) {
+            return Err(EngineError::InvalidFormat { message: format!("invalid origins on page {page}") });
+        }
+    }
     Ok(LoadedProofreadProject {
         project,
         category_colors,
         project_path: None,
         lp_path: None,
-        origins: parse_origin_indices(input),
+        origins,
     })
 }
 
 /// The COM ABI has no origin-index accessor, and its interface wrappers are recreated per
 /// call so pointer identity cannot be used. The project JSON is the source of truth for
 /// the binding, so read it once at load and keep it in the session.
-fn parse_origin_indices(input: &str) -> Vec<Vec<Option<u32>>> {
+fn parse_origin_indices(input: &str) -> Result<Vec<Vec<Option<u32>>>, EngineError> {
     let stripped = input.strip_prefix('\u{FEFF}').unwrap_or(input);
-    let Ok(doc) = serde_json::from_str::<OriginIndexDoc>(stripped) else {
-        return Vec::new();
-    };
-    doc.pages
+    let doc = serde_json::from_str::<OriginIndexDoc>(stripped)
+        .map_err(|err| EngineError::InvalidFormat { message: err.to_string() })?;
+    Ok(doc.pages
         .into_iter()
         .map(|page| {
             page.proofread_labels
@@ -321,12 +331,12 @@ fn parse_origin_indices(input: &str) -> Vec<Vec<Option<u32>>> {
                 .map(|label| label.origin_translation_index)
                 .collect()
         })
-        .collect()
+        .collect())
 }
 
 pub(crate) fn load_proofread_file(path: &Path) -> Result<LoadedProofreadProject, EngineError> {
     let mut loaded = load_proofread_json(&fs::read_to_string(path)?)?;
-    loaded.lp_path = Some(proofread_lp_path(path));
+    loaded.lp_path = proofread_lp_path(path);
     loaded.project_path = Some(path.to_path_buf());
     Ok(loaded)
 }
@@ -356,18 +366,9 @@ pub(crate) fn proofread_project_path(proofread_path: &Path) -> PathBuf {
     proofread_path.with_file_name(format!("{stem}.proofread.json"))
 }
 
-fn proofread_lp_path(project_path: &Path) -> PathBuf {
-    let name = project_path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default();
-    let stem = name.strip_suffix(".proofread.json").unwrap_or_else(|| {
-        project_path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .unwrap_or(name)
-    });
-    project_path.with_file_name(format!("{stem}.txt"))
+fn proofread_lp_path(project_path: &Path) -> Option<PathBuf> {
+    let stem = project_path.file_name()?.to_str()?.strip_suffix(".proofread.json")?;
+    (!stem.is_empty()).then(|| project_path.with_file_name(format!("{stem}.txt")))
 }
 
 /// Canonical UTF-8 BOM written to LP `.txt` files on disk for legacy LabelPlus / LabelPlusFX
@@ -484,9 +485,16 @@ fn resolve_atomic_target_path(path: &Path) -> PathBuf {
 /// Atomically writes `data` to `path` via a same-directory temporary file, `sync_all`, and `rename`.
 /// Preserves symlinks by writing atomically to the resolved symlink target.
 pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> Result<(), EngineError> {
-    let target_path = resolve_atomic_target_path(path);
-    let existing_perms = fs::metadata(&target_path).ok().map(|m| m.permissions());
-    let tmp_path = temp_path_for(&target_path);
+    publish_atomic(&resolve_atomic_target_path(path), data, true)
+}
+
+pub(crate) fn write_new_atomic(path: &Path, data: &[u8]) -> Result<(), EngineError> {
+    publish_atomic(path, data, false)
+}
+
+fn publish_atomic(target_path: &Path, data: &[u8], overwrite: bool) -> Result<(), EngineError> {
+    let existing_perms = fs::metadata(target_path).ok().map(|m| m.permissions());
+    let tmp_path = temp_path_for(target_path);
 
     let write_result = (|| -> Result<(), std::io::Error> {
         let mut file = OpenOptions::new()
@@ -499,7 +507,13 @@ pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> Result<(), EngineError> 
         if let Some(perms) = existing_perms {
             let _ = fs::set_permissions(&tmp_path, perms);
         }
-        fs::rename(&tmp_path, &target_path)?;
+        if overwrite {
+            fs::rename(&tmp_path, target_path)?;
+        } else {
+            // Publish without replacing a file created after the initial existence check.
+            fs::hard_link(&tmp_path, target_path)?;
+            let _ = fs::remove_file(&tmp_path);
+        }
         Ok(())
     })();
 

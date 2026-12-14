@@ -4,7 +4,7 @@ use std::sync::Arc;
 use labelplus_sdk::model::DEFAULT_LP_VERSION;
 
 use crate::error::EngineError;
-use crate::format::{LoadedProofreadProject, UTF8_BOM, write_atomic};
+use crate::format::{LoadedProofreadProject, UTF8_BOM, write_atomic, write_new_atomic};
 use crate::model::{
     CategorySnapshot, DocumentEvent, DocumentFormat, LabelLayer, LabelSnapshot, ListenerEntry,
     PageSnapshot, ProjectSnapshot, SessionEventListener, default_color_for_index,
@@ -23,6 +23,7 @@ pub(crate) struct ProofreadState {
     pub next_listener_token: u64,
     pub undo_stack: Vec<ProofreadCommand>,
     pub redo_stack: Vec<ProofreadCommand>,
+    coalesce_open: bool,
     pub saved_undo_depth: Option<usize>,
     pub next_label_id: u64,
     pub revision: u64,
@@ -54,6 +55,7 @@ impl ProofreadState {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             saved_undo_depth: Some(0),
+            coalesce_open: false,
             next_label_id,
             revision: 1,
         }
@@ -72,6 +74,7 @@ impl ProofreadState {
     }
 
     pub(crate) fn mark_saved(&mut self) {
+        self.coalesce_open = false;
         self.saved_undo_depth = Some(self.undo_stack.len());
         self.revision += 1;
     }
@@ -84,20 +87,51 @@ impl ProofreadState {
         proofread_com::export_lp_text(&self.project)
     }
 
-    pub(crate) fn save(&self) -> Result<(), EngineError> {
-        let project_path = self.project_path.as_ref().ok_or_else(|| EngineError::InvalidArgument {
-            message: "proofread project has no JSON path; save it through a file session".into(),
-        })?;
-        let lp_path = self.lp_path.as_ref().ok_or_else(|| EngineError::InvalidArgument {
-            message: "proofread project has no LP path".into(),
-        })?;
-        let json = self.export_json()?;
+    pub(crate) fn lp_bytes(&self) -> Result<Vec<u8>, EngineError> {
         let lp = self.export_lp_text()?;
-        write_atomic(project_path, json.as_bytes())?;
         let mut bytes = Vec::with_capacity(UTF8_BOM.len() + lp.len());
         bytes.extend_from_slice(UTF8_BOM);
         bytes.extend_from_slice(lp.as_bytes());
-        write_atomic(lp_path, &bytes)
+        Ok(bytes)
+    }
+
+    pub(crate) fn save(&mut self, overwrite: bool) -> Result<(), EngineError> {
+        let project_path =
+            self.project_path
+                .as_ref()
+                .ok_or_else(|| EngineError::InvalidArgument {
+                    message: "proofread project has no JSON path; save it through a file session"
+                        .into(),
+                })?;
+        let lp_path = self
+            .lp_path
+            .as_ref()
+            .ok_or_else(|| EngineError::InvalidArgument {
+                message: "rename the project to <name>.proofread.json before saving".into(),
+            })?;
+        // An inferred companion path must never redirect a save into another file.
+        if lp_path.is_symlink() {
+            return Err(EngineError::InvalidArgument {
+                message: "refusing to save through a symlinked LP companion".into(),
+            });
+        }
+        let json = self.export_json()?;
+        let bytes = self.lp_bytes()?;
+        let write = if overwrite {
+            write_atomic
+        } else {
+            write_new_atomic
+        };
+        write(project_path, json.as_bytes())?;
+        // Until the second write succeeds no history checkpoint represents both files.
+        self.saved_undo_depth = None;
+        self.coalesce_open = false;
+        write(lp_path, &bytes).map_err(|err| EngineError::Io {
+            message: format!(
+                "Project JSON saved, but LP output failed ({}): {err}",
+                lp_path.display()
+            ),
+        })
     }
 
     pub(crate) fn add_listener(&mut self, listener: Box<dyn SessionEventListener>) -> u64 {
@@ -119,10 +153,12 @@ impl ProofreadState {
         let mut pages = Vec::with_capacity(page_count as usize);
         for page_index in 0..page_count {
             let name = proofread_com::page_name(&self.project, page_index).unwrap_or_default();
-            let label_count = proofread_com::proofread_count(&self.project, page_index).unwrap_or(0);
+            let label_count =
+                proofread_com::proofread_count(&self.project, page_index).unwrap_or(0);
             let mut labels = Vec::with_capacity(label_count as usize);
             for label_index in 0..label_count {
-                let Ok(view) = proofread_com::proofread_label(&self.project, page_index, label_index)
+                let Ok(view) =
+                    proofread_com::proofread_label(&self.project, page_index, label_index)
                 else {
                     continue;
                 };
@@ -195,7 +231,11 @@ impl ProofreadState {
     }
 
     fn check_coords(x: f64, y: f64) -> Result<(), EngineError> {
-        if !x.is_finite() || !y.is_finite() || !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+        if !x.is_finite()
+            || !y.is_finite()
+            || !(0.0..=1.0).contains(&x)
+            || !(0.0..=1.0).contains(&y)
+        {
             return Err(EngineError::InvalidArgument {
                 message: "label position must be finite and within [0.0, 1.0]".into(),
             });
@@ -213,6 +253,16 @@ impl ProofreadState {
     }
 
     fn bump(&mut self, command: &ProofreadCommand) -> DocumentEvent {
+        #[cfg(debug_assertions)]
+        if command.is_structural() {
+            let page = command.page();
+            let count = proofread_com::proofread_count(&self.project, page).unwrap() as usize;
+            debug_assert_eq!(self.label_ids[page as usize].len(), count);
+            let origins = &self.origins[page as usize];
+            debug_assert_eq!(origins.len(), count);
+            let translations = proofread_com::translation_count(&self.project, page).unwrap();
+            debug_assert!(origins.iter().flatten().all(|&i| i < translations));
+        }
         self.revision += 1;
         match command.label() {
             Some(label) if !command.is_structural() => DocumentEvent::LabelUpdated {
@@ -228,8 +278,16 @@ impl ProofreadState {
     }
 
     fn commit(&mut self, command: ProofreadCommand) -> DocumentEvent {
+        // A save point in the abandoned redo branch is no longer reachable.
+        if self
+            .saved_undo_depth
+            .is_some_and(|depth| depth > self.undo_stack.len())
+        {
+            self.saved_undo_depth = None;
+        }
         self.undo_stack.push(command.clone());
         self.redo_stack.clear();
+        self.coalesce_open = true;
         self.bump(&command)
     }
 
@@ -311,7 +369,13 @@ impl ProofreadState {
                 text,
             } => {
                 proofread_com::insert_proofread_label(
-                    &self.project, *page, *index, *x, *y, *category, text,
+                    &self.project,
+                    *page,
+                    *index,
+                    *x,
+                    *y,
+                    *category,
+                    text,
                 )?;
                 if let Some(origins) = self.origins.get_mut(*page as usize) {
                     origins.insert(*index as usize, None);
@@ -440,6 +504,20 @@ impl ProofreadState {
         Ok(())
     }
 
+    fn active_label(
+        &self,
+        page: u32,
+        label: u32,
+    ) -> Result<proofread_com::ProofreadLabelView, EngineError> {
+        let view = proofread_com::proofread_label(&self.project, page, label)?;
+        if view.deleted {
+            return Err(EngineError::InvalidArgument {
+                message: "restore deleted label before editing".into(),
+            });
+        }
+        Ok(view)
+    }
+
     pub(crate) fn set_text(
         &mut self,
         page: u32,
@@ -447,22 +525,23 @@ impl ProofreadState {
         text: String,
         coalesce: bool,
     ) -> Result<Option<DocumentEvent>, EngineError> {
-        let view = proofread_com::proofread_label(&self.project, page, label)?;
+        let view = self.active_label(page, label)?;
         if view.text == text && !view.confirmed {
             return Ok(None);
         }
-        if coalesce {
+        if coalesce && self.coalesce_open {
             let merge = matches!(
                 self.undo_stack.last(),
                 Some(ProofreadCommand::SetText { page: p, label: l, .. }) if *p == page && *l == label
             );
             if merge {
-                if let Some(ProofreadCommand::SetText { new_text, .. }) = self.undo_stack.last_mut() {
-                    *new_text = text.clone();
-                }
                 proofread_com::set_text(&self.project, page, label, &text)?;
                 if view.confirmed {
                     proofread_com::set_confirmed(&self.project, page, label, false)?;
+                }
+                if let Some(ProofreadCommand::SetText { new_text, .. }) = self.undo_stack.last_mut()
+                {
+                    *new_text = text.clone();
                 }
                 self.revision += 1;
                 return Ok(Some(DocumentEvent::LabelUpdated {
@@ -490,7 +569,7 @@ impl ProofreadState {
         text: String,
         confirmed: bool,
     ) -> Result<Option<DocumentEvent>, EngineError> {
-        let view = proofread_com::proofread_label(&self.project, page, label)?;
+        let view = self.active_label(page, label)?;
         if view.text == text && view.confirmed == confirmed {
             return Ok(None);
         }
@@ -515,23 +594,23 @@ impl ProofreadState {
         coalesce: bool,
     ) -> Result<Option<DocumentEvent>, EngineError> {
         Self::check_coords(x, y)?;
-        let view = proofread_com::proofread_label(&self.project, page, label)?;
+        let view = self.active_label(page, label)?;
         if (view.x - x).abs() < f64::EPSILON && (view.y - y).abs() < f64::EPSILON {
             return Ok(None);
         }
-        if coalesce {
+        if coalesce && self.coalesce_open {
             let merge = matches!(
                 self.undo_stack.last(),
                 Some(ProofreadCommand::SetPosition { page: p, label: l, .. }) if *p == page && *l == label
             );
             if merge {
+                proofread_com::set_position(&self.project, page, label, x, y)?;
                 if let Some(ProofreadCommand::SetPosition { new_x, new_y, .. }) =
                     self.undo_stack.last_mut()
                 {
                     *new_x = x;
                     *new_y = y;
                 }
-                proofread_com::set_position(&self.project, page, label, x, y)?;
                 self.revision += 1;
                 return Ok(Some(DocumentEvent::LabelUpdated {
                     page_index: page,
@@ -559,7 +638,7 @@ impl ProofreadState {
         category: u32,
     ) -> Result<Option<DocumentEvent>, EngineError> {
         self.check_category(category)?;
-        let view = proofread_com::proofread_label(&self.project, page, label)?;
+        let view = self.active_label(page, label)?;
         if view.category_index == category {
             return Ok(None);
         }
@@ -609,7 +688,7 @@ impl ProofreadState {
         page: u32,
         label: u32,
     ) -> Result<Option<DocumentEvent>, EngineError> {
-        let view = proofread_com::proofread_label(&self.project, page, label)?;
+        let view = self.active_label(page, label)?;
         let derived = self
             .origins
             .get(page as usize)
@@ -661,6 +740,9 @@ impl ProofreadState {
                 message: "restore is only valid for derived proofread labels".into(),
             });
         }
+        if !proofread_com::proofread_label(&self.project, page, label)?.deleted {
+            return Ok(None);
+        }
         proofread_com::restore_proofread_label(&self.project, page, label)?;
         let command = ProofreadCommand::RestoreDerived { page, label };
         Ok(Some(self.commit(command)))
@@ -673,7 +755,7 @@ impl ProofreadState {
         confirmed: bool,
     ) -> Result<Option<DocumentEvent>, EngineError> {
         let view = proofread_com::proofread_label(&self.project, page, label)?;
-        if view.confirmed == confirmed {
+        if view.deleted || view.confirmed == confirmed {
             return Ok(None);
         }
         let command = ProofreadCommand::SetConfirmed {
@@ -712,6 +794,7 @@ impl ProofreadState {
         if from == to {
             return Ok(None);
         }
+        self.active_label(page, from)?;
         proofread_com::move_proofread_label(&self.project, page, from, to)?;
         self.move_arrays(page, from, to);
         let command = ProofreadCommand::MoveLabel { page, from, to };
@@ -719,15 +802,27 @@ impl ProofreadState {
     }
 
     pub(crate) fn undo(&mut self) -> Result<DocumentEvent, EngineError> {
-        let command = self.undo_stack.pop().ok_or(EngineError::NothingToUndo)?;
+        let command = self
+            .undo_stack
+            .last()
+            .cloned()
+            .ok_or(EngineError::NothingToUndo)?;
         self.invert_command(&command)?;
+        self.coalesce_open = false;
+        self.undo_stack.pop();
         self.redo_stack.push(command.clone());
         Ok(self.bump(&command))
     }
 
     pub(crate) fn redo(&mut self) -> Result<DocumentEvent, EngineError> {
-        let command = self.redo_stack.pop().ok_or(EngineError::NothingToRedo)?;
+        let command = self
+            .redo_stack
+            .last()
+            .cloned()
+            .ok_or(EngineError::NothingToRedo)?;
         self.apply_command(&command)?;
+        self.coalesce_open = false;
+        self.redo_stack.pop();
         self.undo_stack.push(command.clone());
         Ok(self.bump(&command))
     }

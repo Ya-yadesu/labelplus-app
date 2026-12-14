@@ -9,7 +9,7 @@
 
 **Tech Stack**：Rust edition 2024、labelplus-sdk（path 依赖，feature/proofread-enhance）、windows-core 0.100（直接声明，版本与 SDK 一致）、uniffi 0.29、serde_json。
 
-**Spec**：`docs/specs/2026-12-08-proofread-project-design.md`（rev.3）。§2、§4.3、§4.4、§4.5 适用；入口以本计划「入口契约」为准——spec §3.1 的同 stem 自动探测、§3.3 的入口收敛在 P0 不采用，待 spec 同步。
+**Spec**：`docs/specs/2026-12-08-proofread-project-design.md`（rev.3）。P0 入口、文件保护与导出见 §3，origin 例外见 §4.2。
 
 ## 入口契约（P0）
 
@@ -17,7 +17,7 @@
 |---|---|
 | 打开 / 拖入 `*.proofread.json` | 新模式（`from_proofread_file`）；图片目录 = JSON 所在目录 |
 | 打开 `*.txt` | 现有翻译模式（行为不变） |
-| 校对页，校对槽 = v2 JSON | 新模式；翻译槽可选，只做基准校验，不一致仅提示、不自动改基准 |
+| 校对页，校对槽 = v2 JSON | 新模式；翻译槽可选，基准来自工程本身 |
 | 校对页，校对槽 = txt，无同 stem 工程 | 旧模式（现状不变） |
 | 校对页，校对槽 = txt，有同 stem 工程 | 拒绝并提示「请直接打开工程」；对账留给 P1 |
 | 校对页，只选翻译稿 | 创建工程：写 `<stem>.proofread.json` + 压平 `<stem>.txt`，进新模式 |
@@ -90,7 +90,7 @@
 
 **Interfaces**
 - `proofread_com::ProjectHandle`（内部 `ILpProofreadProject`，模块内 `unsafe impl Send`）
-- `proofread_com` 首批安全函数：`check`、`is_proofread_mode`、`page_count`、`category_count`、`page_name`、`translation_count/text`、`proofread_count/text/position/category`、`is_added/is_deleted/is_confirmed`、`origin_index`、`export_json`、`export_lp_text`
+- `proofread_com` 首批安全函数：`check`、`is_proofread_mode`、`page_count`、`category_count`、`page_name`、`translation_count/text`、`proofread_count/text/position/category`、`is_added/is_deleted/is_confirmed`、`export_json`、`export_lp_text`
 - `format::load_proofread_json(input) -> LoadedProofreadProject`、`load_proofread_file(path)`
 - `DocumentSession::from_proofread_json(json: String)`、`from_proofread_file(path: String)`
 - `Backend::Proofread(ProofreadState)`；`ProofreadState { project, category_colors, project_path: Option<PathBuf>, lp_path: Option<PathBuf> }`（字符串入口没有路径，保存时要求已设置）
@@ -104,7 +104,7 @@
    - 翻译层与校对层文本不同时，快照的 `translation` 是校对层文本、`origin_text` 是基准文本（§4.3）。
 2. 运行确认失败。
 3. 实现：
-   - `proofread_com` 只暴露以 `(&ProjectHandle, page, label)` 索引为参数的安全函数；`origin_index` 内部用 `get_origin_translation_label` + 接口 `PartialEq`（底层指针）与翻译标签逐一比对。
+   - `proofread_com` 只暴露以 `(&ProjectHandle, page, label)` 索引为参数的安全函数；访问器每次新建包装对象，不能以指针判等。加载时只解析 `origin_translation_index`，用 COM 校验页、标签数量和索引范围。
    - `from_proofread_json` 走 `labelplus_sdk::proofread::load_json`（`LpFormatError` → `EngineError`），路径为 `None`，只用于测试 / 内存导入；`from_proofread_file` 由 JSON 路径推导工程路径，压平 LP 路径 = 去掉 `.proofread.json` 后缀再拼 `.txt`。
    - `ProofreadState::snapshot()` 只读、纯函数，不做缓存。
    - 载入时校验：`proofread_mode == true`、两层 `category_index < 分类数`；不满足返回 `InvalidFormat`。
@@ -124,7 +124,8 @@
 - `DocumentSession::save_proofread() -> Result<(), EngineError>`：写 `project_path`（JSON）与 `lp_path`（压平 LP，BOM）；任一未设置时返回 `InvalidArgument`
 - `DocumentSession::export_proofread_json() -> Result<String, EngineError>`
 - `DocumentSession::export_lp_text() -> String`（Standard 不变；校对后端返回压平结果，SDK 导出失败视为工程内部不一致，返回空串——落盘路径走 `save_proofread`，错误会正常暴露）
-- 保存后更新 `saved_depth`，`is_dirty` 归零
+- `export_proofread_lp_copy` 仅新建副本，不改变当前文档和保存点。
+- 双文件保存成功后更新 `saved_undo_depth`，`is_dirty` 归零；分叉时作废被丢弃的保存点，保存、撤销和重做中断合并。
 
 **Steps**
 1. 失败测试（4 个）：
@@ -133,7 +134,7 @@
    - 压平结果跳过软删标签。
    - 保存后 `is_dirty() == false`，再编辑变 true。
 2. 运行确认失败。
-3. 实现：先 `write_atomic(json)`，再 `write_atomic(BOM + lp)`；任一步失败返回错误且不更新 saved 状态。
+3. 实现：先 `write_atomic(json)`，再 `write_atomic(BOM + lp)`；JSON 写入失败时保留原保存点；JSON 成功但 LP 失败时报告部分保存并使旧保存点失效。
 4. 全量测试：22 + 4 = 26 passed。
 5. 提交：`feat(engine): save proofread project and flattened lp`。
 
@@ -176,12 +177,12 @@
 - `EngineError::AlreadyExists { path: String }`
 - `DocumentSession::create_proofread_from_lp_text(lp: String, proofread_path: String, presets: Vec<CategoryPreset>, overwrite: bool) -> Result<Arc<Self>, EngineError>`
 - 流程：`import_lp_text` → `enable_proofread_mode`（SDK 一步完成逐页派生 + 置位）→ 按预设名匹配分组颜色 → 写工程 JSON（`<proofread stem>.proofread.json`）与压平 LP → 返回会话
-- 工程已存在且 `!overwrite` → `AlreadyExists`
+- 工程或 LP 已存在且 `!overwrite` → `AlreadyExists`
 
 **Steps**
 1. 失败测试（3 个）：
    - 从 LP 创建：`session_kind() == Proofread`、校对层等于翻译层、磁盘上出现 JSON 与 LP。
-   - 工程已存在且 `!overwrite` → `AlreadyExists`，不覆盖。
+   - 工程或 LP 已存在且 `!overwrite` → `AlreadyExists`，不覆盖。
    - 保存后重开，内容与创建时一致。
 2. 运行确认失败。
 3. 实现；创建时先写 JSON 再写 LP，失败不留下半成品（临时文件 + rename）。
@@ -230,12 +231,13 @@
 
 ## P1 交接
 
+- 成对自动备份与恢复。P0 在状态栏标明校对工程不自动备份，不调用 Standard 备份路径。
 - 旧 txt 对 → 工程升级：用 `diff.rs` 匹配两份 txt，映射 `deleted` 与 `proofread_confirmed`，生成工程。
 - 外部 LP 回流：规范化文本比较、分组/页名对齐、结构性变更拒绝、逐标签面板。
 - 同 stem 工程自动探测与对账；页 / 分组结构操作；重新挂基；坐标策略；分组颜色持久化。
 
 ## Self-Review
 
-- **与 spec 的差异**：入口改为显式选择（不做同 stem 自动探测）；结构操作 P0 拒绝；坐标不 clamp。spec 待同步。
+- **与 spec 的差异**：入口改为显式选择（不做同 stem 自动探测）；结构操作 P0 拒绝；坐标不 clamp。入口与保存策略已同步至 spec §3。
 - **类型一致性**：`SessionKind` 在 Task 1 定义；`LabelSnapshot` 字段在 Task 2；`ProofreadCommand` 在 Task 4；`AlreadyExists` 在 Task 5。
 - **未决**：分组颜色在工程中的持久化方式（P0 沿用预设，不写 JSON）；外部校对 txt 与工程不一致时的对账（P1）。

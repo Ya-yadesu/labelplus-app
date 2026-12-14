@@ -375,10 +375,15 @@ impl DocumentSession {
     ) -> Result<Arc<Self>, EngineError> {
         let lp_path = PathBuf::from(&proofread_path);
         let project_path = proofread_project_path(&lp_path);
-        if !overwrite && project_path.exists() {
-            return Err(EngineError::AlreadyExists {
-                path: project_path.to_string_lossy().into_owned(),
-            });
+        if lp_path.extension().and_then(|ext| ext.to_str()) != Some("txt") {
+            return Err(EngineError::InvalidArgument { message: "expected a .txt output path".into() });
+        }
+        if !overwrite {
+            for path in [&project_path, &lp_path] {
+                if path.symlink_metadata().is_ok() {
+                    return Err(EngineError::AlreadyExists { path: path.to_string_lossy().into_owned() });
+                }
+            }
         }
 
         let project = ProjectHandle::from_sdk(labelplus_sdk::proofread::import_lp_text(&lp)?);
@@ -411,7 +416,8 @@ impl DocumentSession {
             origins,
         };
         let mut state = ProofreadState::from_loaded(loaded);
-        state.save()?;
+        state.save(overwrite)?;
+        state.mark_saved();
         Ok(Arc::new(Self {
             inner: Mutex::new(SessionInner::from_proofread(state)),
         }))
@@ -1237,7 +1243,7 @@ impl DocumentSession {
             let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             match &mut session_guard.backend {
                 Backend::Proofread(state) => {
-                    state.save()?;
+                    state.save(true)?;
                     state.mark_saved();
                     let event = DocumentEvent::SavedStateChanged {
                         is_dirty: false,
@@ -1259,6 +1265,24 @@ impl DocumentSession {
         };
         dispatch_event(event, listeners);
         Ok(())
+    }
+
+    /// A flattened copy is not a save: never replace a source or advance the checkpoint.
+    pub fn export_proofread_lp_copy(&self, path: String) -> Result<(), EngineError> {
+        let path = Path::new(&path);
+        let bytes = {
+            let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let Backend::Proofread(state) = &guard.backend else {
+                return Err(EngineError::InvalidArgument { message: "not a proofread session".into() });
+            };
+            if path.extension().and_then(|ext| ext.to_str()) != Some("txt")
+                || state.lp_path.as_deref() == Some(path)
+            {
+                return Err(EngineError::InvalidArgument { message: "choose a separate .txt output".into() });
+            }
+            state.lp_bytes()?
+        };
+        crate::format::write_new_atomic(path, &bytes)
     }
 
     pub fn export_proofread_json(&self) -> Result<String, EngineError> {
