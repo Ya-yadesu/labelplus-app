@@ -7,6 +7,7 @@ pub mod format;
 pub mod model;
 mod proofread_com;
 mod proofread_command;
+pub mod proofread_meta;
 mod proofread_state;
 pub mod reconcile;
 pub mod session;
@@ -21,6 +22,7 @@ pub use model::{
     LabelLayer, LabelSnapshot, PageRenameEntry, PageSnapshot, ProjectSnapshot, RestoreLabelInput,
     SessionEventListener, SessionKind, TranslationUpdate,
 };
+pub use proofread_meta::ProofreadCompanionStatus;
 pub use reconcile::{
     ReconcileChangeItem, ReconcileChangeKind, ReconcileReport, ReconcileStatus,
 };
@@ -1380,6 +1382,7 @@ mod tests {
             PROOFREAD_LP.to_string(),
             project_path.to_string_lossy().into_owned(),
             lp_path.to_string_lossy().into_owned(),
+            None,
             Vec::new(),
             false,
         )
@@ -1461,7 +1464,7 @@ mod tests {
         // External LP with swapped category order (1-based: 1=框外, 2=框内) -> remaps cleanly to NoDrift
         let swapped = "\u{FEFF}1,0\n-\n框外\n框内\n-\n备注\n\n\n>>>>>>>>[001.jpg]<<<<<<<<\n----------------[1]----------------[0.2500,0.5000,2]\n第一句\n\n----------------[2]----------------[0.6000,0.7000,1]\n第二句\n\n";
         let report_swapped = session
-            .reconcile_external_lp(swapped.to_string(), None)
+            .reconcile_external_lp(swapped.to_string(), None, true)
             .unwrap();
         assert_eq!(report_swapped.status, ReconcileStatus::NoDrift);
 
@@ -1484,18 +1487,36 @@ mod tests {
         session.remove_label(0, 1).unwrap();
         session.save_proofread().unwrap();
 
-        // External editor modifies label #1 text and re-adds a label at #2's old spot
+        // Pure in-place text edit -> AutoApplicable when 3-way provenance allows auto-apply
+        let inplace_external = "\u{FEFF}1,0\n-\n框内\n框外\n-\n备注\n\n\n>>>>>>>>[001.jpg]<<<<<<<<\n----------------[1]----------------[0.2500,0.5000,1]\n外部微调第一句\n\n";
+        let inplace_report = session
+            .reconcile_external_lp(
+                inplace_external.to_string(),
+                Some(lp_path.to_string_lossy().into_owned()),
+                true,
+            )
+            .unwrap();
+        assert_eq!(inplace_report.status, ReconcileStatus::AutoApplicable);
+
+        // External editor modifies label #1 text AND re-adds a label at #2's old spot ->
+        // R3: Added/Deleted conservatively requires NeedsReview (never silently auto-applied)
         let external = "\u{FEFF}1,0\n-\n框内\n框外\n-\n\n\n\n>>>>>>>>[001.jpg]<<<<<<<<\n----------------[1]----------------[0.2500,0.5000,0]\n外部修改第一句\n\n----------------[2]----------------[0.6000,0.7000,1]\n第二句\n\n";
         let report = session
-            .reconcile_external_lp(external.to_string(), Some(lp_path.to_string_lossy().into_owned()))
+            .reconcile_external_lp(
+                external.to_string(),
+                Some(lp_path.to_string_lossy().into_owned()),
+                true,
+            )
             .unwrap();
-        assert_eq!(report.status, ReconcileStatus::AutoApplicable);
+        assert_eq!(report.status, ReconcileStatus::NeedsReview);
         assert_eq!(report.changes.len(), 2);
         assert!(report.changes.iter().any(|c| c.kind == ReconcileChangeKind::TextModified));
         // Re-adding soft-deleted text in external LP must be treated as Added (origin = None)
         assert!(report.changes.iter().any(|c| c.kind == ReconcileChangeKind::Added));
 
-        let applied = session.apply_reconcile(report.changes).unwrap();
+        let applied = session
+            .apply_reconcile(report.base_revision, report.changes)
+            .unwrap();
         assert_eq!(applied, 2);
         assert!(session.is_dirty());
         let snap = session.snapshot();
@@ -1516,14 +1537,14 @@ mod tests {
         // Structural conflict: external LP adds an extra page or changes category set
         let structural_page = "\u{FEFF}1,0\n-\n框内\n框外\n-\n\n\n\n>>>>>>>>[001.jpg]<<<<<<<<\n----------------[1]----------------[0.2500,0.5000,0]\n第一句\n\n>>>>>>>>[002.jpg]<<<<<<<<\n";
         let report_struct = session
-            .reconcile_external_lp(structural_page.to_string(), None)
+            .reconcile_external_lp(structural_page.to_string(), None, true)
             .unwrap();
         assert_eq!(report_struct.status, ReconcileStatus::StructuralConflict);
         assert!(!report_struct.structural_reasons.is_empty());
 
         let structural_cat = "\u{FEFF}1,0\n-\n框内\n新分组\n-\n\n\n\n>>>>>>>>[001.jpg]<<<<<<<<\n----------------[1]----------------[0.2500,0.5000,0]\n第一句\n\n";
         let report_cat = session
-            .reconcile_external_lp(structural_cat.to_string(), None)
+            .reconcile_external_lp(structural_cat.to_string(), None, true)
             .unwrap();
         assert_eq!(report_cat.status, ReconcileStatus::StructuralConflict);
 
@@ -1540,6 +1561,7 @@ mod tests {
             PROOFREAD_LP.to_string(),
             project_path.to_string_lossy().into_owned(),
             bad_lp_path.to_string_lossy().into_owned(),
+            None,
             Vec::new(),
             false,
         );
@@ -1643,6 +1665,198 @@ mod tests {
         });
         assert!(err.is_err());
         assert!(!target.exists(), "failed fallback write must not leave a truncated file on disk");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn r1_portable_sidecar_survives_directory_move_and_blocks_ambiguous_reference_overwrite() {
+        let root = proofread_temp_dir("lp-r1-portable");
+        let dir_a = root.join("vol_a");
+        let dir_b = root.join("vol_b");
+        std::fs::create_dir_all(&dir_a).unwrap();
+
+        let ref_a = dir_a.join("第01话.txt");
+        let proj_a = dir_a.join("第01话.proofread.json");
+        let comp_a = dir_a.join("第01话_校对.txt");
+        std::fs::write(&ref_a, PROOFREAD_LP).unwrap();
+
+        // Create independent-named project with protected reference path
+        let session = DocumentSession::create_proofread_from_lp_text_with_paths(
+            PROOFREAD_LP.to_string(),
+            proj_a.to_string_lossy().into_owned(),
+            comp_a.to_string_lossy().into_owned(),
+            Some(ref_a.to_string_lossy().into_owned()),
+            Vec::new(),
+            false,
+        )
+        .unwrap();
+        // Refuses to retarget companion onto original reference
+        assert!(session
+            .set_proofread_companion_lp_path(ref_a.to_string_lossy().into_owned())
+            .is_err());
+
+        // Move entire directory vol_a -> vol_b (simulating folder move / NAS sync / another Mac)
+        std::fs::rename(&dir_a, &dir_b).unwrap();
+        let proj_b = dir_b.join("第01话.proofread.json");
+        let comp_b = dir_b.join("第01话_校对.txt");
+        let ref_b = dir_b.join("第01话.txt");
+
+        let reopened =
+            DocumentSession::from_proofread_file(proj_b.to_string_lossy().into_owned()).unwrap();
+        assert_eq!(
+            reopened.proofread_companion_status(),
+            ProofreadCompanionStatus::Bound {
+                lp_path: comp_b.to_string_lossy().into_owned(),
+            }
+        );
+        assert_eq!(
+            reopened.proofread_reference_lp_path().as_deref(),
+            Some(ref_b.to_string_lossy().as_ref())
+        );
+        // Reference protection still blocks overwriting 第01话.txt even in the moved folder!
+        assert!(reopened
+            .set_proofread_companion_lp_path(ref_b.to_string_lossy().into_owned())
+            .is_err());
+        assert!(reopened
+            .export_proofread_lp_copy_with_overwrite(ref_b.to_string_lossy().into_owned(), true)
+            .is_err());
+
+        // Now remove the sidecar meta (simulating standalone JSON sent without sidecar + wiped UserDefaults)
+        crate::proofread_meta::remove_meta(&proj_b);
+        let standalone =
+            DocumentSession::from_proofread_file(proj_b.to_string_lossy().into_owned()).unwrap();
+        // Must detect existing 第01话.txt as ambiguous reference baseline and refuse to auto-bind or overwrite it!
+        assert_eq!(
+            standalone.proofread_companion_status(),
+            ProofreadCompanionStatus::AmbiguousExistingFile {
+                candidate_path: ref_b.to_string_lossy().into_owned(),
+                matches_reference_baseline: true,
+            }
+        );
+        assert_eq!(standalone.proofread_companion_lp_path(), None);
+        assert!(standalone.save_proofread().is_err());
+        assert_eq!(std::fs::read_to_string(&ref_b).unwrap(), PROOFREAD_LP);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn r2_r3_r4_stale_lp_never_rolls_back_moved_rewritten_needs_review_and_reconcile_is_transactional() {
+        let dir = proofread_temp_dir("lp-r2-r3-r4");
+        let lp_path = dir.join("ch09_校对.txt");
+        let proj_path = dir.join("ch09_校对.proofread.json");
+        let session = DocumentSession::create_proofread_from_lp_text(
+            PROOFREAD_LP.to_string(),
+            lp_path.to_string_lossy().into_owned(),
+            Vec::new(),
+            false,
+        )
+        .unwrap();
+
+        // --- R2: JSON succeeds, LP write fails -> reopen must NOT auto-roll back JSON to stale LP ---
+        let old_lp_content = std::fs::read_to_string(&lp_path).unwrap();
+        session
+            .set_label_translation(0, 0, "最新校对内容B".into(), false)
+            .unwrap();
+        // Simulate partial save failure by making lp_path read-only / swapping to a directory temporarily
+        let lp_backup = dir.join("lp_saved_aside.txt");
+        std::fs::rename(&lp_path, &lp_backup).unwrap();
+        std::fs::create_dir(&lp_path).unwrap();
+        assert!(session.save_proofread().is_err());
+        // Restore old LP file A back onto disk (so disk has JSON=B, LP=A, lp_write_pending=true)
+        std::fs::remove_dir(&lp_path).unwrap();
+        std::fs::rename(&lp_backup, &lp_path).unwrap();
+        assert_eq!(std::fs::read_to_string(&lp_path).unwrap(), old_lp_content);
+
+        let reopened =
+            DocumentSession::from_proofread_file(proj_path.to_string_lossy().into_owned()).unwrap();
+        assert_eq!(
+            reopened.snapshot().pages[0].labels[0].effective_text,
+            "最新校对内容B"
+        );
+        let stale_report = reopened.reconcile_companion_lp().unwrap();
+        assert_eq!(stale_report.status, ReconcileStatus::StaleCompanionLp);
+        assert!(stale_report.stale_reason.is_some());
+
+        // Save cleanly so JSON and LP are synced again (B == B)
+        reopened.save_proofread().unwrap();
+        assert_eq!(
+            reopened.reconcile_companion_lp().unwrap().status,
+            ReconcileStatus::NoDrift
+        );
+
+        // --- R3: Single label severely moved AND completely rewritten (cost >= 0.95 -> Deleted + Added) ---
+        let rewritten_moved = "\u{FEFF}1,0\n-\n框内\n框外\n-\n备注\n\n\n>>>>>>>>[001.jpg]<<<<<<<<\n----------------[1]----------------[0.9500,0.9500,2]\n完全不相关的新台词XYZ\n\n----------------[2]----------------[0.6000,0.7000,1]\n第二句\n\n";
+        std::fs::write(&lp_path, rewritten_moved).unwrap();
+        let moved_report = reopened.reconcile_companion_lp().unwrap();
+        assert_eq!(
+            moved_report.status,
+            ReconcileStatus::NeedsReview,
+            "unmatched Deleted+Added from a moved+rewritten label must NEVER auto-apply"
+        );
+
+        // --- R4: Invalid second change rolls back / rejects before mutating first change + stale revision rejected ---
+        let valid_change = ReconcileChangeItem {
+            id: 0,
+            page_index: 0,
+            page_name: "001.jpg".into(),
+            kind: ReconcileChangeKind::TextModified,
+            ambiguous: false,
+            match_cost: Some(0.1),
+            existing_label_index: Some(0),
+            existing_display_number: Some(1),
+            existing_text: Some("最新校对内容B".into()),
+            existing_x: Some(0.25),
+            existing_y: Some(0.5),
+            existing_category_index: Some(0),
+            existing_category_name: Some("框内".into()),
+            external_display_number: Some(1),
+            external_text: Some("不应生效的第一条".into()),
+            external_x: Some(0.25),
+            external_y: Some(0.5),
+            external_category_index: Some(0),
+            external_category_name: Some("框内".into()),
+        };
+        let invalid_second = ReconcileChangeItem {
+            id: 1,
+            page_index: 0,
+            page_name: "001.jpg".into(),
+            kind: ReconcileChangeKind::CategoryChanged,
+            ambiguous: false,
+            match_cost: Some(0.1),
+            existing_label_index: Some(1),
+            existing_display_number: Some(2),
+            existing_text: Some("第二句".into()),
+            existing_x: Some(0.6),
+            existing_y: Some(0.7),
+            existing_category_index: Some(0),
+            existing_category_name: Some("框内".into()),
+            external_display_number: Some(2),
+            external_text: Some("第二句".into()),
+            external_x: Some(0.6),
+            external_y: Some(0.7),
+            external_category_index: Some(99), // out of bounds!
+            external_category_name: None,
+        };
+        let rev_before = reopened.snapshot().revision;
+        assert!(reopened
+            .apply_reconcile(rev_before, vec![valid_change.clone(), invalid_second])
+            .is_err());
+        // First valid change must NOT have been applied!
+        assert_eq!(
+            reopened.snapshot().pages[0].labels[0].effective_text,
+            "最新校对内容B"
+        );
+        assert!(!reopened.is_dirty());
+
+        // Stale revision guard: mutate document, then attempt to apply report generated at old revision
+        reopened
+            .set_label_translation(0, 1, "并发修改".into(), false)
+            .unwrap();
+        assert!(reopened
+            .apply_reconcile(rev_before, vec![valid_change])
+            .is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

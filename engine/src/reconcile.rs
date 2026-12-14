@@ -13,6 +13,7 @@ pub enum ReconcileStatus {
     AutoApplicable,
     NeedsReview,
     StructuralConflict,
+    StaleCompanionLp,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -52,6 +53,8 @@ pub struct ReconcileChangeItem {
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct ReconcileReport {
     pub status: ReconcileStatus,
+    pub base_revision: u64,
+    pub stale_reason: Option<String>,
     pub structural_reasons: Vec<String>,
     pub changes: Vec<ReconcileChangeItem>,
     pub visible_label_count: u32,
@@ -78,11 +81,17 @@ fn compute_auto_accept_limit(visible_label_count: u32) -> u32 {
 
 /// Compares the proofread project's flattened LP output against an external LP text file
 /// using normalized 4-decimal LP semantics, structural guards, and cost-aware label matching.
+///
+/// `allow_auto_apply` should only be `true` when 3-way digest verification confirms the
+/// drift came exclusively from external edits to the companion LP (never when JSON is newer
+/// or provenance is ambiguous).
 pub(crate) fn analyze_external_lp(
     state: &ProofreadState,
     external_lp_raw: &str,
     external_lp_path: Option<String>,
+    allow_auto_apply: bool,
 ) -> Result<ReconcileReport, EngineError> {
+    let base_revision = state.revision;
     let project_lp = normalize_newlines(&state.export_lp_text()?);
     let external_lp = normalize_newlines(external_lp_raw);
 
@@ -102,6 +111,8 @@ pub(crate) fn analyze_external_lp(
     if project_lp == external_lp {
         return Ok(ReconcileReport {
             status: ReconcileStatus::NoDrift,
+            base_revision,
+            stale_reason: None,
             structural_reasons: Vec::new(),
             changes: Vec::new(),
             visible_label_count,
@@ -190,6 +201,8 @@ pub(crate) fn analyze_external_lp(
     if !structural_reasons.is_empty() {
         return Ok(ReconcileReport {
             status: ReconcileStatus::StructuralConflict,
+            base_revision,
+            stale_reason: None,
             structural_reasons,
             changes: Vec::new(),
             visible_label_count,
@@ -405,6 +418,8 @@ pub(crate) fn analyze_external_lp(
     if changes.is_empty() {
         return Ok(ReconcileReport {
             status: ReconcileStatus::NoDrift,
+            base_revision,
+            stale_reason: None,
             structural_reasons: Vec::new(),
             changes: Vec::new(),
             visible_label_count,
@@ -413,8 +428,18 @@ pub(crate) fn analyze_external_lp(
         });
     }
 
-    let has_ambiguous = changes.iter().any(|c| c.ambiguous);
-    let status = if !has_ambiguous && changes.len() <= auto_accept_limit as usize {
+    // R3: Conservative review policy — unmatched Added/Deleted changes (including severely moved +
+    // rewritten labels whose match cost >= MAX_MATCH_COST) ALWAYS require manual review so we never
+    // silently break origin bindings or confirmation state.
+    let requires_manual_review = !allow_auto_apply
+        || changes.iter().any(|c| {
+            c.ambiguous
+                || matches!(
+                    c.kind,
+                    ReconcileChangeKind::Added | ReconcileChangeKind::Deleted
+                )
+        });
+    let status = if !requires_manual_review && changes.len() <= auto_accept_limit as usize {
         ReconcileStatus::AutoApplicable
     } else {
         ReconcileStatus::NeedsReview
@@ -422,6 +447,8 @@ pub(crate) fn analyze_external_lp(
 
     Ok(ReconcileReport {
         status,
+        base_revision,
+        stale_reason: None,
         structural_reasons: Vec::new(),
         changes,
         visible_label_count,

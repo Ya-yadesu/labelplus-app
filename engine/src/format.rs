@@ -14,6 +14,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::EngineError;
 use crate::proofread_com::{self, ProjectHandle};
+use crate::proofread_meta::{
+    ProofreadCompanionStatus, decode_portable_path, load_meta, normalize_lp_for_digest, sha256_hex,
+};
 use crate::model::{
     DocumentFormat, default_color_for_index, normalize_and_validate_category_name,
     normalize_and_validate_page_name, normalize_color_hex,
@@ -32,6 +35,11 @@ pub(crate) struct LoadedProofreadProject {
     pub category_colors: Vec<String>,
     pub project_path: Option<PathBuf>,
     pub lp_path: Option<PathBuf>,
+    pub reference_lp_path: Option<PathBuf>,
+    pub reference_lp_digest: Option<String>,
+    pub last_synced_lp_digest: Option<String>,
+    pub lp_write_pending: bool,
+    pub companion_status: ProofreadCompanionStatus,
     pub origins: Vec<Vec<Option<u32>>>,
 }
 
@@ -312,8 +320,45 @@ pub(crate) fn load_proofread_json(input: &str) -> Result<LoadedProofreadProject,
         category_colors,
         project_path: None,
         lp_path: None,
+        reference_lp_path: None,
+        reference_lp_digest: None,
+        last_synced_lp_digest: None,
+        lp_write_pending: false,
+        companion_status: ProofreadCompanionStatus::Unbound,
         origins,
     })
+}
+
+/// Renders the frozen translation layer of a v2 proofread project as canonical LP text
+/// so we can compute a deterministic baseline digest and detect if an existing `.txt`
+/// file on disk is actually the original translation rather than a companion proofread LP.
+pub(crate) fn export_translation_baseline_lp(project: &ProjectHandle) -> Result<String, EngineError> {
+    let mut legacy = ProjectData::new();
+    let cat_count = proofread_com::category_count(project);
+    legacy.categories = (0..cat_count)
+        .map(|i| proofread_com::category_name(project, i).unwrap_or_default())
+        .collect();
+    legacy.comment = proofread_com::comment(project);
+    let page_count = proofread_com::page_count(project);
+    legacy.pages.reserve(page_count as usize);
+    for p_idx in 0..page_count {
+        let name = proofread_com::page_name(project, p_idx)?;
+        let count = proofread_com::translation_count(project, p_idx)?;
+        let mut labels = Vec::with_capacity(count as usize);
+        for l_idx in 0..count {
+            let v = proofread_com::translation_label(project, p_idx, l_idx)?;
+            labels.push(Arc::new(RwLock::new(LabelData::new(
+                v.x,
+                v.y,
+                v.category_index,
+                v.text,
+            ))));
+        }
+        legacy
+            .pages
+            .push(Arc::new(RwLock::new(PageData { name, labels })));
+    }
+    Ok(export_lp_text(&legacy))
 }
 
 /// The COM ABI has no origin-index accessor, and its interface wrappers are recreated per
@@ -343,11 +388,108 @@ pub(crate) fn load_proofread_file_with_lp_path(
     custom_lp_path: Option<&Path>,
 ) -> Result<LoadedProofreadProject, EngineError> {
     let mut loaded = load_proofread_json(&fs::read_to_string(path)?)?;
-    loaded.lp_path = match custom_lp_path {
-        Some(explicit) => Some(explicit.to_path_buf()),
-        None => proofread_lp_path(path),
-    };
     loaded.project_path = Some(path.to_path_buf());
+    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+
+    // 1. Load portable sidecar metadata when present (travels with moved/synced folders).
+    let meta = load_meta(path);
+    if let Some(ref m) = meta {
+        loaded.reference_lp_path = m
+            .reference_lp_path
+            .as_deref()
+            .map(|raw| decode_portable_path(base_dir, raw));
+        loaded.reference_lp_digest = m.reference_lp_digest.clone();
+        loaded.last_synced_lp_digest = m.last_synced_lp_digest.clone();
+        loaded.lp_write_pending = m.lp_write_pending;
+    }
+
+    // Always compute baseline digest if not stored in metadata.
+    if loaded.reference_lp_digest.is_none() {
+        if let Ok(baseline_lp) = export_translation_baseline_lp(&loaded.project) {
+            loaded.reference_lp_digest = Some(sha256_hex(normalize_lp_for_digest(&baseline_lp).as_bytes()));
+        }
+    }
+
+    // 2. Resolve companion LP binding:
+    //    Priority: portable sidecar meta > explicit caller path > safe default sibling inference.
+    if let Some(ref m) = meta {
+        if let Some(ref stored_lp) = m.companion_lp_path {
+            let resolved = decode_portable_path(base_dir, stored_lp);
+            loaded.companion_status = ProofreadCompanionStatus::Bound {
+                lp_path: resolved.to_string_lossy().into_owned(),
+            };
+            loaded.lp_path = Some(resolved);
+            return Ok(loaded);
+        }
+    }
+
+    if let Some(explicit) = custom_lp_path {
+        loaded.companion_status = ProofreadCompanionStatus::Bound {
+            lp_path: explicit.to_string_lossy().into_owned(),
+        };
+        loaded.lp_path = Some(explicit.to_path_buf());
+        return Ok(loaded);
+    }
+
+    // No sidecar metadata and no explicit path -> infer sibling `<stem>.txt`,
+    // but REFUSE to auto-bind if an existing sibling file might be the original translation
+    // or differs from the project's proofread layer (R1 safety guard).
+    if let Some(default_lp) = proofread_lp_path(path) {
+        if default_lp.is_file() {
+            if let Ok(disk_raw) = fs::read_to_string(&default_lp) {
+                let disk_digest = sha256_hex(normalize_lp_for_digest(&disk_raw).as_bytes());
+                let canonical_disk_digest = load_lp_text(&disk_raw)
+                    .ok()
+                    .map(|p| export_lp_text(&p.project))
+                    .map(|c| sha256_hex(normalize_lp_for_digest(&c).as_bytes()));
+                let digest_matches = |expected: &str| {
+                    expected == disk_digest
+                        || canonical_disk_digest.as_deref() == Some(expected)
+                };
+                let proofread_digest = proofread_com::export_lp_text(&loaded.project)
+                    .ok()
+                    .map(|s| sha256_hex(normalize_lp_for_digest(&s).as_bytes()));
+                let matches_baseline = loaded
+                    .reference_lp_digest
+                    .as_deref()
+                    .is_some_and(digest_matches);
+                let matches_edited_proofread = proofread_digest
+                    .as_deref()
+                    .is_some_and(digest_matches)
+                    && !matches_baseline;
+
+                if matches_edited_proofread {
+                    loaded.companion_status = ProofreadCompanionStatus::Bound {
+                        lp_path: default_lp.to_string_lossy().into_owned(),
+                    };
+                    loaded.lp_path = Some(default_lp);
+                } else {
+                    // Ambiguous existing file without portable binding: leave unbound until confirmed!
+                    loaded.companion_status = ProofreadCompanionStatus::AmbiguousExistingFile {
+                        candidate_path: default_lp.to_string_lossy().into_owned(),
+                        matches_reference_baseline: matches_baseline,
+                    };
+                    loaded.lp_path = None;
+                }
+            } else {
+                loaded.companion_status = ProofreadCompanionStatus::AmbiguousExistingFile {
+                    candidate_path: default_lp.to_string_lossy().into_owned(),
+                    matches_reference_baseline: false,
+                };
+                loaded.lp_path = None;
+            }
+        } else {
+            // Default sibling `.txt` does not exist yet -> creating a new file cannot clobber anything.
+            loaded.companion_status = ProofreadCompanionStatus::Bound {
+                lp_path: default_lp.to_string_lossy().into_owned(),
+            };
+            loaded.lp_path = Some(default_lp);
+        }
+    } else {
+        loaded.companion_status = ProofreadCompanionStatus::Unbound;
+        loaded.lp_path = None;
+    }
+
     Ok(loaded)
 }
 

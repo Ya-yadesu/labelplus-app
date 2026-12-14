@@ -14,6 +14,10 @@ use crate::model::{
 };
 use crate::proofread_com::{self, ProjectHandle};
 use crate::proofread_command::{ProofreadCommand, SavedLabel};
+use crate::proofread_meta::{
+    ProofreadCompanionStatus, ProofreadProjectMeta, encode_portable_path, normalize_lp_for_digest,
+    paths_refer_to_same_file, remove_meta, save_meta, sha256_hex,
+};
 use crate::reconcile::{ReconcileChangeItem, ReconcileChangeKind};
 
 pub(crate) struct ProofreadState {
@@ -21,6 +25,11 @@ pub(crate) struct ProofreadState {
     pub category_colors: Vec<String>,
     pub project_path: Option<PathBuf>,
     pub lp_path: Option<PathBuf>,
+    pub reference_lp_path: Option<PathBuf>,
+    pub reference_lp_digest: Option<String>,
+    pub last_synced_lp_digest: Option<String>,
+    pub lp_write_pending: bool,
+    pub companion_status: ProofreadCompanionStatus,
     pub origins: Vec<Vec<Option<u32>>>,
     pub label_ids: Vec<Vec<u64>>,
     pub listeners: Vec<ListenerEntry>,
@@ -52,6 +61,11 @@ impl ProofreadState {
             category_colors: loaded.category_colors,
             project_path: loaded.project_path,
             lp_path: loaded.lp_path,
+            reference_lp_path: loaded.reference_lp_path,
+            reference_lp_digest: loaded.reference_lp_digest,
+            last_synced_lp_digest: loaded.last_synced_lp_digest,
+            lp_write_pending: loaded.lp_write_pending,
+            companion_status: loaded.companion_status,
             origins: loaded.origins,
             label_ids,
             listeners: Vec::new(),
@@ -99,20 +113,45 @@ impl ProofreadState {
         Ok(bytes)
     }
 
+    fn build_meta(&self, project_path: &Path) -> ProofreadProjectMeta {
+        let base_dir = project_path.parent().unwrap_or_else(|| Path::new("."));
+        let mut meta = ProofreadProjectMeta::new();
+        meta.companion_lp_path = self
+            .lp_path
+            .as_deref()
+            .map(|p| encode_portable_path(base_dir, p));
+        meta.reference_lp_path = self
+            .reference_lp_path
+            .as_deref()
+            .map(|p| encode_portable_path(base_dir, p));
+        meta.reference_lp_digest = self.reference_lp_digest.clone();
+        meta.last_synced_lp_digest = self.last_synced_lp_digest.clone();
+        meta.lp_write_pending = self.lp_write_pending;
+        meta
+    }
+
     pub(crate) fn save(&mut self, overwrite: bool) -> Result<(), EngineError> {
-        let project_path =
-            self.project_path
-                .as_ref()
-                .ok_or_else(|| EngineError::InvalidArgument {
-                    message: "proofread project has no JSON path; save it through a file session"
-                        .into(),
-                })?;
+        let project_path = self
+            .project_path
+            .clone()
+            .ok_or_else(|| EngineError::InvalidArgument {
+                message: "proofread project has no JSON path; save it through a file session"
+                    .into(),
+            })?;
         let lp_path = self
             .lp_path
-            .as_ref()
+            .clone()
             .ok_or_else(|| EngineError::InvalidArgument {
-                message: "rename the project to <name>.proofread.json before saving".into(),
+                message: "companion LP output path is not bound; confirm or choose a companion .txt path before saving".into(),
             })?;
+        if let Some(ref ref_path) = self.reference_lp_path {
+            if paths_refer_to_same_file(&lp_path, ref_path) {
+                return Err(EngineError::InvalidArgument {
+                    message: "refusing to overwrite the read-only original translation reference"
+                        .into(),
+                });
+            }
+        }
         // An inferred companion path must never redirect a save into another file.
         if lp_path.is_symlink() {
             return Err(EngineError::InvalidArgument {
@@ -120,21 +159,33 @@ impl ProofreadState {
             });
         }
         let json = self.export_json()?;
-        let bytes = self.lp_bytes()?;
+        let lp_text = self.export_lp_text()?;
+        let lp_digest = sha256_hex(normalize_lp_for_digest(&lp_text).as_bytes());
+        let mut bytes = Vec::with_capacity(UTF8_BOM.len() + lp_text.len());
+        bytes.extend_from_slice(UTF8_BOM);
+        bytes.extend_from_slice(lp_text.as_bytes());
+
         let write = if overwrite {
             write_atomic
         } else {
             write_new_atomic
         };
-        write(project_path, json.as_bytes())?;
+        write(&project_path, json.as_bytes())?;
         // Until the second write succeeds no history checkpoint represents both files.
         let was_clean = self.saved_undo_depth == Some(self.undo_stack.len());
         self.saved_undo_depth = None;
         self.coalesce_open = false;
-        if let Err(err) = write(lp_path, &bytes) {
+        self.lp_write_pending = true;
+        if overwrite {
+            let pending_meta = self.build_meta(&project_path);
+            let _ = save_meta(&project_path, &pending_meta);
+        }
+
+        if let Err(err) = write(&lp_path, &bytes) {
             if !overwrite {
-                // Roll back the newly created project JSON so a failed creation never leaves an orphan file.
-                let _ = std::fs::remove_file(project_path);
+                // Roll back the newly created project JSON & sidecar so a failed creation leaves zero orphans.
+                let _ = std::fs::remove_file(&project_path);
+                remove_meta(&project_path);
             } else if was_clean {
                 self.revision += 1;
             }
@@ -148,6 +199,15 @@ impl ProofreadState {
                 },
             });
         }
+
+        // Both files succeeded: record the synced LP digest & clear pending flag in portable sidecar meta.
+        self.last_synced_lp_digest = Some(lp_digest);
+        self.lp_write_pending = false;
+        self.companion_status = ProofreadCompanionStatus::Bound {
+            lp_path: lp_path.to_string_lossy().into_owned(),
+        };
+        let synced_meta = self.build_meta(&project_path);
+        let _ = save_meta(&project_path, &synced_meta);
         Ok(())
     }
 
@@ -168,6 +228,9 @@ impl ProofreadState {
         project_path: PathBuf,
         lp_path: PathBuf,
     ) -> DocumentEvent {
+        self.companion_status = ProofreadCompanionStatus::Bound {
+            lp_path: lp_path.to_string_lossy().into_owned(),
+        };
         self.project_path = Some(project_path);
         self.lp_path = Some(lp_path);
         self.saved_undo_depth = None;
@@ -190,7 +253,23 @@ impl ProofreadState {
                 message: "refusing to bind a symlinked LP companion".into(),
             });
         }
+        if let Some(ref ref_path) = self.reference_lp_path {
+            if paths_refer_to_same_file(&lp_path, ref_path) {
+                return Err(EngineError::InvalidArgument {
+                    message: "refusing to bind the read-only original translation reference as companion LP".into(),
+                });
+            }
+        }
+        self.companion_status = ProofreadCompanionStatus::Bound {
+            lp_path: lp_path.to_string_lossy().into_owned(),
+        };
         self.lp_path = Some(lp_path);
+        if let Some(ref project_path) = self.project_path {
+            if project_path.exists() {
+                let meta = self.build_meta(project_path);
+                let _ = save_meta(project_path, &meta);
+            }
+        }
         Ok(())
     }
 
@@ -914,12 +993,26 @@ impl ProofreadState {
         Ok(Some(self.commit(command)))
     }
 
-    /// Applies an accepted subset of external LP reconcile changes as ONE single undoable command
-    /// without writing to disk.
+    /// Applies an accepted subset of external LP reconcile changes atomically as ONE single
+    /// undoable command without writing to disk.
+    ///
+    /// Guarantees (R4):
+    /// 1. Rejects stale reports when `expected_revision != self.revision`.
+    /// 2. Pre-validates every change item before mutating any state.
+    /// 3. Rolls back any partially executed sub-commands in reverse order if an error occurs mid-batch.
     pub(crate) fn apply_reconcile(
         &mut self,
+        expected_revision: u64,
         changes: Vec<ReconcileChangeItem>,
     ) -> Result<(u32, Option<DocumentEvent>), EngineError> {
+        if self.revision != expected_revision {
+            return Err(EngineError::InvalidArgument {
+                message: format!(
+                    "reconcile report is stale (expected revision {expected_revision}, current {})",
+                    self.revision
+                ),
+            });
+        }
         if changes.is_empty() {
             return Ok((0, None));
         }
@@ -948,143 +1041,233 @@ impl ProofreadState {
                 .then_with(|| b.existing_label_index.cmp(&a.existing_label_index))
         });
 
-        let mut ops: Vec<ProofreadCommand> = Vec::new();
-        let mut applied_items = 0u32;
-
-        // 1. In-place edits (text / position / category)
-        for item in updates {
+        // --- Phase 1: Full pre-validation before any mutation ---
+        let page_count = proofread_com::page_count(&self.project);
+        let mut update_targets = std::collections::HashSet::new();
+        for item in &updates {
+            if item.page_index >= page_count {
+                return Err(EngineError::OutOfBounds {
+                    message: format!("reconcile page index {} out of bounds", item.page_index),
+                });
+            }
             let Some(label_idx) = item.existing_label_index else {
-                continue;
+                return Err(EngineError::InvalidArgument {
+                    message: "reconcile update is missing existing_label_index".into(),
+                });
             };
-            let view = self.active_label(item.page_index, label_idx)?;
-            let mut item_changed = false;
-
+            if !update_targets.insert((item.page_index, label_idx)) {
+                return Err(EngineError::InvalidArgument {
+                    message: format!(
+                        "duplicate reconcile update for page {} label {}",
+                        item.page_index, label_idx
+                    ),
+                });
+            }
+            let _ = self.active_label(item.page_index, label_idx)?;
             if let (Some(nx), Some(ny)) = (item.external_x, item.external_y) {
-                let x = nx.clamp(0.0, 1.0);
-                let y = ny.clamp(0.0, 1.0);
-                let q_old_x = (view.x * 10_000.0).round() as i64;
-                let q_old_y = (view.y * 10_000.0).round() as i64;
-                let q_new_x = (x * 10_000.0).round() as i64;
-                let q_new_y = (y * 10_000.0).round() as i64;
-                if q_old_x != q_new_x || q_old_y != q_new_y {
-                    let cmd = ProofreadCommand::SetPosition {
-                        page: item.page_index,
-                        label: label_idx,
-                        old_x: view.x,
-                        old_y: view.y,
-                        new_x: x,
-                        new_y: y,
-                    };
-                    self.apply_command(&cmd)?;
-                    ops.push(cmd);
-                    item_changed = true;
+                if !nx.is_finite() || !ny.is_finite() {
+                    return Err(EngineError::InvalidArgument {
+                        message: "reconcile coordinates must be finite".into(),
+                    });
                 }
             }
-
             if let Some(new_cat) = item.external_category_index {
                 self.check_category(new_cat)?;
-                if view.category_index != new_cat {
-                    let cmd = ProofreadCommand::SetCategory {
-                        page: item.page_index,
-                        label: label_idx,
-                        old_category: view.category_index,
-                        new_category: new_cat,
-                    };
-                    self.apply_command(&cmd)?;
-                    ops.push(cmd);
-                    item_changed = true;
-                }
-            }
-
-            if let Some(new_text) = item.external_text {
-                if view.text != new_text {
-                    let cmd = ProofreadCommand::SetText {
-                        page: item.page_index,
-                        label: label_idx,
-                        old_text: view.text,
-                        old_confirmed: view.confirmed,
-                        new_text,
-                    };
-                    self.apply_command(&cmd)?;
-                    ops.push(cmd);
-                    item_changed = true;
-                }
-            }
-
-            if item_changed {
-                applied_items += 1;
             }
         }
 
-        // 2. Deletions (descending raw index per page)
-        let mut seen_deletes = std::collections::HashSet::new();
-        for item in deletions {
+        let mut seen_delete_targets = std::collections::HashSet::new();
+        for item in &deletions {
+            if item.page_index >= page_count {
+                return Err(EngineError::OutOfBounds {
+                    message: format!("reconcile page index {} out of bounds", item.page_index),
+                });
+            }
             let Some(label_idx) = item.existing_label_index else {
-                continue;
+                return Err(EngineError::InvalidArgument {
+                    message: "reconcile deletion is missing existing_label_index".into(),
+                });
             };
-            if !seen_deletes.insert((item.page_index, label_idx)) {
-                continue;
+            if update_targets.contains(&(item.page_index, label_idx)) {
+                return Err(EngineError::InvalidArgument {
+                    message: format!(
+                        "conflicting reconcile update and delete for page {} label {}",
+                        item.page_index, label_idx
+                    ),
+                });
             }
-            let view = self.active_label(item.page_index, label_idx)?;
-            let derived = self
-                .origins
-                .get(item.page_index as usize)
-                .and_then(|origins| origins.get(label_idx as usize))
-                .copied()
-                .flatten()
-                .is_some();
-            let cmd = if derived {
-                ProofreadCommand::RemoveDerived {
-                    page: item.page_index,
-                    label: label_idx,
-                }
-            } else {
-                let label_id = self
-                    .label_ids
-                    .get(item.page_index as usize)
-                    .and_then(|ids| ids.get(label_idx as usize))
-                    .copied()
-                    .unwrap_or(0);
-                ProofreadCommand::RemoveAdded {
-                    page: item.page_index,
-                    index: label_idx,
-                    label_id,
-                    saved: SavedLabel {
-                        x: view.x,
-                        y: view.y,
-                        category_index: view.category_index,
-                        text: view.text,
-                        confirmed: view.confirmed,
-                    },
-                }
-            };
-            self.apply_command(&cmd)?;
-            ops.push(cmd);
-            applied_items += 1;
+            if seen_delete_targets.insert((item.page_index, label_idx)) {
+                let _ = self.active_label(item.page_index, label_idx)?;
+            }
         }
 
-        // 3. Additions (appended to proofread layer with origin = None)
-        for item in additions {
-            let x = item.external_x.unwrap_or(0.5).clamp(0.0, 1.0);
-            let y = item.external_y.unwrap_or(0.5).clamp(0.0, 1.0);
+        for item in &additions {
+            if item.page_index >= page_count {
+                return Err(EngineError::OutOfBounds {
+                    message: format!("reconcile page index {} out of bounds", item.page_index),
+                });
+            }
+            let x = item.external_x.unwrap_or(0.5);
+            let y = item.external_y.unwrap_or(0.5);
+            if !x.is_finite() || !y.is_finite() {
+                return Err(EngineError::InvalidArgument {
+                    message: "reconcile coordinates must be finite".into(),
+                });
+            }
             let category = item.external_category_index.unwrap_or(0);
             self.check_category(category)?;
-            let text = item.external_text.unwrap_or_default();
-            let index = proofread_com::proofread_count(&self.project, item.page_index)?;
-            let label_id = self.next_label_id;
-            self.next_label_id += 1;
-            let cmd = ProofreadCommand::AddLabel {
-                page: item.page_index,
-                index,
-                label_id,
-                x,
-                y,
-                category,
-                text,
-            };
-            self.apply_command(&cmd)?;
-            ops.push(cmd);
-            applied_items += 1;
+        }
+
+        // --- Phase 2: Transactional execution with reverse rollback on any failure ---
+        let mut ops: Vec<ProofreadCommand> = Vec::new();
+        let mut applied_items = 0u32;
+        let saved_next_label_id = self.next_label_id;
+
+        let exec_result: Result<(), EngineError> = (|| {
+            // 1. In-place edits (text / position / category)
+            for item in updates {
+                let Some(label_idx) = item.existing_label_index else {
+                    continue;
+                };
+                let view = self.active_label(item.page_index, label_idx)?;
+                let mut item_changed = false;
+
+                if let (Some(nx), Some(ny)) = (item.external_x, item.external_y) {
+                    let x = nx.clamp(0.0, 1.0);
+                    let y = ny.clamp(0.0, 1.0);
+                    let q_old_x = (view.x * 10_000.0).round() as i64;
+                    let q_old_y = (view.y * 10_000.0).round() as i64;
+                    let q_new_x = (x * 10_000.0).round() as i64;
+                    let q_new_y = (y * 10_000.0).round() as i64;
+                    if q_old_x != q_new_x || q_old_y != q_new_y {
+                        let cmd = ProofreadCommand::SetPosition {
+                            page: item.page_index,
+                            label: label_idx,
+                            old_x: view.x,
+                            old_y: view.y,
+                            new_x: x,
+                            new_y: y,
+                        };
+                        self.apply_command(&cmd)?;
+                        ops.push(cmd);
+                        item_changed = true;
+                    }
+                }
+
+                if let Some(new_cat) = item.external_category_index {
+                    self.check_category(new_cat)?;
+                    if view.category_index != new_cat {
+                        let cmd = ProofreadCommand::SetCategory {
+                            page: item.page_index,
+                            label: label_idx,
+                            old_category: view.category_index,
+                            new_category: new_cat,
+                        };
+                        self.apply_command(&cmd)?;
+                        ops.push(cmd);
+                        item_changed = true;
+                    }
+                }
+
+                if let Some(new_text) = item.external_text {
+                    if view.text != new_text {
+                        let cmd = ProofreadCommand::SetText {
+                            page: item.page_index,
+                            label: label_idx,
+                            old_text: view.text,
+                            old_confirmed: view.confirmed,
+                            new_text,
+                        };
+                        self.apply_command(&cmd)?;
+                        ops.push(cmd);
+                        item_changed = true;
+                    }
+                }
+
+                if item_changed {
+                    applied_items += 1;
+                }
+            }
+
+            // 2. Deletions (descending raw index per page)
+            let mut seen_deletes = std::collections::HashSet::new();
+            for item in deletions {
+                let Some(label_idx) = item.existing_label_index else {
+                    continue;
+                };
+                if !seen_deletes.insert((item.page_index, label_idx)) {
+                    continue;
+                }
+                let view = self.active_label(item.page_index, label_idx)?;
+                let derived = self
+                    .origins
+                    .get(item.page_index as usize)
+                    .and_then(|origins| origins.get(label_idx as usize))
+                    .copied()
+                    .flatten()
+                    .is_some();
+                let cmd = if derived {
+                    ProofreadCommand::RemoveDerived {
+                        page: item.page_index,
+                        label: label_idx,
+                    }
+                } else {
+                    let label_id = self
+                        .label_ids
+                        .get(item.page_index as usize)
+                        .and_then(|ids| ids.get(label_idx as usize))
+                        .copied()
+                        .unwrap_or(0);
+                    ProofreadCommand::RemoveAdded {
+                        page: item.page_index,
+                        index: label_idx,
+                        label_id,
+                        saved: SavedLabel {
+                            x: view.x,
+                            y: view.y,
+                            category_index: view.category_index,
+                            text: view.text,
+                            confirmed: view.confirmed,
+                        },
+                    }
+                };
+                self.apply_command(&cmd)?;
+                ops.push(cmd);
+                applied_items += 1;
+            }
+
+            // 3. Additions (appended to proofread layer with origin = None)
+            for item in additions {
+                let x = item.external_x.unwrap_or(0.5).clamp(0.0, 1.0);
+                let y = item.external_y.unwrap_or(0.5).clamp(0.0, 1.0);
+                let category = item.external_category_index.unwrap_or(0);
+                self.check_category(category)?;
+                let text = item.external_text.unwrap_or_default();
+                let index = proofread_com::proofread_count(&self.project, item.page_index)?;
+                let label_id = self.next_label_id;
+                self.next_label_id += 1;
+                let cmd = ProofreadCommand::AddLabel {
+                    page: item.page_index,
+                    index,
+                    label_id,
+                    x,
+                    y,
+                    category,
+                    text,
+                };
+                self.apply_command(&cmd)?;
+                ops.push(cmd);
+                applied_items += 1;
+            }
+            Ok(())
+        })();
+
+        if let Err(err) = exec_result {
+            for op in ops.iter().rev() {
+                let _ = self.invert_command(op);
+            }
+            self.next_label_id = saved_next_label_id;
+            return Err(err);
         }
 
         if ops.is_empty() {

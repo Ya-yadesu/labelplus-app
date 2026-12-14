@@ -10,11 +10,14 @@ use crate::command::{
 use crate::error::EngineError;
 use crate::format::{
     LoadedProject, LoadedProofreadProject, export_lp_text, export_meo_json,
-    has_extension_ignore_ascii_case, load_file, load_lp_text, load_meo_json, load_proofread_file,
-    load_proofread_file_with_lp_path, load_proofread_json, proofread_project_path,
-    write_file_for_format,
+    export_translation_baseline_lp, has_extension_ignore_ascii_case, load_file, load_lp_text,
+    load_meo_json, load_proofread_file, load_proofread_file_with_lp_path, load_proofread_json,
+    proofread_project_path, write_file_for_format,
 };
 use crate::proofread_com::{self, ProjectHandle};
+use crate::proofread_meta::{
+    ProofreadCompanionStatus, normalize_lp_for_digest, paths_refer_to_same_file, sha256_hex,
+};
 use crate::proofread_state::{ProofreadState, validate_project};
 use crate::reconcile::{ReconcileChangeItem, ReconcileReport, ReconcileStatus, analyze_external_lp};
 use crate::model::{
@@ -396,6 +399,7 @@ impl DocumentSession {
             lp,
             project_path.to_string_lossy().into_owned(),
             proofread_path,
+            None,
             presets,
             overwrite,
         )
@@ -406,11 +410,13 @@ impl DocumentSession {
         lp: String,
         project_path: String,
         proofread_path: String,
+        reference_path: Option<String>,
         presets: Vec<CategoryPreset>,
         overwrite: bool,
     ) -> Result<Arc<Self>, EngineError> {
         let project_path = PathBuf::from(&project_path);
         let lp_path = PathBuf::from(&proofread_path);
+        let reference_lp_path = reference_path.map(PathBuf::from);
         if !has_extension_ignore_ascii_case(&lp_path, "txt") {
             return Err(EngineError::InvalidArgument { message: "expected a .txt output path".into() });
         }
@@ -418,6 +424,13 @@ impl DocumentSession {
             return Err(EngineError::InvalidArgument {
                 message: "expected a .proofread.json project path".into(),
             });
+        }
+        if let Some(ref ref_path) = reference_lp_path {
+            if paths_refer_to_same_file(&lp_path, ref_path) {
+                return Err(EngineError::InvalidArgument {
+                    message: "companion proofread .txt path cannot be the same as the original reference translation".into(),
+                });
+            }
         }
         if !overwrite {
             for path in [&project_path, &lp_path] {
@@ -449,11 +462,22 @@ impl DocumentSession {
             origins.push((0..count).map(Some).collect());
         }
 
+        let reference_lp_digest = export_translation_baseline_lp(&project)
+            .ok()
+            .map(|text| sha256_hex(normalize_lp_for_digest(&text).as_bytes()));
+
         let loaded = LoadedProofreadProject {
             project,
             category_colors,
             project_path: Some(project_path),
+            companion_status: ProofreadCompanionStatus::Bound {
+                lp_path: lp_path.to_string_lossy().into_owned(),
+            },
             lp_path: Some(lp_path),
+            reference_lp_path,
+            reference_lp_digest,
+            last_synced_lp_digest: None,
+            lp_write_pending: false,
             origins,
         };
         let mut state = ProofreadState::from_loaded(loaded);
@@ -1369,7 +1393,11 @@ impl DocumentSession {
                 return Err(EngineError::InvalidArgument { message: "not a proofread session".into() });
             };
             if !has_extension_ignore_ascii_case(path, "txt")
-                || state.lp_path.as_deref() == Some(path)
+                || state.lp_path.as_deref().is_some_and(|p| paths_refer_to_same_file(p, path))
+                || state
+                    .reference_lp_path
+                    .as_deref()
+                    .is_some_and(|p| paths_refer_to_same_file(p, path))
             {
                 return Err(EngineError::InvalidArgument { message: "choose a separate .txt output".into() });
             }
@@ -1379,6 +1407,25 @@ impl DocumentSession {
             crate::format::write_atomic(path, &bytes)
         } else {
             crate::format::write_new_atomic(path, &bytes)
+        }
+    }
+
+    pub fn proofread_companion_status(&self) -> ProofreadCompanionStatus {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        match &guard.backend {
+            Backend::Proofread(state) => state.companion_status.clone(),
+            Backend::Standard(_) => ProofreadCompanionStatus::Unbound,
+        }
+    }
+
+    pub fn proofread_reference_lp_path(&self) -> Option<String> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        match &guard.backend {
+            Backend::Proofread(state) => state
+                .reference_lp_path
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
+            Backend::Standard(_) => None,
         }
     }
 
@@ -1454,55 +1501,110 @@ impl DocumentSession {
         &self,
         external_lp: String,
         external_lp_path: Option<String>,
+        allow_auto_apply: bool,
     ) -> Result<ReconcileReport, EngineError> {
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         match &guard.backend {
-            Backend::Proofread(state) => analyze_external_lp(state, &external_lp, external_lp_path),
+            Backend::Proofread(state) => {
+                analyze_external_lp(state, &external_lp, external_lp_path, allow_auto_apply)
+            }
             Backend::Standard(_) => Err(EngineError::InvalidArgument {
                 message: "not available in translation mode".into(),
             }),
         }
     }
 
+    /// Performs 3-way reconciliation between the last synced LP digest (`H_base`),
+    /// the current project JSON's flattened LP (`H_json`), and the disk companion LP (`H_disk`):
+    /// - `H_json == H_disk` -> `NoDrift`
+    /// - `lp_write_pending` OR (`H_json != H_base && H_disk == H_base`) -> `StaleCompanionLp`
+    ///   (never silently rolls back newer JSON edits to an outdated LP!)
+    /// - `H_json == H_base && H_disk != H_base` -> genuine external edit (`allow_auto_apply = true`)
+    /// - `H_base` missing OR both diverged -> manual review only (`allow_auto_apply = false`)
     pub fn reconcile_companion_lp(&self) -> Result<ReconcileReport, EngineError> {
-        let (lp_path, external_lp_opt) = {
-            let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let Backend::Proofread(state) = &guard.backend else {
-                return Err(EngineError::InvalidArgument {
-                    message: "not available in translation mode".into(),
-                });
-            };
-            let Some(lp_path) = state.lp_path.clone() else {
-                return Ok(ReconcileReport {
-                    status: ReconcileStatus::NoDrift,
-                    structural_reasons: Vec::new(),
-                    changes: Vec::new(),
-                    visible_label_count: 0,
-                    auto_accept_limit: 3,
-                    external_lp_path: None,
-                });
-            };
-            if !lp_path.exists() {
-                return Ok(ReconcileReport {
-                    status: ReconcileStatus::NoDrift,
-                    structural_reasons: Vec::new(),
-                    changes: Vec::new(),
-                    visible_label_count: 0,
-                    auto_accept_limit: 3,
-                    external_lp_path: Some(lp_path.to_string_lossy().into_owned()),
-                });
-            }
-            let content = std::fs::read_to_string(&lp_path)?;
-            (lp_path, content)
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Backend::Proofread(state) = &guard.backend else {
+            return Err(EngineError::InvalidArgument {
+                message: "not available in translation mode".into(),
+            });
         };
-        self.reconcile_external_lp(
-            external_lp_opt,
-            Some(lp_path.to_string_lossy().into_owned()),
-        )
+        let base_revision = state.revision;
+        let Some(lp_path) = state.lp_path.clone() else {
+            return Ok(ReconcileReport {
+                status: ReconcileStatus::NoDrift,
+                base_revision,
+                stale_reason: None,
+                structural_reasons: Vec::new(),
+                changes: Vec::new(),
+                visible_label_count: 0,
+                auto_accept_limit: 3,
+                external_lp_path: None,
+            });
+        };
+        let lp_path_str = lp_path.to_string_lossy().into_owned();
+        if !lp_path.exists() {
+            return Ok(ReconcileReport {
+                status: ReconcileStatus::NoDrift,
+                base_revision,
+                stale_reason: None,
+                structural_reasons: Vec::new(),
+                changes: Vec::new(),
+                visible_label_count: 0,
+                auto_accept_limit: 3,
+                external_lp_path: Some(lp_path_str),
+            });
+        }
+
+        let external_lp = std::fs::read_to_string(&lp_path)?;
+        let project_lp = state.export_lp_text()?;
+        let h_json = sha256_hex(normalize_lp_for_digest(&project_lp).as_bytes());
+        let h_disk = sha256_hex(normalize_lp_for_digest(&external_lp).as_bytes());
+        if h_json == h_disk {
+            return Ok(ReconcileReport {
+                status: ReconcileStatus::NoDrift,
+                base_revision,
+                stale_reason: None,
+                structural_reasons: Vec::new(),
+                changes: Vec::new(),
+                visible_label_count: 0,
+                auto_accept_limit: 3,
+                external_lp_path: Some(lp_path_str),
+            });
+        }
+
+        // Three-way drift provenance check (R2)
+        let h_base = state.last_synced_lp_digest.as_deref();
+        let disk_matches_old_base = h_base.is_some_and(|b| b == h_disk);
+        let json_matches_base = h_base.is_some_and(|b| b == h_json);
+
+        if state.lp_write_pending || (disk_matches_old_base && !json_matches_base) {
+            let reason = if state.lp_write_pending && disk_matches_old_base {
+                "上次保存时工程 JSON 已写入成功，但配套校对稿 (.txt) 写入中断。当前磁盘上的 .txt 仍是旧版本，已阻止自动回流以免回滚最新校对内容。"
+            } else if state.lp_write_pending {
+                "上次双文件保存未完整落盘，无法确认磁盘配套 .txt 是否比工程更新，已阻止自动回流。"
+            } else {
+                "工程 JSON 含有比上次同步更新的校对内容，磁盘上的配套 .txt 仍停留在旧版本，已阻止自动回流。"
+            };
+            return Ok(ReconcileReport {
+                status: ReconcileStatus::StaleCompanionLp,
+                base_revision,
+                stale_reason: Some(reason.to_string()),
+                structural_reasons: Vec::new(),
+                changes: Vec::new(),
+                visible_label_count: 0,
+                auto_accept_limit: 3,
+                external_lp_path: Some(lp_path_str),
+            });
+        }
+
+        // Auto-apply is ONLY allowed when JSON is unchanged since last successful sync and LP changed externally.
+        let allow_auto_apply = json_matches_base && !disk_matches_old_base;
+        analyze_external_lp(state, &external_lp, Some(lp_path_str), allow_auto_apply)
     }
 
     pub fn apply_reconcile(
         &self,
+        expected_revision: u64,
         changes: Vec<ReconcileChangeItem>,
     ) -> Result<u32, EngineError> {
         let (applied, maybe_dispatch) = {
@@ -1512,7 +1614,7 @@ impl DocumentSession {
                     message: "not available in translation mode".into(),
                 });
             };
-            let (count, event) = state.apply_reconcile(changes)?;
+            let (count, event) = state.apply_reconcile(expected_revision, changes)?;
             let listeners = state
                 .listeners
                 .iter()
