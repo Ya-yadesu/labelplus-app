@@ -71,14 +71,33 @@ pub(crate) enum ProofreadCommand {
         page: u32,
         indices: Vec<u32>,
     },
+    BatchConfirmedPages {
+        entries: Vec<(u32, Vec<u32>)>,
+    },
     MoveLabel {
         page: u32,
         from: u32,
         to: u32,
     },
+    BatchReconcile {
+        description: String,
+        ops: Vec<ProofreadCommand>,
+    },
 }
 
 impl ProofreadCommand {
+    pub(crate) fn description(&self) -> Option<String> {
+        match self {
+            Self::BatchReconcile { description, .. } => Some(description.clone()),
+            Self::BatchConfirmedPages { .. } => Some("全部标记为校对完成".to_string()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_project_wide(&self) -> bool {
+        matches!(self, Self::BatchReconcile { .. } | Self::BatchConfirmedPages { .. })
+    }
+
     pub(crate) fn page(&self) -> u32 {
         match self {
             Self::SetText { page, .. }
@@ -92,6 +111,8 @@ impl ProofreadCommand {
             | Self::SetConfirmed { page, .. }
             | Self::BatchConfirmed { page, .. }
             | Self::MoveLabel { page, .. } => *page,
+            Self::BatchConfirmedPages { entries } => entries.first().map(|(p, _)| *p).unwrap_or(0),
+            Self::BatchReconcile { ops, .. } => ops.first().map(|op| op.page()).unwrap_or(0),
         }
     }
 
@@ -114,7 +135,9 @@ impl ProofreadCommand {
             Self::AddLabel { .. }
                 | Self::RemoveAdded { .. }
                 | Self::BatchConfirmed { .. }
+                | Self::BatchConfirmedPages { .. }
                 | Self::MoveLabel { .. }
+                | Self::BatchReconcile { .. }
         )
     }
 }

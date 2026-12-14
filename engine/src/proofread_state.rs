@@ -1,16 +1,20 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use labelplus_sdk::model::DEFAULT_LP_VERSION;
 
 use crate::error::EngineError;
-use crate::format::{LoadedProofreadProject, UTF8_BOM, write_atomic, write_new_atomic};
+use crate::format::{
+    LoadedProofreadProject, UTF8_BOM, has_extension_ignore_ascii_case, write_atomic,
+    write_new_atomic,
+};
 use crate::model::{
     CategorySnapshot, DocumentEvent, DocumentFormat, LabelLayer, LabelSnapshot, ListenerEntry,
     PageSnapshot, ProjectSnapshot, SessionEventListener, default_color_for_index,
 };
 use crate::proofread_com::{self, ProjectHandle};
 use crate::proofread_command::{ProofreadCommand, SavedLabel};
+use crate::reconcile::{ReconcileChangeItem, ReconcileChangeKind};
 
 pub(crate) struct ProofreadState {
     pub project: ProjectHandle,
@@ -124,14 +128,70 @@ impl ProofreadState {
         };
         write(project_path, json.as_bytes())?;
         // Until the second write succeeds no history checkpoint represents both files.
+        let was_clean = self.saved_undo_depth == Some(self.undo_stack.len());
         self.saved_undo_depth = None;
         self.coalesce_open = false;
-        write(lp_path, &bytes).map_err(|err| EngineError::Io {
-            message: format!(
-                "Project JSON saved, but LP output failed ({}): {err}",
-                lp_path.display()
-            ),
-        })
+        if let Err(err) = write(lp_path, &bytes) {
+            if !overwrite {
+                // Roll back the newly created project JSON so a failed creation never leaves an orphan file.
+                let _ = std::fs::remove_file(project_path);
+            } else if was_clean {
+                self.revision += 1;
+            }
+            return Err(match err {
+                EngineError::AlreadyExists { path } => EngineError::AlreadyExists { path },
+                other => EngineError::Io {
+                    message: format!(
+                        "Project JSON saved, but LP output failed ({}): {other}",
+                        lp_path.display()
+                    ),
+                },
+            });
+        }
+        Ok(())
+    }
+
+    pub(crate) fn write_backup_pair(
+        &self,
+        json_path: &Path,
+        lp_path: &Path,
+    ) -> Result<(), EngineError> {
+        let json = self.export_json()?;
+        let bytes = self.lp_bytes()?;
+        write_atomic(json_path, json.as_bytes())?;
+        write_atomic(lp_path, &bytes)?;
+        Ok(())
+    }
+
+    pub(crate) fn mark_recovered(
+        &mut self,
+        project_path: PathBuf,
+        lp_path: PathBuf,
+    ) -> DocumentEvent {
+        self.project_path = Some(project_path);
+        self.lp_path = Some(lp_path);
+        self.saved_undo_depth = None;
+        self.coalesce_open = false;
+        self.revision += 1;
+        DocumentEvent::SavedStateChanged {
+            is_dirty: true,
+            revision: self.revision,
+        }
+    }
+
+    pub(crate) fn set_lp_path(&mut self, lp_path: PathBuf) -> Result<(), EngineError> {
+        if !has_extension_ignore_ascii_case(&lp_path, "txt") {
+            return Err(EngineError::InvalidArgument {
+                message: "expected a .txt companion output path".into(),
+            });
+        }
+        if lp_path.is_symlink() {
+            return Err(EngineError::InvalidArgument {
+                message: "refusing to bind a symlinked LP companion".into(),
+            });
+        }
+        self.lp_path = Some(lp_path);
+        Ok(())
     }
 
     pub(crate) fn add_listener(&mut self, listener: Box<dyn SessionEventListener>) -> u64 {
@@ -224,8 +284,8 @@ impl ProofreadState {
             is_dirty: self.is_dirty(),
             can_undo: self.can_undo(),
             can_redo: self.can_redo(),
-            undo_description: None,
-            redo_description: None,
+            undo_description: self.undo_stack.last().and_then(|cmd| cmd.description()),
+            redo_description: self.redo_stack.last().and_then(|cmd| cmd.description()),
             revision: self.revision,
         }
     }
@@ -254,7 +314,7 @@ impl ProofreadState {
 
     fn bump(&mut self, command: &ProofreadCommand) -> DocumentEvent {
         #[cfg(debug_assertions)]
-        if command.is_structural() {
+        if command.is_structural() && !command.is_project_wide() {
             let page = command.page();
             let count = proofread_com::proofread_count(&self.project, page).unwrap() as usize;
             debug_assert_eq!(self.label_ids[page as usize].len(), count);
@@ -264,6 +324,11 @@ impl ProofreadState {
             debug_assert!(origins.iter().flatten().all(|&i| i < translations));
         }
         self.revision += 1;
+        if command.is_project_wide() {
+            return DocumentEvent::ProjectReloaded {
+                revision: self.revision,
+            };
+        }
         match command.label() {
             Some(label) if !command.is_structural() => DocumentEvent::LabelUpdated {
                 page_index: command.page(),
@@ -404,9 +469,21 @@ impl ProofreadState {
                     proofread_com::set_confirmed(&self.project, *page, *label, true)?;
                 }
             }
+            ProofreadCommand::BatchConfirmedPages { entries } => {
+                for (page, indices) in entries {
+                    for label in indices {
+                        proofread_com::set_confirmed(&self.project, *page, *label, true)?;
+                    }
+                }
+            }
             ProofreadCommand::MoveLabel { page, from, to } => {
                 proofread_com::move_proofread_label(&self.project, *page, *from, *to)?;
                 self.move_arrays(*page, *from, *to);
+            }
+            ProofreadCommand::BatchReconcile { ops, .. } => {
+                for op in ops {
+                    self.apply_command(op)?;
+                }
             }
         }
         Ok(())
@@ -496,9 +573,21 @@ impl ProofreadState {
                     proofread_com::set_confirmed(&self.project, *page, *label, false)?;
                 }
             }
+            ProofreadCommand::BatchConfirmedPages { entries } => {
+                for (page, indices) in entries {
+                    for label in indices {
+                        proofread_com::set_confirmed(&self.project, *page, *label, false)?;
+                    }
+                }
+            }
             ProofreadCommand::MoveLabel { page, from, to } => {
                 proofread_com::move_proofread_label(&self.project, *page, *to, *from)?;
                 self.move_arrays(*page, *to, *from);
+            }
+            ProofreadCommand::BatchReconcile { ops, .. } => {
+                for op in ops.iter().rev() {
+                    self.invert_command(op)?;
+                }
             }
         }
         Ok(())
@@ -785,6 +874,30 @@ impl ProofreadState {
         Ok(Some(self.commit(command)))
     }
 
+    pub(crate) fn confirm_all_pages(&mut self) -> Result<Option<DocumentEvent>, EngineError> {
+        let page_count = proofread_com::page_count(&self.project);
+        let mut entries: Vec<(u32, Vec<u32>)> = Vec::new();
+        for page in 0..page_count {
+            let count = proofread_com::proofread_count(&self.project, page)?;
+            let mut indices = Vec::new();
+            for label in 0..count {
+                let view = proofread_com::proofread_label(&self.project, page, label)?;
+                if !view.deleted && !view.confirmed {
+                    indices.push(label);
+                }
+            }
+            if !indices.is_empty() {
+                entries.push((page, indices));
+            }
+        }
+        if entries.is_empty() {
+            return Ok(None);
+        }
+        let command = ProofreadCommand::BatchConfirmedPages { entries };
+        self.apply_command(&command)?;
+        Ok(Some(self.commit(command)))
+    }
+
     pub(crate) fn reorder_label(
         &mut self,
         page: u32,
@@ -799,6 +912,192 @@ impl ProofreadState {
         self.move_arrays(page, from, to);
         let command = ProofreadCommand::MoveLabel { page, from, to };
         Ok(Some(self.commit(command)))
+    }
+
+    /// Applies an accepted subset of external LP reconcile changes as ONE single undoable command
+    /// without writing to disk.
+    pub(crate) fn apply_reconcile(
+        &mut self,
+        changes: Vec<ReconcileChangeItem>,
+    ) -> Result<(u32, Option<DocumentEvent>), EngineError> {
+        if changes.is_empty() {
+            return Ok((0, None));
+        }
+
+        let mut updates: Vec<ReconcileChangeItem> = Vec::new();
+        let mut deletions: Vec<ReconcileChangeItem> = Vec::new();
+        let mut additions: Vec<ReconcileChangeItem> = Vec::new();
+
+        for item in changes {
+            match item.kind {
+                ReconcileChangeKind::Deleted => deletions.push(item),
+                ReconcileChangeKind::Added => additions.push(item),
+                ReconcileChangeKind::TextModified
+                | ReconcileChangeKind::Moved
+                | ReconcileChangeKind::CategoryChanged
+                | ReconcileChangeKind::TextAndMoved
+                | ReconcileChangeKind::Ambiguous => updates.push(item),
+            }
+        }
+
+        // Delete in descending index order per page so physical removals of added labels
+        // never invalidate earlier raw indices.
+        deletions.sort_by(|a, b| {
+            a.page_index
+                .cmp(&b.page_index)
+                .then_with(|| b.existing_label_index.cmp(&a.existing_label_index))
+        });
+
+        let mut ops: Vec<ProofreadCommand> = Vec::new();
+        let mut applied_items = 0u32;
+
+        // 1. In-place edits (text / position / category)
+        for item in updates {
+            let Some(label_idx) = item.existing_label_index else {
+                continue;
+            };
+            let view = self.active_label(item.page_index, label_idx)?;
+            let mut item_changed = false;
+
+            if let (Some(nx), Some(ny)) = (item.external_x, item.external_y) {
+                let x = nx.clamp(0.0, 1.0);
+                let y = ny.clamp(0.0, 1.0);
+                let q_old_x = (view.x * 10_000.0).round() as i64;
+                let q_old_y = (view.y * 10_000.0).round() as i64;
+                let q_new_x = (x * 10_000.0).round() as i64;
+                let q_new_y = (y * 10_000.0).round() as i64;
+                if q_old_x != q_new_x || q_old_y != q_new_y {
+                    let cmd = ProofreadCommand::SetPosition {
+                        page: item.page_index,
+                        label: label_idx,
+                        old_x: view.x,
+                        old_y: view.y,
+                        new_x: x,
+                        new_y: y,
+                    };
+                    self.apply_command(&cmd)?;
+                    ops.push(cmd);
+                    item_changed = true;
+                }
+            }
+
+            if let Some(new_cat) = item.external_category_index {
+                self.check_category(new_cat)?;
+                if view.category_index != new_cat {
+                    let cmd = ProofreadCommand::SetCategory {
+                        page: item.page_index,
+                        label: label_idx,
+                        old_category: view.category_index,
+                        new_category: new_cat,
+                    };
+                    self.apply_command(&cmd)?;
+                    ops.push(cmd);
+                    item_changed = true;
+                }
+            }
+
+            if let Some(new_text) = item.external_text {
+                if view.text != new_text {
+                    let cmd = ProofreadCommand::SetText {
+                        page: item.page_index,
+                        label: label_idx,
+                        old_text: view.text,
+                        old_confirmed: view.confirmed,
+                        new_text,
+                    };
+                    self.apply_command(&cmd)?;
+                    ops.push(cmd);
+                    item_changed = true;
+                }
+            }
+
+            if item_changed {
+                applied_items += 1;
+            }
+        }
+
+        // 2. Deletions (descending raw index per page)
+        let mut seen_deletes = std::collections::HashSet::new();
+        for item in deletions {
+            let Some(label_idx) = item.existing_label_index else {
+                continue;
+            };
+            if !seen_deletes.insert((item.page_index, label_idx)) {
+                continue;
+            }
+            let view = self.active_label(item.page_index, label_idx)?;
+            let derived = self
+                .origins
+                .get(item.page_index as usize)
+                .and_then(|origins| origins.get(label_idx as usize))
+                .copied()
+                .flatten()
+                .is_some();
+            let cmd = if derived {
+                ProofreadCommand::RemoveDerived {
+                    page: item.page_index,
+                    label: label_idx,
+                }
+            } else {
+                let label_id = self
+                    .label_ids
+                    .get(item.page_index as usize)
+                    .and_then(|ids| ids.get(label_idx as usize))
+                    .copied()
+                    .unwrap_or(0);
+                ProofreadCommand::RemoveAdded {
+                    page: item.page_index,
+                    index: label_idx,
+                    label_id,
+                    saved: SavedLabel {
+                        x: view.x,
+                        y: view.y,
+                        category_index: view.category_index,
+                        text: view.text,
+                        confirmed: view.confirmed,
+                    },
+                }
+            };
+            self.apply_command(&cmd)?;
+            ops.push(cmd);
+            applied_items += 1;
+        }
+
+        // 3. Additions (appended to proofread layer with origin = None)
+        for item in additions {
+            let x = item.external_x.unwrap_or(0.5).clamp(0.0, 1.0);
+            let y = item.external_y.unwrap_or(0.5).clamp(0.0, 1.0);
+            let category = item.external_category_index.unwrap_or(0);
+            self.check_category(category)?;
+            let text = item.external_text.unwrap_or_default();
+            let index = proofread_com::proofread_count(&self.project, item.page_index)?;
+            let label_id = self.next_label_id;
+            self.next_label_id += 1;
+            let cmd = ProofreadCommand::AddLabel {
+                page: item.page_index,
+                index,
+                label_id,
+                x,
+                y,
+                category,
+                text,
+            };
+            self.apply_command(&cmd)?;
+            ops.push(cmd);
+            applied_items += 1;
+        }
+
+        if ops.is_empty() {
+            return Ok((0, None));
+        }
+
+        let batch = ProofreadCommand::BatchReconcile {
+            description: "同步外部改动".to_string(),
+            ops,
+        };
+        let event = self.commit(batch);
+        self.coalesce_open = false;
+        Ok((applied_items, Some(event)))
     }
 
     pub(crate) fn undo(&mut self) -> Result<DocumentEvent, EngineError> {

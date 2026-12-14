@@ -9,12 +9,14 @@ use crate::command::{
 };
 use crate::error::EngineError;
 use crate::format::{
-    LoadedProject, LoadedProofreadProject, export_lp_text, export_meo_json, load_file, load_lp_text,
-    load_meo_json,
-    load_proofread_file, load_proofread_json, proofread_project_path, write_file_for_format,
+    LoadedProject, LoadedProofreadProject, export_lp_text, export_meo_json,
+    has_extension_ignore_ascii_case, load_file, load_lp_text, load_meo_json, load_proofread_file,
+    load_proofread_file_with_lp_path, load_proofread_json, proofread_project_path,
+    write_file_for_format,
 };
 use crate::proofread_com::{self, ProjectHandle};
 use crate::proofread_state::{ProofreadState, validate_project};
+use crate::reconcile::{ReconcileChangeItem, ReconcileReport, ReconcileStatus, analyze_external_lp};
 use crate::model::{
     CategoryPreset, DocumentEvent, DocumentFormat, PageRenameEntry, PageSnapshot, ProjectSnapshot,
     ListenerEntry, RestoreLabelInput, SessionEventListener, SessionKind, TranslationUpdate,
@@ -358,6 +360,21 @@ impl DocumentSession {
     }
 
     #[uniffi::constructor]
+    pub fn from_proofread_file_with_lp_path(
+        path: String,
+        lp_path: Option<String>,
+    ) -> Result<Arc<Self>, EngineError> {
+        let custom_lp = lp_path.as_deref().map(Path::new);
+        let loaded = load_proofread_file_with_lp_path(Path::new(&path), custom_lp)?;
+        validate_project(&loaded.project)?;
+        Ok(Arc::new(Self {
+            inner: Mutex::new(SessionInner::from_proofread(ProofreadState::from_loaded(
+                loaded,
+            ))),
+        }))
+    }
+
+    #[uniffi::constructor]
     pub fn from_any_file(path: String) -> Result<Arc<Self>, EngineError> {
         let content = std::fs::read_to_string(&path)?;
         if crate::format::is_proofread_json(&content) {
@@ -375,8 +392,32 @@ impl DocumentSession {
     ) -> Result<Arc<Self>, EngineError> {
         let lp_path = PathBuf::from(&proofread_path);
         let project_path = proofread_project_path(&lp_path);
-        if lp_path.extension().and_then(|ext| ext.to_str()) != Some("txt") {
+        Self::create_proofread_from_lp_text_with_paths(
+            lp,
+            project_path.to_string_lossy().into_owned(),
+            proofread_path,
+            presets,
+            overwrite,
+        )
+    }
+
+    #[uniffi::constructor]
+    pub fn create_proofread_from_lp_text_with_paths(
+        lp: String,
+        project_path: String,
+        proofread_path: String,
+        presets: Vec<CategoryPreset>,
+        overwrite: bool,
+    ) -> Result<Arc<Self>, EngineError> {
+        let project_path = PathBuf::from(&project_path);
+        let lp_path = PathBuf::from(&proofread_path);
+        if !has_extension_ignore_ascii_case(&lp_path, "txt") {
             return Err(EngineError::InvalidArgument { message: "expected a .txt output path".into() });
+        }
+        if !has_extension_ignore_ascii_case(&project_path, "json") {
+            return Err(EngineError::InvalidArgument {
+                message: "expected a .proofread.json project path".into(),
+            });
         }
         if !overwrite {
             for path in [&project_path, &lp_path] {
@@ -1134,6 +1175,19 @@ impl DocumentSession {
         })
     }
 
+    pub fn confirm_all_pages(&self) -> Result<(), EngineError> {
+        if self.is_proofread_session() {
+            return self.with_proofread(|state| {
+                state
+                    .confirm_all_pages()
+                    .map(|event| ((), event))
+            });
+        }
+        Err(EngineError::InvalidArgument {
+            message: "not a proofread session".into(),
+        })
+    }
+
     pub fn undo(&self) -> Result<(), EngineError> {
         if self.is_proofread_session() {
             return self.with_proofread(|state| {
@@ -1239,16 +1293,145 @@ impl DocumentSession {
     }
 
     pub fn save_proofread(&self) -> Result<(), EngineError> {
-        let (event, listeners) = {
+        let result = {
             let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             match &mut session_guard.backend {
                 Backend::Proofread(state) => {
-                    state.save(true)?;
-                    state.mark_saved();
-                    let event = DocumentEvent::SavedStateChanged {
-                        is_dirty: false,
-                        revision: state.revision,
-                    };
+                    let prev_revision = state.revision;
+                    match state.save(true) {
+                        Ok(()) => {
+                            state.mark_saved();
+                            let event = DocumentEvent::SavedStateChanged {
+                                is_dirty: false,
+                                revision: state.revision,
+                            };
+                            let listeners = state
+                                .listeners
+                                .iter()
+                                .map(|e| Arc::clone(&e.listener))
+                                .collect::<Vec<_>>();
+                            Ok((event, listeners))
+                        }
+                        Err(err) => {
+                            let dirty_dispatch = if state.revision != prev_revision {
+                                let event = DocumentEvent::SavedStateChanged {
+                                    is_dirty: state.is_dirty(),
+                                    revision: state.revision,
+                                };
+                                let listeners = state
+                                    .listeners
+                                    .iter()
+                                    .map(|e| Arc::clone(&e.listener))
+                                    .collect::<Vec<_>>();
+                                Some((event, listeners))
+                            } else {
+                                None
+                            };
+                            Err((err, dirty_dispatch))
+                        }
+                    }
+                }
+                Backend::Standard(_) => {
+                    return Err(EngineError::InvalidArgument {
+                        message: "not a proofread session".into(),
+                    });
+                }
+            }
+        };
+        match result {
+            Ok((event, listeners)) => {
+                dispatch_event(event, listeners);
+                Ok(())
+            }
+            Err((err, maybe_dispatch)) => {
+                if let Some((event, listeners)) = maybe_dispatch {
+                    dispatch_event(event, listeners);
+                }
+                Err(err)
+            }
+        }
+    }
+
+    /// A flattened copy is not a save: never replace a source or advance the checkpoint.
+    pub fn export_proofread_lp_copy(&self, path: String) -> Result<(), EngineError> {
+        self.export_proofread_lp_copy_with_overwrite(path, false)
+    }
+
+    pub fn export_proofread_lp_copy_with_overwrite(
+        &self,
+        path: String,
+        overwrite: bool,
+    ) -> Result<(), EngineError> {
+        let path = Path::new(&path);
+        let bytes = {
+            let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let Backend::Proofread(state) = &guard.backend else {
+                return Err(EngineError::InvalidArgument { message: "not a proofread session".into() });
+            };
+            if !has_extension_ignore_ascii_case(path, "txt")
+                || state.lp_path.as_deref() == Some(path)
+            {
+                return Err(EngineError::InvalidArgument { message: "choose a separate .txt output".into() });
+            }
+            state.lp_bytes()?
+        };
+        if overwrite {
+            crate::format::write_atomic(path, &bytes)
+        } else {
+            crate::format::write_new_atomic(path, &bytes)
+        }
+    }
+
+    pub fn proofread_companion_lp_path(&self) -> Option<String> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        match &guard.backend {
+            Backend::Proofread(state) => state
+                .lp_path
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
+            Backend::Standard(_) => None,
+        }
+    }
+
+    pub fn set_proofread_companion_lp_path(&self, lp_path: String) -> Result<(), EngineError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        match &mut guard.backend {
+            Backend::Proofread(state) => state.set_lp_path(PathBuf::from(lp_path)),
+            Backend::Standard(_) => Err(EngineError::InvalidArgument {
+                message: "not a proofread session".into(),
+            }),
+        }
+    }
+
+    pub fn write_proofread_backup_pair(
+        &self,
+        json_path: String,
+        lp_path: String,
+    ) -> Result<(), EngineError> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        match &guard.backend {
+            Backend::Proofread(state) => {
+                state.write_backup_pair(Path::new(&json_path), Path::new(&lp_path))
+            }
+            Backend::Standard(_) => Err(EngineError::InvalidArgument {
+                message: "not a proofread session".into(),
+            }),
+        }
+    }
+
+    pub fn mark_proofread_recovered(
+        &self,
+        project_path: String,
+        lp_path: String,
+    ) -> Result<(), EngineError> {
+        let (event, listeners) = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            match &mut guard.backend {
+                Backend::Proofread(state) => {
+                    let event = state.mark_recovered(
+                        PathBuf::from(project_path),
+                        PathBuf::from(lp_path),
+                    );
                     let listeners = state
                         .listeners
                         .iter()
@@ -1267,22 +1450,80 @@ impl DocumentSession {
         Ok(())
     }
 
-    /// A flattened copy is not a save: never replace a source or advance the checkpoint.
-    pub fn export_proofread_lp_copy(&self, path: String) -> Result<(), EngineError> {
-        let path = Path::new(&path);
-        let bytes = {
+    pub fn reconcile_external_lp(
+        &self,
+        external_lp: String,
+        external_lp_path: Option<String>,
+    ) -> Result<ReconcileReport, EngineError> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        match &guard.backend {
+            Backend::Proofread(state) => analyze_external_lp(state, &external_lp, external_lp_path),
+            Backend::Standard(_) => Err(EngineError::InvalidArgument {
+                message: "not available in translation mode".into(),
+            }),
+        }
+    }
+
+    pub fn reconcile_companion_lp(&self) -> Result<ReconcileReport, EngineError> {
+        let (lp_path, external_lp_opt) = {
             let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Backend::Proofread(state) = &guard.backend else {
-                return Err(EngineError::InvalidArgument { message: "not a proofread session".into() });
+                return Err(EngineError::InvalidArgument {
+                    message: "not available in translation mode".into(),
+                });
             };
-            if path.extension().and_then(|ext| ext.to_str()) != Some("txt")
-                || state.lp_path.as_deref() == Some(path)
-            {
-                return Err(EngineError::InvalidArgument { message: "choose a separate .txt output".into() });
+            let Some(lp_path) = state.lp_path.clone() else {
+                return Ok(ReconcileReport {
+                    status: ReconcileStatus::NoDrift,
+                    structural_reasons: Vec::new(),
+                    changes: Vec::new(),
+                    visible_label_count: 0,
+                    auto_accept_limit: 3,
+                    external_lp_path: None,
+                });
+            };
+            if !lp_path.exists() {
+                return Ok(ReconcileReport {
+                    status: ReconcileStatus::NoDrift,
+                    structural_reasons: Vec::new(),
+                    changes: Vec::new(),
+                    visible_label_count: 0,
+                    auto_accept_limit: 3,
+                    external_lp_path: Some(lp_path.to_string_lossy().into_owned()),
+                });
             }
-            state.lp_bytes()?
+            let content = std::fs::read_to_string(&lp_path)?;
+            (lp_path, content)
         };
-        crate::format::write_new_atomic(path, &bytes)
+        self.reconcile_external_lp(
+            external_lp_opt,
+            Some(lp_path.to_string_lossy().into_owned()),
+        )
+    }
+
+    pub fn apply_reconcile(
+        &self,
+        changes: Vec<ReconcileChangeItem>,
+    ) -> Result<u32, EngineError> {
+        let (applied, maybe_dispatch) = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let Backend::Proofread(state) = &mut guard.backend else {
+                return Err(EngineError::InvalidArgument {
+                    message: "not available in translation mode".into(),
+                });
+            };
+            let (count, event) = state.apply_reconcile(changes)?;
+            let listeners = state
+                .listeners
+                .iter()
+                .map(|e| Arc::clone(&e.listener))
+                .collect::<Vec<_>>();
+            (count, event.map(|ev| (ev, listeners)))
+        };
+        if let Some((event, listeners)) = maybe_dispatch {
+            dispatch_event(event, listeners);
+        }
+        Ok(applied)
     }
 
     pub fn export_proofread_json(&self) -> Result<String, EngineError> {

@@ -335,8 +335,18 @@ fn parse_origin_indices(input: &str) -> Result<Vec<Vec<Option<u32>>>, EngineErro
 }
 
 pub(crate) fn load_proofread_file(path: &Path) -> Result<LoadedProofreadProject, EngineError> {
+    load_proofread_file_with_lp_path(path, None)
+}
+
+pub(crate) fn load_proofread_file_with_lp_path(
+    path: &Path,
+    custom_lp_path: Option<&Path>,
+) -> Result<LoadedProofreadProject, EngineError> {
     let mut loaded = load_proofread_json(&fs::read_to_string(path)?)?;
-    loaded.lp_path = proofread_lp_path(path);
+    loaded.lp_path = match custom_lp_path {
+        Some(explicit) => Some(explicit.to_path_buf()),
+        None => proofread_lp_path(path),
+    };
     loaded.project_path = Some(path.to_path_buf());
     Ok(loaded)
 }
@@ -366,9 +376,22 @@ pub(crate) fn proofread_project_path(proofread_path: &Path) -> PathBuf {
     proofread_path.with_file_name(format!("{stem}.proofread.json"))
 }
 
-fn proofread_lp_path(project_path: &Path) -> Option<PathBuf> {
-    let stem = project_path.file_name()?.to_str()?.strip_suffix(".proofread.json")?;
-    (!stem.is_empty()).then(|| project_path.with_file_name(format!("{stem}.txt")))
+pub(crate) fn has_extension_ignore_ascii_case(path: &Path, expected: &str) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(expected))
+}
+
+pub(crate) fn proofread_lp_path(project_path: &Path) -> Option<PathBuf> {
+    let name = project_path.file_name()?.to_str()?;
+    let suffix = ".proofread.json";
+    if name.len() > suffix.len()
+        && name[name.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+    {
+        let stem = &name[..name.len() - suffix.len()];
+        return (!stem.is_empty()).then(|| project_path.with_file_name(format!("{stem}.txt")));
+    }
+    None
 }
 
 /// Canonical UTF-8 BOM written to LP `.txt` files on disk for legacy LabelPlus / LabelPlusFX
@@ -492,6 +515,50 @@ pub(crate) fn write_new_atomic(path: &Path, data: &[u8]) -> Result<(), EngineErr
     publish_atomic(path, data, false)
 }
 
+#[cfg(target_os = "macos")]
+fn rename_exclusive_macos(from: &Path, to: &Path) -> Result<(), std::io::Error> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    const RENAME_EXCL: u32 = 0x0000_0004;
+    unsafe extern "C" {
+        fn renamex_np(
+            from: *const std::ffi::c_char,
+            to: *const std::ffi::c_char,
+            flags: u32,
+        ) -> std::ffi::c_int;
+    }
+
+    let c_from = CString::new(from.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "NUL byte in path"))?;
+    let c_to = CString::new(to.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "NUL byte in path"))?;
+    let rc = unsafe { renamex_np(c_from.as_ptr(), c_to.as_ptr(), RENAME_EXCL) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+fn is_link_or_rename_excl_unsupported(err: &std::io::Error) -> bool {
+    if err.kind() == std::io::ErrorKind::Unsupported {
+        return true;
+    }
+    // macOS/BSD & Linux errno values for unsupported hard_link / renamex_np on exFAT, FAT32, SMB, FUSE
+    matches!(err.raw_os_error(), Some(45 | 102 | 95 | 78 | 22 | 18 | 1))
+}
+
+fn map_create_new_io_error(err: std::io::Error, target_path: &Path) -> EngineError {
+    if err.kind() == std::io::ErrorKind::AlreadyExists {
+        EngineError::AlreadyExists {
+            path: target_path.to_string_lossy().into_owned(),
+        }
+    } else {
+        err.into()
+    }
+}
+
 fn publish_atomic(target_path: &Path, data: &[u8], overwrite: bool) -> Result<(), EngineError> {
     let existing_perms = fs::metadata(target_path).ok().map(|m| m.permissions());
     let tmp_path = temp_path_for(target_path);
@@ -509,17 +576,51 @@ fn publish_atomic(target_path: &Path, data: &[u8], overwrite: bool) -> Result<()
         }
         if overwrite {
             fs::rename(&tmp_path, target_path)?;
-        } else {
-            // Publish without replacing a file created after the initial existence check.
-            fs::hard_link(&tmp_path, target_path)?;
-            let _ = fs::remove_file(&tmp_path);
+            return Ok(());
         }
-        Ok(())
+
+        // Non-overwriting publish:
+        // 1. On macOS, prefer `renamex_np(..., RENAME_EXCL)` which is atomic and works on APFS & exFAT.
+        #[cfg(target_os = "macos")]
+        {
+            match rename_exclusive_macos(&tmp_path, target_path) {
+                Ok(()) => return Ok(()),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => return Err(err),
+                Err(err) if is_link_or_rename_excl_unsupported(&err) => {}
+                Err(err) => return Err(err),
+            }
+        }
+
+        // 2. Fallback to hard_link + unlink temp file (atomic on POSIX filesystems supporting links).
+        match fs::hard_link(&tmp_path, target_path) {
+            Ok(()) => {
+                let _ = fs::remove_file(&tmp_path);
+                return Ok(());
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => return Err(err),
+            Err(err) if is_link_or_rename_excl_unsupported(&err) => {
+                // 3. Final fallback for filesystems lacking both RENAME_EXCL and hard links
+                //    (e.g. FAT32 / exFAT / SMB / FUSE): exclusive create_new direct write.
+                let mut direct = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(target_path)?;
+                direct.write_all(data)?;
+                direct.sync_all()?;
+                let _ = fs::remove_file(&tmp_path);
+                return Ok(());
+            }
+            Err(err) => return Err(err),
+        }
     })();
 
     if let Err(err) = write_result {
         let _ = fs::remove_file(&tmp_path);
-        return Err(err.into());
+        return Err(if !overwrite {
+            map_create_new_io_error(err, target_path)
+        } else {
+            err.into()
+        });
     }
     Ok(())
 }

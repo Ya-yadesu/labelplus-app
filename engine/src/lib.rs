@@ -8,6 +8,7 @@ pub mod model;
 mod proofread_com;
 mod proofread_command;
 mod proofread_state;
+pub mod reconcile;
 pub mod session;
 
 pub use diff::{
@@ -19,6 +20,9 @@ pub use model::{
     CategoryPreset, CategorySnapshot, DEFAULT_COLOR_HEX_LIST, DocumentEvent, DocumentFormat,
     LabelLayer, LabelSnapshot, PageRenameEntry, PageSnapshot, ProjectSnapshot, RestoreLabelInput,
     SessionEventListener, SessionKind, TranslationUpdate,
+};
+pub use reconcile::{
+    ReconcileChangeItem, ReconcileChangeKind, ReconcileReport, ReconcileStatus,
 };
 pub use session::DocumentSession;
 
@@ -1364,5 +1368,245 @@ mod tests {
             session.export_proofread_json(),
             Err(EngineError::InvalidArgument { .. })
         ));
+    }
+
+    #[test]
+    fn proofread_custom_paths_paired_backup_and_recovery_rebuild_lp() {
+        let dir = proofread_temp_dir("lp-proofread-custom-backup");
+        let project_path = dir.join("ch01_审校工程.proofread.json");
+        let lp_path = dir.join("第01话 校对最终版.txt");
+
+        let session = DocumentSession::create_proofread_from_lp_text_with_paths(
+            PROOFREAD_LP.to_string(),
+            project_path.to_string_lossy().into_owned(),
+            lp_path.to_string_lossy().into_owned(),
+            Vec::new(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            session.proofread_companion_lp_path().as_deref(),
+            Some(lp_path.to_string_lossy().as_ref())
+        );
+        assert!(project_path.exists());
+        assert!(lp_path.exists());
+
+        // Edit and write paired backup without clearing dirty state
+        session
+            .set_label_translation(0, 0, "备份中的最新校对".into(), false)
+            .unwrap();
+        assert!(session.is_dirty());
+        let bak_json = dir.join("backup.proofread.json.bak");
+        let bak_lp = dir.join("backup.txt.bak");
+        session
+            .write_proofread_backup_pair(
+                bak_json.to_string_lossy().into_owned(),
+                bak_lp.to_string_lossy().into_owned(),
+            )
+            .unwrap();
+        assert!(session.is_dirty());
+        assert!(bak_json.exists());
+        assert!(bak_lp.exists());
+
+        // Remove companion LP and recover from backup JSON only -> save rebuilds LP
+        std::fs::remove_file(&lp_path).unwrap();
+        let recovered =
+            DocumentSession::from_proofread_file(bak_json.to_string_lossy().into_owned()).unwrap();
+        recovered
+            .mark_proofread_recovered(
+                project_path.to_string_lossy().into_owned(),
+                lp_path.to_string_lossy().into_owned(),
+            )
+            .unwrap();
+        assert!(recovered.is_dirty());
+        recovered.save_proofread().unwrap();
+        assert!(!recovered.is_dirty());
+        let rebuilt_lp = std::fs::read_to_string(&lp_path).unwrap();
+        assert!(rebuilt_lp.contains("备份中的最新校对"));
+
+        // Retarget companion LP path and save
+        let alt_lp = dir.join("第01话_改名校对稿.txt");
+        recovered
+            .set_proofread_companion_lp_path(alt_lp.to_string_lossy().into_owned())
+            .unwrap();
+        recovered.save_proofread().unwrap();
+        assert!(alt_lp.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reconcile_ignores_four_decimal_precision_and_reorders_categories_cleanly() {
+        let dir = proofread_temp_dir("lp-reconcile-nodrift");
+        let lp_path = dir.join("ch02_校对.txt");
+        let session = DocumentSession::create_proofread_from_lp_text(
+            PROOFREAD_LP.to_string(),
+            lp_path.to_string_lossy().into_owned(),
+            Vec::new(),
+            false,
+        )
+        .unwrap();
+        // Put label #2 in category 1 ("框外") so both categories are exercised
+        session.set_label_category(0, 1, 1).unwrap();
+        // Move to a high-precision coordinate that rounds to the exact same 4-decimal LP value
+        session
+            .move_label_position(0, 0, 0.2500314, 0.5000123, false)
+            .unwrap();
+        session.save_proofread().unwrap();
+
+        let report = session.reconcile_companion_lp().unwrap();
+        assert_eq!(report.status, ReconcileStatus::NoDrift);
+        assert!(report.changes.is_empty());
+
+        // External LP with swapped category order (1-based: 1=框外, 2=框内) -> remaps cleanly to NoDrift
+        let swapped = "\u{FEFF}1,0\n-\n框外\n框内\n-\n备注\n\n\n>>>>>>>>[001.jpg]<<<<<<<<\n----------------[1]----------------[0.2500,0.5000,2]\n第一句\n\n----------------[2]----------------[0.6000,0.7000,1]\n第二句\n\n";
+        let report_swapped = session
+            .reconcile_external_lp(swapped.to_string(), None)
+            .unwrap();
+        assert_eq!(report_swapped.status, ReconcileStatus::NoDrift);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reconcile_auto_applies_small_edits_with_single_step_undo_and_detects_structural_conflicts() {
+        let dir = proofread_temp_dir("lp-reconcile-apply");
+        let lp_path = dir.join("ch03_校对.txt");
+        let session = DocumentSession::create_proofread_from_lp_text(
+            PROOFREAD_LP.to_string(),
+            lp_path.to_string_lossy().into_owned(),
+            Vec::new(),
+            false,
+        )
+        .unwrap();
+
+        // Soft-delete label #2 in project so flattened LP only has label #1
+        session.remove_label(0, 1).unwrap();
+        session.save_proofread().unwrap();
+
+        // External editor modifies label #1 text and re-adds a label at #2's old spot
+        let external = "\u{FEFF}1,0\n-\n框内\n框外\n-\n\n\n\n>>>>>>>>[001.jpg]<<<<<<<<\n----------------[1]----------------[0.2500,0.5000,0]\n外部修改第一句\n\n----------------[2]----------------[0.6000,0.7000,1]\n第二句\n\n";
+        let report = session
+            .reconcile_external_lp(external.to_string(), Some(lp_path.to_string_lossy().into_owned()))
+            .unwrap();
+        assert_eq!(report.status, ReconcileStatus::AutoApplicable);
+        assert_eq!(report.changes.len(), 2);
+        assert!(report.changes.iter().any(|c| c.kind == ReconcileChangeKind::TextModified));
+        // Re-adding soft-deleted text in external LP must be treated as Added (origin = None)
+        assert!(report.changes.iter().any(|c| c.kind == ReconcileChangeKind::Added));
+
+        let applied = session.apply_reconcile(report.changes).unwrap();
+        assert_eq!(applied, 2);
+        assert!(session.is_dirty());
+        let snap = session.snapshot();
+        assert_eq!(snap.undo_description.as_deref(), Some("同步外部改动"));
+        assert_eq!(snap.pages[0].labels[0].effective_text, "外部修改第一句");
+        assert!(snap.pages[0].labels[1].is_deleted);
+        assert_eq!(snap.pages[0].labels[2].effective_text, "第二句");
+        assert_eq!(snap.pages[0].labels[2].origin_index, None);
+
+        // Single undo reverts ALL reconcile changes atomically
+        session.undo().unwrap();
+        let reverted = session.snapshot();
+        assert!(!reverted.is_dirty);
+        assert_eq!(reverted.pages[0].labels.len(), 2);
+        assert_eq!(reverted.pages[0].labels[0].effective_text, "第一句");
+        assert!(reverted.pages[0].labels[1].is_deleted);
+
+        // Structural conflict: external LP adds an extra page or changes category set
+        let structural_page = "\u{FEFF}1,0\n-\n框内\n框外\n-\n\n\n\n>>>>>>>>[001.jpg]<<<<<<<<\n----------------[1]----------------[0.2500,0.5000,0]\n第一句\n\n>>>>>>>>[002.jpg]<<<<<<<<\n";
+        let report_struct = session
+            .reconcile_external_lp(structural_page.to_string(), None)
+            .unwrap();
+        assert_eq!(report_struct.status, ReconcileStatus::StructuralConflict);
+        assert!(!report_struct.structural_reasons.is_empty());
+
+        let structural_cat = "\u{FEFF}1,0\n-\n框内\n新分组\n-\n\n\n\n>>>>>>>>[001.jpg]<<<<<<<<\n----------------[1]----------------[0.2500,0.5000,0]\n第一句\n\n";
+        let report_cat = session
+            .reconcile_external_lp(structural_cat.to_string(), None)
+            .unwrap();
+        assert_eq!(report_cat.status, ReconcileStatus::StructuralConflict);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn create_proofread_rolls_back_orphan_json_when_lp_write_fails_and_maps_already_exists() {
+        let dir = proofread_temp_dir("lp-proofread-rollback");
+        let project_path = dir.join("orphan.proofread.json");
+        // Point lp_path inside a non-existent directory so the second write fails after project_path succeeds.
+        let bad_lp_path = dir.join("missing_subdir").join("orphan.txt");
+        let err = DocumentSession::create_proofread_from_lp_text_with_paths(
+            PROOFREAD_LP.to_string(),
+            project_path.to_string_lossy().into_owned(),
+            bad_lp_path.to_string_lossy().into_owned(),
+            Vec::new(),
+            false,
+        );
+        assert!(err.is_err());
+        // Rollback must remove the newly written .proofread.json so no orphan remains on disk!
+        assert!(!project_path.exists());
+
+        // `write_new_atomic` hitting an existing file must map to EngineError::AlreadyExists
+        let existing = dir.join("existing.txt");
+        std::fs::write(&existing, "already here").unwrap();
+        assert!(matches!(
+            crate::format::write_new_atomic(&existing, b"new"),
+            Err(EngineError::AlreadyExists { .. })
+        ));
+
+        // Case-insensitive .TXT extension accepted cleanly
+        let upper_lp = dir.join("UPPER_CASE.TXT");
+        let created = DocumentSession::create_proofread_from_lp_text(
+            PROOFREAD_LP.to_string(),
+            upper_lp.to_string_lossy().into_owned(),
+            Vec::new(),
+            false,
+        )
+        .unwrap();
+        assert!(upper_lp.exists());
+        assert_eq!(created.session_kind(), SessionKind::Proofread);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn proofread_confirm_all_pages_is_single_undo_and_partial_save_bumps_revision() {
+        let dir = proofread_temp_dir("lp-proofread-confirm-all-pages");
+        let multi_page_lp = "1,0\n-\n框内\n框外\n-\n\n\n\n>>>>>>>>[001.jpg]<<<<<<<<\n----------------[1]----------------[0.2500,0.5000,1]\n第一页\n\n>>>>>>>>[002.jpg]<<<<<<<<\n----------------[1]----------------[0.4000,0.6000,2]\n第二页\n\n";
+        let lp_path = dir.join("multi_校对.txt");
+        let session = DocumentSession::create_proofread_from_lp_text(
+            multi_page_lp.to_string(),
+            lp_path.to_string_lossy().into_owned(),
+            Vec::new(),
+            false,
+        )
+        .unwrap();
+
+        session.confirm_all_pages().unwrap();
+        let confirmed_snap = session.snapshot();
+        assert!(confirmed_snap.pages[0].labels[0].proofread_confirmed);
+        assert!(confirmed_snap.pages[1].labels[0].proofread_confirmed);
+
+        // Single undo reverts BOTH pages at once!
+        session.undo().unwrap();
+        let undone_snap = session.snapshot();
+        assert!(!undone_snap.pages[0].labels[0].proofread_confirmed);
+        assert!(!undone_snap.pages[1].labels[0].proofread_confirmed);
+        assert!(!undone_snap.is_dirty);
+
+        // Partial save failure on a clean session increments revision and notifies listeners
+        let rev_before = session.snapshot().revision;
+        let blocked_dir = dir.join("blocked_as_dir.txt");
+        std::fs::create_dir(&blocked_dir).unwrap();
+        session
+            .set_proofread_companion_lp_path(blocked_dir.to_string_lossy().into_owned())
+            .unwrap();
+        assert!(session.save_proofread().is_err());
+        let after_fail = session.snapshot();
+        assert!(after_fail.is_dirty);
+        assert!(after_fail.revision > rev_before);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

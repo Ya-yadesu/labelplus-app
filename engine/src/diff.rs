@@ -4,10 +4,59 @@ use crate::model::{CategorySnapshot, LabelSnapshot, PageSnapshot, ProjectSnapsho
 
 /// Spatial distance threshold (normalized `[0, 1]` coordinates) beyond which a matched label
 /// is flagged as `position_changed = true`.
-const POSITION_CHANGED_EPSILON: f64 = 0.015;
+pub(crate) const POSITION_CHANGED_EPSILON: f64 = 0.015;
 
 /// Upper bound on match cost; pairs at or above this cost are treated as unmatched (Deleted / Added).
-const MAX_MATCH_COST: f64 = 0.95;
+pub(crate) const MAX_MATCH_COST: f64 = 0.95;
+
+/// Threshold above which a matched pair in external LP reconciliation is flagged as ambiguous
+/// and routed to manual review rather than silently auto-applied.
+pub(crate) const AMBIGUOUS_COST_THRESHOLD: f64 = 0.70;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LabelMatchPair {
+    pub reference_index: usize,
+    pub candidate_index: usize,
+    pub cost: f64,
+}
+
+pub(crate) fn match_labels(
+    ref_labels: &[LabelSnapshot],
+    cand_labels: &[LabelSnapshot],
+    ref_cats: &HashMap<u32, &str>,
+    cand_cats: &HashMap<u32, &str>,
+) -> Vec<LabelMatchPair> {
+    let n_ref = ref_labels.len();
+    let n_cand = cand_labels.len();
+    if n_ref == 0 || n_cand == 0 {
+        return Vec::new();
+    }
+
+    let mut cost_matrix = vec![vec![MAX_MATCH_COST; n_cand]; n_ref];
+    for (i, r) in ref_labels.iter().enumerate() {
+        let r_cat = ref_cats.get(&r.category_index).copied();
+        for (j, c) in cand_labels.iter().enumerate() {
+            let c_cat = cand_cats.get(&c.category_index).copied();
+            cost_matrix[i][j] = pair_match_cost(r, c, i, j, n_ref, n_cand, r_cat, c_cat);
+        }
+    }
+
+    hungarian_min_cost_assignment(&cost_matrix)
+        .into_iter()
+        .filter_map(|(r_idx, c_idx)| {
+            let cost = cost_matrix[r_idx][c_idx];
+            if cost < MAX_MATCH_COST {
+                Some(LabelMatchPair {
+                    reference_index: r_idx,
+                    candidate_index: c_idx,
+                    cost,
+                })
+            } else {
+                None
+            }
+        })
+        .collect()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum DiffSegmentKind {
@@ -182,16 +231,7 @@ fn diff_page(
     let n_ref = ref_labels.len();
     let n_cand = cand_labels.len();
 
-    let mut cost_matrix = vec![vec![MAX_MATCH_COST; n_cand]; n_ref];
-    for (i, r) in ref_labels.iter().enumerate() {
-        let r_cat = ref_cats.get(&r.category_index).copied();
-        for (j, c) in cand_labels.iter().enumerate() {
-            let c_cat = cand_cats.get(&c.category_index).copied();
-            cost_matrix[i][j] = pair_match_cost(r, c, i, j, n_ref, n_cand, r_cat, c_cat);
-        }
-    }
-
-    let pairs = hungarian_min_cost_assignment(&cost_matrix);
+    let pairs = match_labels(ref_labels, cand_labels, ref_cats, cand_cats);
     let mut matched_ref: HashSet<usize> = HashSet::new();
     let mut matched_cand: HashSet<usize> = HashSet::new();
     let mut entries: Vec<LabelDiffEntry> = Vec::with_capacity(n_ref.max(n_cand));
@@ -201,10 +241,9 @@ fn diff_page(
     let mut added_count = 0u32;
     let mut deleted_count = 0u32;
 
-    for (r_idx, c_idx) in pairs {
-        if cost_matrix[r_idx][c_idx] >= MAX_MATCH_COST {
-            continue;
-        }
+    for pair in pairs {
+        let r_idx = pair.reference_index;
+        let c_idx = pair.candidate_index;
         matched_ref.insert(r_idx);
         matched_cand.insert(c_idx);
 
