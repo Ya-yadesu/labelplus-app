@@ -6,7 +6,20 @@ import LabelPlusEngine
 enum BackupManager {
     static let backupFolderName = "backup"
     static let backupExtension = "bak"
+    static let proofreadBackupJsonSuffix = ".proofread.json.bak"
+    static let proofreadBackupLpSuffix = ".txt.bak"
     static let maxRetainedBackups = 20
+
+    struct ProofreadBackupPair: Equatable {
+        let timestampName: String
+        let jsonURL: URL
+        let lpURL: URL?
+        let modDate: Date
+    }
+
+    static func isProofreadBackupURL(_ url: URL) -> Bool {
+        url.lastPathComponent.lowercased().hasSuffix(proofreadBackupJsonSuffix)
+    }
 
     static func backupRootDirectory(for fileURL: URL) -> URL {
         fileURL.deletingLastPathComponent().appendingPathComponent(backupFolderName, isDirectory: true)
@@ -85,6 +98,84 @@ enum BackupManager {
         try session.writeBackupFile(path: targetURL.path)
         pruneOldBackups(in: dir, keep: maxRetainedBackups)
         return targetURL
+    }
+
+    /// Creates an atomic paired backup (`<ts>.proofread.json.bak` + `<ts>.txt.bak`) for a v2 proofread project.
+    static func createProofreadBackupPair(
+        session: DocumentSession,
+        for projectURL: URL,
+        date: Date = Date()
+    ) throws -> ProofreadBackupPair {
+        let dir = backupDirectory(for: projectURL)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yy-MM-dd#HH-mm-ss"
+        let baseName = formatter.string(from: date)
+        let jsonURL = dir.appendingPathComponent("\(baseName)\(proofreadBackupJsonSuffix)")
+        let lpURL = dir.appendingPathComponent("\(baseName)\(proofreadBackupLpSuffix)")
+
+        try session.writeProofreadBackupPair(jsonPath: jsonURL.path, lpPath: lpURL.path)
+        pruneOldProofreadBackups(in: dir, keep: maxRetainedBackups)
+        let modDate = (try? jsonURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+            ?? date
+        return ProofreadBackupPair(timestampName: baseName, jsonURL: jsonURL, lpURL: lpURL, modDate: modDate)
+    }
+
+    /// Finds the newest valid proofread backup pair belonging to `projectURL` that is newer than
+    /// `projectURL` on disk and semantically differs from `currentSnapshot`. Works even if only
+    /// `.proofread.json.bak` exists (in which case `lpURL` is `nil` and LP is rebuilt from JSON).
+    static func findNewerDifferentProofreadBackup(
+        for projectURL: URL,
+        currentSnapshot: ProjectSnapshot
+    ) -> ProofreadBackupPair? {
+        let dir = backupDirectory(for: projectURL)
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return nil
+        }
+
+        let projectModDate = (try? projectURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+            ?? Date.distantPast
+
+        let candidates: [(url: URL, baseName: String, modDate: Date)] = entries.compactMap { url in
+            let name = url.lastPathComponent
+            guard name.lowercased().hasSuffix(proofreadBackupJsonSuffix) else { return nil }
+            guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
+                  values.isRegularFile == true,
+                  let modDate = values.contentModificationDate else {
+                return nil
+            }
+            let baseName = String(name.dropLast(proofreadBackupJsonSuffix.count))
+            return (url, baseName, modDate)
+        }
+        .sorted { $0.modDate > $1.modDate }
+
+        let currentFP = proofreadProjectFingerprint(currentSnapshot)
+
+        for candidate in candidates {
+            guard candidate.modDate > projectModDate else { break }
+            guard let backupSession = try? DocumentSession.fromProofreadFile(path: candidate.url.path) else {
+                continue
+            }
+            if proofreadProjectFingerprint(backupSession.snapshot()) == currentFP {
+                return nil
+            }
+            let companionLP = dir.appendingPathComponent("\(candidate.baseName)\(proofreadBackupLpSuffix)")
+            let validLP: URL? = fm.fileExists(atPath: companionLP.path) ? companionLP : nil
+            return ProofreadBackupPair(
+                timestampName: candidate.baseName,
+                jsonURL: candidate.url,
+                lpURL: validLP,
+                modDate: candidate.modDate
+            )
+        }
+        return nil
     }
 
     /// Checks whether a `.bak` file belonging specifically to `fileURL` is newer than `fileURL`
@@ -185,6 +276,83 @@ enum BackupManager {
             )
         }
         return ProjectFingerprint(comment: normalizedComment, categories: categories, pages: pages)
+    }
+
+    private struct ProofreadLabelFingerprint: Equatable {
+        let xQuantized: Int
+        let yQuantized: Int
+        let categoryIndex: UInt32
+        let text: String
+        let confirmed: Bool
+        let deleted: Bool
+        let originIndex: UInt32?
+        let originText: String?
+    }
+
+    private struct ProofreadPageFingerprint: Equatable {
+        let name: String
+        let labels: [ProofreadLabelFingerprint]
+    }
+
+    private struct ProofreadProjectFingerprint: Equatable {
+        let comment: String
+        let categories: [String]
+        let pages: [ProofreadPageFingerprint]
+    }
+
+    private static func proofreadProjectFingerprint(_ snapshot: ProjectSnapshot) -> ProofreadProjectFingerprint {
+        let normalizedComment = snapshot.comment
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let categories = snapshot.categories.map(\.name)
+        let pages = snapshot.pages.map { page in
+            ProofreadPageFingerprint(
+                name: page.name,
+                labels: page.labels.map { label in
+                    ProofreadLabelFingerprint(
+                        xQuantized: Int(round(label.x * 10_000.0)),
+                        yQuantized: Int(round(label.y * 10_000.0)),
+                        categoryIndex: label.categoryIndex,
+                        text: label.effectiveText
+                            .replacingOccurrences(of: "\r\n", with: "\n")
+                            .replacingOccurrences(of: "\r", with: "\n"),
+                        confirmed: label.proofreadConfirmed,
+                        deleted: label.isDeleted,
+                        originIndex: label.originIndex,
+                        originText: label.originText?
+                            .replacingOccurrences(of: "\r\n", with: "\n")
+                            .replacingOccurrences(of: "\r", with: "\n")
+                    )
+                }
+            )
+        }
+        return ProofreadProjectFingerprint(comment: normalizedComment, categories: categories, pages: pages)
+    }
+
+    static func pruneOldProofreadBackups(in directory: URL, keep: Int) {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return
+        }
+        let sortedJson = entries
+            .filter { $0.lastPathComponent.lowercased().hasSuffix(proofreadBackupJsonSuffix) }
+            .sorted { lhs, rhs in
+                let lDate = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let rDate = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return lDate > rDate
+            }
+        if sortedJson.count > keep {
+            for oldJson in sortedJson.dropFirst(keep) {
+                let baseName = String(oldJson.lastPathComponent.dropLast(proofreadBackupJsonSuffix.count))
+                let oldLp = directory.appendingPathComponent("\(baseName)\(proofreadBackupLpSuffix)")
+                try? fm.removeItem(at: oldJson)
+                try? fm.removeItem(at: oldLp)
+            }
+        }
     }
 
     static func pruneOldBackups(in directory: URL, keep: Int) {

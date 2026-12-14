@@ -8,6 +8,7 @@ struct LabelAppearanceSettingsTab: View {
     }
 
     @ObservedObject var settingsStore: AppSettingsStore
+    @Environment(\.colorScheme) private var colorScheme
     @State private var pinPosition = CGPoint(x: 130, y: 130)
     @State private var radiusText: String = ""
     @State private var hexAlphaText: String = ""
@@ -25,6 +26,18 @@ struct LabelAppearanceSettingsTab: View {
                         line2: settingsStore.t("settings.label.sample_line2")
                     )
                         .frame(width: previewSize, height: previewSize)
+
+                    let dimOpacity = AppSettingsStore.effectiveCanvasDimOpacity(
+                        isDarkMode: colorScheme == .dark,
+                        isEnabled: settingsStore.darkModeCanvasDimEnabled,
+                        intensity: settingsStore.darkModeCanvasDimOpacity
+                    )
+                    if dimOpacity > 0 {
+                        Rectangle()
+                            .fill(Color.black.opacity(dimOpacity))
+                            .frame(width: previewSize, height: previewSize)
+                            .allowsHitTesting(false)
+                    }
 
                     LabelPinView(
                         number: 8,

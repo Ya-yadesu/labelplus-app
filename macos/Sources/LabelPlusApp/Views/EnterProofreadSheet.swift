@@ -38,6 +38,9 @@ struct EnterProofreadSheet: View {
     @State private var currentFileRole: CurrentFileRole = .translation
     @State private var inlineErrorMessage: String?
     @State private var selectedProofreadIsProject = false
+    @State private var customProofreadStem: String = ""
+    @State private var useIndependentProjectName = false
+    @State private var customProjectStem: String = ""
 
     // MARK: - Derived state
 
@@ -145,6 +148,7 @@ struct EnterProofreadSheet: View {
                     selectedReferenceURL = url
                     autoFilledReferenceFromHistory = false
                     inlineErrorMessage = nil
+                    refreshDefaultCustomNames()
                 }
             }
 
@@ -221,12 +225,73 @@ struct EnterProofreadSheet: View {
             }
 
             if canCreateCopy {
-                Button {
-                    createProofreadCopy()
-                } label: {
-                    Label("创建校对工程并开始校对", systemImage: "doc.badge.plus")
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("新建校对工程命名")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.secondary)
+                        Spacer()
+                        if viewModel.settingsStore.useExportNameTemplate {
+                            Button("套用导出命名模板") {
+                                applyExportTemplateToCustomName()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        Text("校对稿 (.txt)")
+                            .font(.caption)
+                            .foregroundStyle(Color.secondary)
+                            .frame(width: 96, alignment: .trailing)
+                        TextField("输入自定义校对稿文件名", text: $customProofreadStem)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.caption)
+                        Text(".txt")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(Color.secondary)
+                    }
+
+                    Toggle("工程文件（.proofread.json）单独命名", isOn: $useIndependentProjectName)
+                        .font(.caption)
+                        .padding(.leading, 104)
+
+                    if useIndependentProjectName {
+                        HStack(spacing: 8) {
+                            Text("工程文件")
+                                .font(.caption)
+                                .foregroundStyle(Color.secondary)
+                                .frame(width: 96, alignment: .trailing)
+                            TextField("输入自定义工程文件名", text: $customProjectStem)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.caption)
+                            Text(".proofread.json")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(Color.secondary)
+                        }
+                    }
+
+                    HStack {
+                        Button {
+                            createProofreadCopy()
+                        } label: {
+                            Label("创建校对工程并开始校对", systemImage: "doc.badge.plus")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Spacer()
+                    }
+                    .padding(.top, 2)
                 }
-                .buttonStyle(.borderedProminent)
+                .padding(12)
+                .background(
+                    RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous)
+                        .fill(palette.cardBackground)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous)
+                        .strokeBorder(palette.hairline, lineWidth: 0.8)
+                )
             }
 
             Divider()
@@ -265,6 +330,33 @@ struct EnterProofreadSheet: View {
             currentFileRole = .proofread
         }
         applyCurrentFileRole()
+        refreshDefaultCustomNames()
+    }
+
+    private func refreshDefaultCustomNames() {
+        let suggested: String
+        if let ref = selectedReferenceURL {
+            suggested = ReviewProgressStore.suggestedProofreadCopyURL(for: ref)
+                .deletingPathExtension()
+                .lastPathComponent
+        } else {
+            suggested = "未命名翻译_校对"
+        }
+        customProofreadStem = suggested
+        if customProjectStem.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            customProjectStem = suggested
+        }
+    }
+
+    private func applyExportTemplateToCustomName() {
+        let refDir = selectedReferenceURL?.deletingLastPathComponent() ?? viewModel.imagesDirectoryURL
+        let resolved = ExportTemplateFormatter.resolveBaseName(
+            useTemplate: true,
+            template: viewModel.settingsStore.exportNameTemplate,
+            currentFileURL: selectedReferenceURL ?? openDocumentURL,
+            imagesDirectoryURL: refDir
+        )
+        customProofreadStem = resolved
     }
 
     private func applyCurrentFileRole() {
@@ -328,23 +420,55 @@ struct EnterProofreadSheet: View {
     private func createProofreadCopy() {
         inlineErrorMessage = nil
 
-        let suggestedURL: URL
+        let sanitizedProofStem = ExportTemplateFormatter
+            .sanitizeTemplate(customProofreadStem)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ".txt", with: "", options: [.caseInsensitive, .anchored, .backwards])
+        let defaultDirectory: URL
+        let fallbackStem: String
         if let ref = selectedReferenceURL {
-            suggestedURL = ReviewProgressStore.suggestedProofreadCopyURL(for: ref)
+            let suggested = ReviewProgressStore.suggestedProofreadCopyURL(for: ref)
+            defaultDirectory = suggested.deletingLastPathComponent()
+            fallbackStem = suggested.deletingPathExtension().lastPathComponent
         } else {
-            let directory = viewModel.imagesDirectoryURL
+            defaultDirectory = viewModel.imagesDirectoryURL
                 ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-            suggestedURL = directory.appendingPathComponent("未命名翻译_校对.txt")
+            fallbackStem = "未命名翻译_校对"
         }
+        let chosenStem = sanitizedProofStem.isEmpty ? fallbackStem : sanitizedProofStem
 
         guard let destination = WorkspaceDialogService.chooseSaveFile(
-            title: "创建校对工程（立即落盘）",
+            title: "创建校对工程（选择校对稿 .txt 位置）",
             prompt: "创建校对工程",
-            defaultName: suggestedURL.lastPathComponent,
-            initialDirectory: suggestedURL.deletingLastPathComponent(),
+            defaultName: "\(chosenStem).txt",
+            initialDirectory: defaultDirectory,
             allowedContentTypes: [.plainText],
-            message: "请选择新的 .txt 文件。已有翻译稿、校对稿和工程不会被覆盖。使用当前稿时，副本包含未保存的修改。"
+            message: "可自由指定校对稿文件名；工程 .proofread.json 将保存在同目录。已有文件不会被覆盖。"
         ) else { return }
+
+        let projectURL: URL?
+        if useIndependentProjectName {
+            let rawProj = ExportTemplateFormatter
+                .sanitizeTemplate(customProjectStem)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let strippedProj: String
+            if rawProj.lowercased().hasSuffix(".proofread.json") {
+                strippedProj = String(rawProj.dropLast(".proofread.json".count))
+            } else if rawProj.lowercased().hasSuffix(".json") {
+                strippedProj = String(rawProj.dropLast(".json".count))
+            } else {
+                strippedProj = rawProj
+            }
+            if !strippedProj.isEmpty {
+                projectURL = destination
+                    .deletingLastPathComponent()
+                    .appendingPathComponent("\(strippedProj).proofread.json")
+            } else {
+                projectURL = nil
+            }
+        } else {
+            projectURL = nil
+        }
 
         let lpText: String
         if let ref = selectedReferenceURL {
@@ -368,7 +492,12 @@ struct EnterProofreadSheet: View {
             return
         }
 
-        if viewModel.createProofreadProject(lpText: lpText, proofreadURL: destination, referenceURL: selectedReferenceURL) {
+        if viewModel.createProofreadProject(
+            lpText: lpText,
+            proofreadURL: destination,
+            projectURL: projectURL,
+            referenceURL: selectedReferenceURL
+        ) {
             dismiss()
         } else if let message = viewModel.lastErrorMessage, !message.isEmpty {
             inlineErrorMessage = message

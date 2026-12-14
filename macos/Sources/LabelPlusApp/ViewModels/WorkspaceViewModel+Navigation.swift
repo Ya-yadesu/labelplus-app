@@ -99,23 +99,36 @@ extension WorkspaceViewModel {
         return true
     }
 
-    func selectPage(_ index: Int) {
-        selectPage(index, preferredLabelIndex: nil)
+    private enum PageLabelSelection {
+        case firstActive
+        case exact(Int)
+        case none
     }
 
-    private func selectPage(_ index: Int, preferredLabelIndex: Int?) {
+    func selectPage(_ index: Int) {
+        selectPage(index, selection: .firstActive)
+    }
+
+    private func selectPage(_ index: Int, selection: PageLabelSelection) {
         guard index >= 0, index < snapshot.pages.count else { return }
         let changedPage = (selectedPageIndex != index)
         resetTranslationCoalescing()
         selectedDeletedReferenceEntry = nil
         selectedPageIndex = index
-        let pageLabels = snapshot.pages[index].labels
-        if let preferred = preferredLabelIndex, preferred >= 0, preferred < pageLabels.count {
-            selectedLabelIndex = preferred
-        } else {
-            selectedLabelIndex = pageLabels.isEmpty ? nil : 0
+        let page = snapshot.pages[index]
+        switch selection {
+        case .firstActive:
+            selectedLabelIndex = ProofreadTableBuilder.activeLabelIndices(in: page).first
+        case .exact(let preferred):
+            if preferred >= 0, preferred < page.labels.count, !page.labels[preferred].isDeleted {
+                selectedLabelIndex = preferred
+            } else {
+                selectedLabelIndex = ProofreadTableBuilder.activeLabelIndices(in: page).first
+            }
+        case .none:
+            selectedLabelIndex = nil
         }
-        if let label = currentLabel {
+        if let label = currentLabel, !label.isDeleted {
             activeCategoryIndex = label.categoryIndex
         }
         refreshCachedCurrentImageURL()
@@ -259,7 +272,7 @@ extension WorkspaceViewModel {
             let current = selectedPageIndex ?? 0
             let target = (current - 1 + snapshot.pages.count) % snapshot.pages.count
             let prevActive = ProofreadTableBuilder.activeLabelIndices(in: snapshot.pages[target]).last
-            selectPage(target, preferredLabelIndex: prevActive)
+            selectPage(target, selection: prevActive.map(PageLabelSelection.exact) ?? .none)
         } else if let lastActive = activeIndices.last {
             selectedDeletedReferenceEntry = nil
             selectedLabelIndex = lastActive
@@ -289,7 +302,7 @@ extension WorkspaceViewModel {
         if crossPage {
             guard let current = selectedPageIndex, current + 1 < snapshot.pages.count else { return }
             let nextActive = ProofreadTableBuilder.activeLabelIndices(in: snapshot.pages[current + 1]).first
-            selectPage(current + 1, preferredLabelIndex: nextActive)
+            selectPage(current + 1, selection: nextActive.map(PageLabelSelection.exact) ?? .none)
         } else if let firstActive = activeIndices.first {
             selectedDeletedReferenceEntry = nil
             selectedLabelIndex = firstActive

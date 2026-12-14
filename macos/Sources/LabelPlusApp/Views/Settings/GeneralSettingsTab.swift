@@ -4,6 +4,15 @@ import SwiftUI
 struct GeneralSettingsTab: View {
     @ObservedObject var settingsStore: AppSettingsStore
     @ObservedObject var viewModel: WorkspaceViewModel
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var previewCanvasDimOpacity: Double {
+        AppSettingsStore.effectiveCanvasDimOpacity(
+            isDarkMode: colorScheme == .dark,
+            isEnabled: settingsStore.darkModeCanvasDimEnabled,
+            intensity: settingsStore.darkModeCanvasDimOpacity
+        )
+    }
 
     var body: some View {
         Form {
@@ -57,10 +66,41 @@ struct GeneralSettingsTab: View {
                         .font(.subheadline.weight(.medium))
                     UIThemePickerView(
                         selectedTheme: $settingsStore.uiTheme,
-                        language: settingsStore.appLanguage
+                        language: settingsStore.appLanguage,
+                        canvasDimOpacity: previewCanvasDimOpacity
                     )
                 }
                 .padding(.vertical, 2)
+
+                Toggle(
+                    settingsStore.t("settings.general.canvas_dim_enabled"),
+                    isOn: $settingsStore.darkModeCanvasDimEnabled
+                )
+
+                HStack(spacing: 12) {
+                    Text(settingsStore.t("settings.general.canvas_dim_opacity"))
+                        .foregroundStyle(settingsStore.darkModeCanvasDimEnabled ? .primary : .secondary)
+                    Slider(
+                        value: $settingsStore.darkModeCanvasDimOpacity,
+                        in: AppSettingsStore.darkModeCanvasDimOpacityRange,
+                        step: 0.01
+                    )
+                    .frame(width: 200)
+                    .disabled(!settingsStore.darkModeCanvasDimEnabled)
+                    Text("\(Int(round(settingsStore.darkModeCanvasDimOpacity * 100)))%")
+                        .font(.body.monospacedDigit())
+                        .foregroundStyle(settingsStore.darkModeCanvasDimEnabled ? .primary : .secondary)
+                        .frame(width: 48, alignment: .trailing)
+                    Button(settingsStore.t("settings.general.reset")) {
+                        settingsStore.darkModeCanvasDimOpacity = AppSettingsStore.defaultDarkModeCanvasDimOpacity
+                    }
+                    .controlSize(.small)
+                    .disabled(!settingsStore.darkModeCanvasDimEnabled)
+                }
+
+                Text(settingsStore.t("settings.general.canvas_dim_hint"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
 
                 HStack(spacing: 12) {
                     Text(settingsStore.t("settings.general.font_size"))
@@ -92,6 +132,7 @@ struct GeneralSettingsTab: View {
 struct UIThemePickerView: View {
     @Binding var selectedTheme: AppUITheme
     let language: AppLanguage
+    var canvasDimOpacity: Double = 0.0
     @Environment(\.colorScheme) private var colorScheme
     @State private var hoveredTheme: AppUITheme?
 
@@ -131,6 +172,10 @@ struct UIThemePickerView: View {
                                     RoundedRectangle(cornerRadius: 2)
                                         .fill(Color.white)
                                         .frame(width: 24, height: 30)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 2)
+                                                .fill(Color.black.opacity(canvasDimOpacity))
+                                        )
                                         .overlay(
                                             Circle()
                                                 .fill(Color.red.opacity(0.85))

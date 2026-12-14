@@ -26,6 +26,7 @@ struct CanvasVisualLayer: View {
     let colorOpacity: Double
     let textOpaque: Bool
     let showSelectedStroke: Bool
+    let darkModeCanvasDimOpacity: Double
 
     private var diffStatusByCandidateIndex: [UInt32: LabelDiffStatus] {
         guard showReviewOverlays, let pageDiff else { return [:] }
@@ -68,6 +69,13 @@ struct CanvasVisualLayer: View {
                             Image(nsImage: cachedImage.image)
                                 .resizable()
                                 .frame(width: metrics.scaledSize.width, height: metrics.scaledSize.height)
+                        }
+
+                        if darkModeCanvasDimOpacity > 0 {
+                            Rectangle()
+                                .fill(Color.black.opacity(darkModeCanvasDimOpacity))
+                                .frame(width: metrics.scaledSize.width, height: metrics.scaledSize.height)
+                                .allowsHitTesting(false)
                         }
                     } else {
                         RoundedRectangle(cornerRadius: 4)

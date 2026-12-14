@@ -48,9 +48,45 @@ extension WorkspaceViewModel {
 
     func openDocumentPanel() {
         guard confirmDiscardUnsavedChanges(actionDescription: "打开其他翻译文件") else { return }
-        if let url = WorkspaceDialogService.chooseOpenFile(title: "打开翻译文件（.txt / .json）") {
-            openFile(url: url, skipUnsavedCheck: true, promptForBackup: true)
+        let urls = WorkspaceDialogService.chooseOpenFiles(
+            title: "打开翻译文件（支持多选合并多个 .txt / .json）",
+            allowedContentTypes: [.plainText, .json],
+            initialDirectory: currentFileURL?.deletingLastPathComponent() ?? imagesDirectoryURL,
+            allowsMultipleSelection: true
+        )
+        guard !urls.isEmpty else { return }
+        if urls.count == 1 {
+            openFile(url: urls[0], skipUnsavedCheck: true, promptForBackup: true)
+        } else {
+            presentMultiTranslationMerge(
+                initialDirectory: urls[0].deletingLastPathComponent(),
+                initialFiles: urls
+            )
         }
+    }
+
+    func openMultipleTranslationFilesPanel() {
+        guard confirmDiscardUnsavedChanges(actionDescription: "打开并合并多个翻译文件") else { return }
+        let initialDir = WorkspaceDialogService.chooseDirectory(
+            title: "选择项目图片目录（第一步）",
+            prompt: "选择图片目录",
+            initialDirectory: imagesDirectoryURL ?? currentFileURL?.deletingLastPathComponent()
+        )
+        guard let initialDir else { return }
+        let files = WorkspaceDialogService.chooseOpenFiles(
+            title: "选择多个翻译文件（第二步，可多选 .txt / .json）",
+            prompt: "加载翻译文件",
+            allowedContentTypes: [.plainText, .json],
+            initialDirectory: initialDir,
+            allowsMultipleSelection: true
+        )
+        presentMultiTranslationMerge(initialDirectory: initialDir, initialFiles: files)
+    }
+
+    func presentMultiTranslationMerge(initialDirectory: URL?, initialFiles: [URL]) {
+        multiMergeInitialDirectory = initialDirectory
+        multiMergeInitialFiles = initialFiles
+        isShowingMultiMergeSheet = true
     }
 
     func openRecentFile(_ entry: RecentFileEntry) {
@@ -71,19 +107,56 @@ extension WorkspaceViewModel {
         }
         persistCurrentFileProgress()
         do {
-            var loaded = try DocumentSession.fromAnyFile(path: url.path)
-            if loaded.sessionKind() == .proofread, !validateProjectName(url) { return }
+            let isV2Project = isProofreadProjectFile(path: url.path)
+            var loaded: DocumentSession
+            var companionLPURL: URL?
+            if isV2Project {
+                guard validateProjectName(url) else { return }
+                let resolvedLP = settingsStore.resolvedProofreadCompanionLP(for: url)
+                companionLPURL = resolvedLP
+                loaded = try DocumentSession.fromProofreadFileWithLpPath(
+                    path: url.path,
+                    lpPath: resolvedLP.path
+                )
+            } else {
+                loaded = try DocumentSession.fromAnyFile(path: url.path)
+            }
             let originalFormat = loaded.snapshot().sourceFormat
-            if originalFormat == .lpText {
+            if originalFormat == .lpText && !isV2Project {
                 loaded.applyPresetColors(presets: settingsStore.engineColorMatchingPresets)
             }
 
             var recoveredFromBackupName: String?
-            if loaded.sessionKind() != .proofread && promptForBackup && settingsStore.autoCheckBackup,
-               let newerBackup = BackupManager.findNewerDifferentBackup(
-                   for: url,
-                   currentSnapshot: loaded.snapshot()
-               ) {
+            if isV2Project {
+                if promptForBackup && settingsStore.autoCheckBackup,
+                   let newerPair = BackupManager.findNewerDifferentProofreadBackup(
+                       for: url,
+                       currentSnapshot: loaded.snapshot()
+                   ) {
+                    let pairHint = newerPair.lpURL != nil
+                        ? "检测到成对的较新校对备份（工程 JSON + 配套 LP，时间：\(newerPair.timestampName)），内容与当前工程存在差异。"
+                        : "检测到较新的校对工程备份（\(newerPair.jsonURL.lastPathComponent)，缺少配套 LP 备份，恢复后将自动从 JSON 重建压平 LP）。"
+                    if WorkspaceDialogService.confirmBinary(
+                        title: "检测到更新的校对工程备份",
+                        message: "\(pairHint)是否按对恢复？（恢复后工程标记为未保存，按 ⌘S 将同时写回工程与校对稿）",
+                        primaryTitle: "从备份恢复",
+                        secondaryTitle: "打开原工程"
+                    ) {
+                        let backupSession = try DocumentSession.fromProofreadFile(path: newerPair.jsonURL.path)
+                        let lpTarget = companionLPURL ?? settingsStore.resolvedProofreadCompanionLP(for: url)
+                        try backupSession.markProofreadRecovered(
+                            projectPath: url.path,
+                            lpPath: lpTarget.path
+                        )
+                        loaded = backupSession
+                        recoveredFromBackupName = newerPair.timestampName
+                    }
+                }
+            } else if promptForBackup && settingsStore.autoCheckBackup,
+                      let newerBackup = BackupManager.findNewerDifferentBackup(
+                          for: url,
+                          currentSnapshot: loaded.snapshot()
+                      ) {
                 if WorkspaceDialogService.confirmBinary(
                     title: "检测到更新的自动备份",
                     message: "备份文件「\(newerBackup.lastPathComponent)」比当前翻译文件更新且内容存在差异，是否加载该备份内容？（加载后文档标记为未保存，按 ⌘S 将按原文件格式保存覆盖）",
@@ -105,18 +178,20 @@ extension WorkspaceViewModel {
                 activateV2ProofreadReviewMode()
             }
 
-            // Restore prior page & label progress if still valid
+            // Restore prior page & label progress if still valid (never auto-selecting a soft-deleted slot)
             if let savedProgress,
                savedProgress.pageIndex >= 0,
                savedProgress.pageIndex < snapshot.pages.count {
                 selectedPageIndex = savedProgress.pageIndex
-                let labelsCount = snapshot.pages[savedProgress.pageIndex].labels.count
-                if savedProgress.labelIndex >= 0 && savedProgress.labelIndex < labelsCount {
+                let targetPage = snapshot.pages[savedProgress.pageIndex]
+                if savedProgress.labelIndex >= 0,
+                   savedProgress.labelIndex < targetPage.labels.count,
+                   !targetPage.labels[savedProgress.labelIndex].isDeleted {
                     selectedLabelIndex = savedProgress.labelIndex
                 } else {
-                    selectedLabelIndex = labelsCount > 0 ? 0 : nil
+                    selectedLabelIndex = ProofreadTableBuilder.activeLabelIndices(in: targetPage).first
                 }
-                if let label = currentLabel {
+                if let label = currentLabel, !label.isDeleted {
                     activeCategoryIndex = label.categoryIndex
                 }
             }
@@ -130,9 +205,14 @@ extension WorkspaceViewModel {
             applyPageSwitchScaleStrategy()
             requestAutoCenterOnCurrentLabel(animated: false)
             if let backupName = recoveredFromBackupName {
-                statusMessage = "已从备份 \(backupName) 恢复（确认后请按 ⌘S 保存）"
+                statusMessage = isProofreadSession
+                    ? "已从校对备份 \(backupName) 恢复（未保存，按 ⌘S 将写回工程与重建校对 LP）"
+                    : "已从备份 \(backupName) 恢复（确认后请按 ⌘S 保存）"
             } else {
                 statusMessage = "已打开 \(url.lastPathComponent)（\(formatName(snapshot.sourceFormat))）"
+                if isProofreadSession {
+                    reconcileCompanionLPIfNeeded()
+                }
             }
         } catch {
             reportError(error)
@@ -142,8 +222,9 @@ extension WorkspaceViewModel {
 
     private func validateProjectName(_ url: URL) -> Bool {
         let suffix = ".proofread.json"
-        guard url.lastPathComponent.hasSuffix(suffix), url.lastPathComponent.count > suffix.count else {
-            lastErrorMessage = "请先将工程重命名为「名称.proofread.json」，保存时会同时写入同目录的「名称.txt」。"
+        let lowerName = url.lastPathComponent.lowercased()
+        guard lowerName.hasSuffix(suffix), lowerName.count > suffix.count else {
+            lastErrorMessage = "请先将校对工程命名为「名称.proofread.json」，以免与普通 JSON 或原翻译稿混淆。"
             return false
         }
         return true
@@ -151,24 +232,68 @@ extension WorkspaceViewModel {
 
     /// Opens a v2 proofread project (.proofread.json) as the workspace document.
     @discardableResult
-    func openProofreadProject(url: URL) -> Bool {
+    func openProofreadProject(
+        url: URL,
+        skipUnsavedCheck: Bool = false,
+        promptForBackup: Bool = true
+    ) -> Bool {
         guard validateProjectName(url) else { return false }
-        guard confirmDiscardUnsavedChanges(
-            actionDescription: "打开校对工程「" + url.lastPathComponent + "」"
-        ) else {
-            return false
+        if !skipUnsavedCheck {
+            guard confirmDiscardUnsavedChanges(
+                actionDescription: "打开校对工程「" + url.lastPathComponent + "」"
+            ) else {
+                return false
+            }
         }
         persistCurrentFileProgress()
         do {
-            let loaded = try DocumentSession.fromProofreadFile(path: url.path)
+            let companionLP = settingsStore.resolvedProofreadCompanionLP(for: url)
+            var loaded = try DocumentSession.fromProofreadFileWithLpPath(
+                path: url.path,
+                lpPath: companionLP.path
+            )
+            var recoveredFromBackupName: String?
+            if promptForBackup && settingsStore.autoCheckBackup,
+               let newerPair = BackupManager.findNewerDifferentProofreadBackup(
+                   for: url,
+                   currentSnapshot: loaded.snapshot()
+               ) {
+                let pairHint = newerPair.lpURL != nil
+                    ? "检测到成对的较新校对备份（\(newerPair.timestampName)），是否按对恢复？"
+                    : "检测到较新的校对工程 JSON 备份（\(newerPair.timestampName)，将自动重建压平 LP），是否恢复？"
+                if WorkspaceDialogService.confirmBinary(
+                    title: "检测到更新的校对工程备份",
+                    message: pairHint,
+                    primaryTitle: "从备份恢复",
+                    secondaryTitle: "打开原工程"
+                ) {
+                    let backupSession = try DocumentSession.fromProofreadFile(path: newerPair.jsonURL.path)
+                    try backupSession.markProofreadRecovered(
+                        projectPath: url.path,
+                        lpPath: companionLP.path
+                    )
+                    loaded = backupSession
+                    recoveredFromBackupName = newerPair.timestampName
+                }
+            }
             replaceSession(loaded, fileURL: url)
             imagesDirectoryURL = url.deletingLastPathComponent()
             hudState.elapsedSeconds = 0
             hudState.lastBackupDate = nil
-            fetchAndApplySnapshot()
             activateV2ProofreadReviewMode()
-            settingsStore.recordRecentFile(url: url, pageIndex: 0, labelIndex: -1)
-            statusMessage = "已打开校对工程「" + url.lastPathComponent + "」"
+            settingsStore.recordRecentFile(
+                url: url,
+                pageIndex: selectedPageIndex ?? 0,
+                labelIndex: selectedLabelIndex ?? -1
+            )
+            applyPageSwitchScaleStrategy()
+            requestAutoCenterOnCurrentLabel(animated: false)
+            if let backupName = recoveredFromBackupName {
+                statusMessage = "已从校对备份 \(backupName) 恢复（未保存，按 ⌘S 将写回工程与重建校对 LP）"
+            } else {
+                statusMessage = "已打开校对工程「" + url.lastPathComponent + "」"
+                reconcileCompanionLPIfNeeded()
+            }
             return true
         } catch {
             reportError(error)
@@ -177,20 +302,30 @@ extension WorkspaceViewModel {
     }
 
     /// Creates a v2 proofread project from LP text and opens it.
+    /// `projectURL` may differ from `proofreadURL`'s stem to support custom proofread filenames.
     @discardableResult
     func createProofreadProject(
-        lpText: String, proofreadURL: URL, referenceURL: URL?,
+        lpText: String,
+        proofreadURL: URL,
+        projectURL customProjectURL: URL? = nil,
+        referenceURL: URL?,
         confirmSwitch: (() -> Bool)? = nil
     ) -> Bool {
         lastErrorMessage = nil
         let destination = proofreadURL.standardizedFileURL.resolvingSymlinksInPath()
-        guard proofreadURL.pathExtension == "txt",
+        guard proofreadURL.pathExtension.lowercased() == "txt",
               destination != referenceURL?.standardizedFileURL.resolvingSymlinksInPath(),
               destination != currentFileURL?.standardizedFileURL.resolvingSymlinksInPath() else {
             lastErrorMessage = "请为校对稿选择新的 .txt 文件，不能覆盖原翻译稿或当前文档。"
             return false
         }
-        let projectURL = proofreadURL.deletingPathExtension().appendingPathExtension("proofread.json")
+        let projectURL = customProjectURL
+            ?? proofreadURL.deletingPathExtension().appendingPathExtension("proofread.json")
+        guard projectURL.pathExtension.lowercased() == "json",
+              projectURL.standardizedFileURL.resolvingSymlinksInPath() != destination else {
+            lastErrorMessage = "工程文件路径必须为有效的 .proofread.json 文件。"
+            return false
+        }
         if let existing = [proofreadURL, projectURL].first(where: { FileManager.default.fileExists(atPath: $0.path) }) {
             lastErrorMessage = "「\(existing.lastPathComponent)」已存在，请选择新名称或打开已有工程。"
             return false
@@ -201,20 +336,32 @@ extension WorkspaceViewModel {
         }
         persistCurrentFileProgress()
         do {
-            let loaded = try DocumentSession.createProofreadFromLpText(
+            let loaded = try DocumentSession.createProofreadFromLpTextWithPaths(
                 lp: lpText,
+                projectPath: projectURL.path,
                 proofreadPath: proofreadURL.path,
                 presets: settingsStore.engineColorMatchingPresets,
                 overwrite: false
             )
+            settingsStore.recordProofreadCompanionLP(projectURL: projectURL, lpURL: proofreadURL)
             hudState.elapsedSeconds = 0
             hudState.lastBackupDate = nil
             replaceSession(loaded, fileURL: projectURL)
             imagesDirectoryURL = proofreadURL.deletingLastPathComponent()
-            fetchAndApplySnapshot()
             activateV2ProofreadReviewMode()
-            settingsStore.recordRecentFile(url: projectURL, pageIndex: 0, labelIndex: -1)
-            statusMessage = "已创建校对工程「" + projectURL.lastPathComponent + "」"
+            settingsStore.recordRecentFile(
+                url: projectURL,
+                pageIndex: selectedPageIndex ?? 0,
+                labelIndex: selectedLabelIndex ?? -1
+            )
+            applyPageSwitchScaleStrategy()
+            requestAutoCenterOnCurrentLabel(animated: false)
+            if proofreadURL.deletingPathExtension().lastPathComponent
+                != AppSettingsStore.defaultProofreadCompanionLP(for: projectURL).deletingPathExtension().lastPathComponent {
+                statusMessage = "已创建校对工程「\(projectURL.lastPathComponent)」↔「\(proofreadURL.lastPathComponent)」"
+            } else {
+                statusMessage = "已创建校对工程「\(projectURL.lastPathComponent)」"
+            }
             return true
         } catch {
             reportError(error)
@@ -227,13 +374,77 @@ extension WorkspaceViewModel {
         session.exportLpText()
     }
 
+    var currentProofreadCompanionLPURL: URL? {
+        guard isProofreadSession else { return nil }
+        if let path = session.proofreadCompanionLpPath(), !path.isEmpty {
+            return URL(fileURLWithPath: path)
+        }
+        guard let projectURL = currentFileURL else { return nil }
+        return settingsStore.resolvedProofreadCompanionLP(for: projectURL)
+    }
+
+    @discardableResult
+    func retargetProofreadCompanionLP(to newLPURL: URL) -> Bool {
+        guard isProofreadSession, let projectURL = currentFileURL else { return false }
+        let normalized = newLPURL.standardizedFileURL.resolvingSymlinksInPath()
+        guard newLPURL.pathExtension.lowercased() == "txt",
+              normalized != projectURL.standardizedFileURL.resolvingSymlinksInPath(),
+              normalized != referenceTranslationURL?.standardizedFileURL.resolvingSymlinksInPath() else {
+            lastErrorMessage = "请选择独立的 .txt 校对稿路径，不能覆盖原翻译稿或工程文件。"
+            return false
+        }
+        do {
+            try session.setProofreadCompanionLpPath(lpPath: newLPURL.path)
+            settingsStore.recordProofreadCompanionLP(projectURL: projectURL, lpURL: newLPURL)
+            statusMessage = "已将配套校对稿路径更改为「\(newLPURL.lastPathComponent)」（按 ⌘S 立即写入）"
+            return true
+        } catch {
+            reportError(error)
+            return false
+        }
+    }
+
+    func presentRetargetProofreadCompanionLPPanel() {
+        guard isProofreadSession, let projectURL = currentFileURL else { return }
+        let currentLP = currentProofreadCompanionLPURL ?? AppSettingsStore.defaultProofreadCompanionLP(for: projectURL)
+        let defaultName: String
+        if settingsStore.useExportNameTemplate {
+            let base = ExportTemplateFormatter.resolveBaseName(
+                useTemplate: true,
+                template: settingsStore.exportNameTemplate,
+                currentFileURL: currentLP,
+                imagesDirectoryURL: imagesDirectoryURL
+            )
+            defaultName = "\(base).txt"
+        } else {
+            defaultName = currentLP.lastPathComponent
+        }
+        guard let picked = WorkspaceDialogService.chooseSaveFile(
+            title: "设置校对工程配套输出文件名（.txt）",
+            prompt: "设为配套校对稿",
+            defaultName: defaultName,
+            initialDirectory: currentLP.deletingLastPathComponent(),
+            allowedContentTypes: [.plainText],
+            message: "按 ⌘S 保存校对工程时，将自动同步写入此自定义 .txt 校对稿路径。"
+        ) else { return }
+        if retargetProofreadCompanionLP(to: picked) {
+            _ = saveProofreadDocument()
+        }
+    }
+
     @discardableResult
     func saveProofreadDocument() -> Bool {
         do {
             try session.saveProofread()
             resetTranslationCoalescing()
             fetchAndApplySnapshot()
-            statusMessage = "已保存校对工程「" + (currentFileURL?.lastPathComponent ?? "") + "」"
+            if let projectURL = currentFileURL,
+               let companionLP = currentProofreadCompanionLPURL,
+               companionLP.standardizedFileURL != AppSettingsStore.defaultProofreadCompanionLP(for: projectURL).standardizedFileURL {
+                statusMessage = "已保存校对工程「\(projectURL.lastPathComponent)」及配套「\(companionLP.lastPathComponent)」"
+            } else {
+                statusMessage = "已保存校对工程「" + (currentFileURL?.lastPathComponent ?? "") + "」"
+            }
             return true
         } catch {
             fetchAndApplySnapshot(force: true)
@@ -266,6 +477,27 @@ extension WorkspaceViewModel {
 
     func loadBackupFile(at bakURL: URL, targetFormat: DocumentFormat? = nil) {
         do {
+            if BackupManager.isProofreadBackupURL(bakURL) || isProofreadProjectFile(path: bakURL.path) {
+                let loaded = try DocumentSession.fromProofreadFile(path: bakURL.path)
+                let projectDir = BackupManager.inferredProjectDirectory(forBackupURL: bakURL)
+                let inferredName = BackupManager.inferredSourceFilename(forBackupURL: bakURL)
+                    ?? "恢复校对工程.proofread.json"
+                let targetProjectURL = projectDir.appendingPathComponent(inferredName)
+                let targetLPURL = settingsStore.resolvedProofreadCompanionLP(for: targetProjectURL)
+                try loaded.markProofreadRecovered(
+                    projectPath: targetProjectURL.path,
+                    lpPath: targetLPURL.path
+                )
+                replaceSession(loaded, fileURL: targetProjectURL)
+                imagesDirectoryURL = projectDir
+                hudState.elapsedSeconds = 0
+                hudState.lastBackupDate = nil
+                activateV2ProofreadReviewMode()
+                applyPageSwitchScaleStrategy()
+                statusMessage = "已从校对备份 \(bakURL.lastPathComponent) 恢复（未保存，按 ⌘S 将写回工程与重建压平 LP）"
+                return
+            }
+
             let loaded = try DocumentSession.fromFile(path: bakURL.path)
             let inferredFormat = targetFormat ?? BackupManager.inferredSourceFormat(
                 forBackupURL: bakURL,
@@ -289,8 +521,17 @@ extension WorkspaceViewModel {
 
     @discardableResult
     func performBackupNow(force: Bool = false) -> URL? {
-        guard !isProofreadSession, force || settingsStore.autoCheckBackup else { return nil }
+        guard force || settingsStore.autoCheckBackup else { return nil }
         guard let url = currentFileURL, snapshot.isDirty else { return nil }
+        if isProofreadSession {
+            do {
+                let pair = try BackupManager.createProofreadBackupPair(session: session, for: url)
+                hudState.lastBackupDate = Date()
+                return pair.jsonURL
+            } catch {
+                return nil
+            }
+        }
         // Never back up the read-only translation reference while in proofread / pseudo-translation mode
         if reviewMode.isInProofreadSession,
            let refURL = referenceTranslationURL,
@@ -348,12 +589,20 @@ extension WorkspaceViewModel {
         if !useExportTemplate, currentFileURL == nil, let recovered = recoveredSuggestedBaseName, !recovered.isEmpty {
             baseName = recovered
         } else {
-            baseName = ExportTemplateFormatter.resolveBaseName(
+            let sourceForTemplate = isProofreadSession
+                ? (currentProofreadCompanionLPURL ?? currentFileURL)
+                : currentFileURL
+            let resolved = ExportTemplateFormatter.resolveBaseName(
                 useTemplate: useExportTemplate && settingsStore.useExportNameTemplate,
                 template: settingsStore.exportNameTemplate,
-                currentFileURL: currentFileURL,
+                currentFileURL: sourceForTemplate,
                 imagesDirectoryURL: imagesDirectoryURL
             )
+            if isProofreadSession && !(useExportTemplate && settingsStore.useExportNameTemplate) {
+                baseName = "\(resolved)_导出"
+            } else {
+                baseName = resolved
+            }
         }
         if let url = WorkspaceDialogService.chooseSaveFile(
             title: useExportTemplate ? "导出为 \(formatName(format))" : "保存为 \(formatName(format))",
@@ -370,20 +619,23 @@ extension WorkspaceViewModel {
 
     /// Export is a copy: it must not change the paired files, identity or undo checkpoint.
     @discardableResult
-    func exportProofreadLP(to url: URL) -> Bool {
+    func exportProofreadLP(to url: URL, allowOverwrite: Bool = false) -> Bool {
         guard isProofreadSession, let project = currentFileURL else { return false }
-        let pairedLP = project.deletingPathExtension().deletingPathExtension().appendingPathExtension("txt")
-        guard url.pathExtension == "txt",
-              url.resolvingSymlinksInPath().standardizedFileURL != pairedLP.resolvingSymlinksInPath().standardizedFileURL else {
+        let pairedLP = currentProofreadCompanionLPURL
+            ?? AppSettingsStore.defaultProofreadCompanionLP(for: project)
+        let normalizedTarget = url.resolvingSymlinksInPath().standardizedFileURL
+        guard url.pathExtension.lowercased() == "txt",
+              normalizedTarget != pairedLP.resolvingSymlinksInPath().standardizedFileURL,
+              normalizedTarget != referenceTranslationURL?.resolvingSymlinksInPath().standardizedFileURL else {
             lastErrorMessage = "请选择独立的 .txt 副本，工程配套文件请使用 ⌘S 保存。"
             return false
         }
-        guard !FileManager.default.fileExists(atPath: url.path) else {
+        if !allowOverwrite && FileManager.default.fileExists(atPath: url.path) {
             lastErrorMessage = "为防止覆盖原翻译稿，请为 LP 副本选择新文件名。"
             return false
         }
         do {
-            try session.exportProofreadLpCopy(path: url.path)
+            try session.exportProofreadLpCopyWithOverwrite(path: url.path, overwrite: allowOverwrite)
             statusMessage = "已导出校对稿：\(url.lastPathComponent)"
             return true
         } catch {

@@ -274,4 +274,62 @@ final class AppSettingsPhase1Tests: XCTestCase {
         XCTAssertEqual(seq.receiveDigit(1, maxGroupCount: 12, now: t0.addingTimeInterval(6.3)), 1)
         XCTAssertEqual(seq.receiveDigit(2, maxGroupCount: 12, now: t0.addingTimeInterval(6.4)), 12)
     }
+
+    @MainActor
+    func testDarkModeCanvasDimSettingsPersistenceAndEffectiveOpacity() throws {
+        let suiteName = "com.labelplus.dimtests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = AppSettingsStore(userDefaults: defaults, storageKey: "dim_settings", persistDebounceInterval: 0)
+        XCTAssertTrue(store.darkModeCanvasDimEnabled)
+        XCTAssertEqual(
+            store.darkModeCanvasDimOpacity,
+            AppSettingsStore.defaultDarkModeCanvasDimOpacity,
+            accuracy: 0.0001
+        )
+
+        // Effective opacity is strictly 0 in Light Mode or when disabled
+        XCTAssertEqual(
+            AppSettingsStore.effectiveCanvasDimOpacity(isDarkMode: false, isEnabled: true, intensity: 0.25),
+            0.0,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            AppSettingsStore.effectiveCanvasDimOpacity(isDarkMode: true, isEnabled: false, intensity: 0.25),
+            0.0,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            AppSettingsStore.effectiveCanvasDimOpacity(isDarkMode: true, isEnabled: true, intensity: 0.25),
+            0.25,
+            accuracy: 0.0001
+        )
+        // Clamps out-of-range intensity values safely
+        XCTAssertEqual(
+            AppSettingsStore.effectiveCanvasDimOpacity(isDarkMode: true, isEnabled: true, intensity: 0.0),
+            AppSettingsStore.darkModeCanvasDimOpacityRange.lowerBound,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            AppSettingsStore.effectiveCanvasDimOpacity(isDarkMode: true, isEnabled: true, intensity: 0.95),
+            AppSettingsStore.darkModeCanvasDimOpacityRange.upperBound,
+            accuracy: 0.0001
+        )
+
+        // Mutating out-of-range opacity clamps immediately and persists cleanly
+        store.darkModeCanvasDimOpacity = 0.80
+        XCTAssertEqual(
+            store.darkModeCanvasDimOpacity,
+            AppSettingsStore.darkModeCanvasDimOpacityRange.upperBound,
+            accuracy: 0.0001
+        )
+        store.darkModeCanvasDimOpacity = 0.28
+        store.darkModeCanvasDimEnabled = false
+        store.flushPendingPersistence()
+
+        let reloaded = AppSettingsStore(userDefaults: defaults, storageKey: "dim_settings", persistDebounceInterval: 0)
+        XCTAssertFalse(reloaded.darkModeCanvasDimEnabled)
+        XCTAssertEqual(reloaded.darkModeCanvasDimOpacity, 0.28, accuracy: 0.0001)
+    }
 }

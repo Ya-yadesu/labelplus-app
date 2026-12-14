@@ -73,7 +73,7 @@ struct WorkspaceCapabilities: Equatable {
             canEditCategories: !isProofreadProject,
             canDeleteCategory: !isProofreadProject && viewModel.snapshot.categories.count > 1,
             canRemovePage: !isProofreadProject && hasCurrentPage,
-            canAutoBackup: !isProofreadProject,
+            canAutoBackup: true,
             canRunBatchReplaceAll: !isProofreadProject,
             canRunBatchFormatFix: !isProofreadProject,
             canConvertScript: !isProofreadProject && !viewModel.isConvertingScript && hasPages,

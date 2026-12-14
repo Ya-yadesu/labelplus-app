@@ -5,11 +5,15 @@ import SwiftUI
 extension LabelTreePanelView {
     // MARK: - Unified Two-Column Proofread Table ("翻译 | 校对")
 
+    private var activeProofreadSplitRatio: Double {
+        liveProofreadSplitRatio ?? proofreadSplitRatio
+    }
+
     private func computeProofreadColumnWidths(totalWidth: CGFloat) -> (left: CGFloat, right: CGFloat) {
         let dividerWidth: CGFloat = 1
         let usable = max(totalWidth - dividerWidth, 140)
         let minCol = min(84, usable * 0.30)
-        let clampedRatio = CGFloat(min(max(proofreadSplitRatio, 0.22), 0.78))
+        let clampedRatio = CGFloat(min(max(activeProofreadSplitRatio, 0.22), 0.78))
         let left = min(max(usable * clampedRatio, minCol), usable - minCol)
         let right = max(usable - left, minCol)
         return (left, right)
@@ -21,95 +25,98 @@ extension LabelTreePanelView {
             let totalWidth = max(geo.size.width, 180)
             let cols = computeProofreadColumnWidths(totalWidth: totalWidth)
 
-            VStack(spacing: 0) {
-                // Sticky column headers: [翻译] | [校对]
-                HStack(spacing: 0) {
-                    HStack(spacing: 4) {
-                        Text(settingsStore.t("panel.review.col_translation"))
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                        Spacer(minLength: 0)
+            ZStack(alignment: .topLeading) {
+                VStack(spacing: 0) {
+                    // Sticky column headers: [翻译] | [校对]
+                    HStack(spacing: 0) {
+                        HStack(spacing: 4) {
+                            Text(settingsStore.t("panel.review.col_translation"))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 8)
+                        .frame(width: cols.left, height: 24, alignment: .leading)
+
+                        staticProofreadColumnHairline(palette: p)
+
+                        HStack(spacing: 4) {
+                            Text(settingsStore.t("panel.review.col_proofread"))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 8)
+                        .frame(width: cols.right, height: 24, alignment: .leading)
                     }
-                    .padding(.horizontal, 8)
-                    .frame(width: cols.left, height: 24, alignment: .leading)
+                    .frame(height: 24)
+                    .background(p.subHeaderFill)
 
-                    proofreadColumnDivider(totalWidth: totalWidth, palette: p, isHeader: true)
+                    p.horizontalHairline
 
-                    HStack(spacing: 4) {
-                        Text(settingsStore.t("panel.review.col_proofread"))
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(width: cols.right, height: 24, alignment: .leading)
-                }
-                .frame(height: 24)
-                .background(p.subHeaderFill)
-
-                p.horizontalHairline
-
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            if rows.isEmpty {
-                                Text("当前筛选条件下无标号")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .frame(maxWidth: .infinity, alignment: .center)
-                                    .padding(.vertical, 24)
-                            } else if viewModel.viewMode == .index {
-                                ForEach(rows) { row in
-                                    proofreadTableRowView(
-                                        row: row,
-                                        totalWidth: totalWidth,
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(spacing: 0) {
+                                if rows.isEmpty {
+                                    Text("当前筛选条件下无标号")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .frame(maxWidth: .infinity, alignment: .center)
+                                        .padding(.vertical, 24)
+                                } else if viewModel.viewMode == .index {
+                                    ForEach(rows) { row in
+                                        proofreadTableRowView(
+                                            row: row,
+                                            leftWidth: cols.left,
+                                            rightWidth: cols.right,
+                                            palette: p
+                                        )
+                                    }
+                                } else {
+                                    proofreadGroupTableContent(
+                                        rows: rows,
                                         leftWidth: cols.left,
                                         rightWidth: cols.right,
                                         palette: p
                                     )
                                 }
-                            } else {
-                                proofreadGroupTableContent(
-                                    rows: rows,
-                                    totalWidth: totalWidth,
-                                    leftWidth: cols.left,
-                                    rightWidth: cols.right,
-                                    palette: p
-                                )
                             }
                         }
-                    }
-                    .background(p.panelBackground)
-                    .onChange(of: viewModel.selectedLabelIndex) { newIdx in
-                        guard let newIdx else { return }
-                        let targetRow = rows.first { row in
-                            if row.proofreadRawIndex == newIdx { return true }
-                            if case .v2SoftDeleted(let rawIdx) = row.restoreAction, rawIdx == newIdx {
-                                return true
+                        .background(p.panelBackground)
+                        .onChange(of: viewModel.selectedLabelIndex) { newIdx in
+                            guard let newIdx else { return }
+                            let targetRow = rows.first { row in
+                                if row.proofreadRawIndex == newIdx { return true }
+                                if case .v2SoftDeleted(let rawIdx) = row.restoreAction, rawIdx == newIdx {
+                                    return true
+                                }
+                                return false
                             }
-                            return false
-                        }
-                        if let targetID = targetRow?.id {
-                            withAnimation(.easeOut(duration: 0.16)) {
-                                proxy.scrollTo(targetID, anchor: .center)
+                            if let targetID = targetRow?.id {
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    proxy.scrollTo(targetID, anchor: .center)
+                                }
                             }
                         }
-                    }
-                    .onChange(of: viewModel.selectedDeletedReferenceEntry) { deletedEntry in
-                        guard let deletedEntry else { return }
-                        let targetRow = rows.first { row in
-                            if case .legacyDeletedReference(let entry) = row.restoreAction {
-                                return entry.referenceIndex == deletedEntry.referenceIndex
+                        .onChange(of: viewModel.selectedDeletedReferenceEntry) { deletedEntry in
+                            guard let deletedEntry else { return }
+                            let targetRow = rows.first { row in
+                                if case .legacyDeletedReference(let entry) = row.restoreAction {
+                                    return entry.referenceIndex == deletedEntry.referenceIndex
+                                }
+                                return row.isDeleted && row.diffEntry?.referenceIndex == deletedEntry.referenceIndex
                             }
-                            return row.isDeleted && row.diffEntry?.referenceIndex == deletedEntry.referenceIndex
-                        }
-                        if let targetID = targetRow?.id {
-                            withAnimation(.easeOut(duration: 0.16)) {
-                                proxy.scrollTo(targetID, anchor: .center)
+                            if let targetID = targetRow?.id {
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    proxy.scrollTo(targetID, anchor: .center)
+                                }
                             }
                         }
                     }
                 }
+
+                // Single full-height column resize handle spanning header + rows (zero per-row AppKit views, zero hover flicker).
+                proofreadTableDividerHandle(totalWidth: totalWidth, leftWidth: cols.left, height: geo.size.height)
             }
             .coordinateSpace(name: Self.proofreadTableCoordinateSpace)
         }
@@ -119,7 +126,6 @@ extension LabelTreePanelView {
     @ViewBuilder
     private func proofreadGroupTableContent(
         rows: [ProofreadTableRow],
-        totalWidth: CGFloat,
         leftWidth: CGFloat,
         rightWidth: CGFloat,
         palette p: ThemePalette
@@ -191,7 +197,6 @@ extension LabelTreePanelView {
                         ForEach(matching) { row in
                             proofreadTableRowView(
                                 row: row,
-                                totalWidth: totalWidth,
                                 leftWidth: leftWidth,
                                 rightWidth: rightWidth,
                                 palette: p
@@ -203,60 +208,69 @@ extension LabelTreePanelView {
         }
     }
 
-    private func proofreadColumnDivider(
+    private func staticProofreadColumnHairline(palette p: ThemePalette) -> some View {
+        let isActive = isHoveringSplitDivider || isDraggingSplitDivider
+        return Rectangle()
+            .fill(isActive ? Color.accentColor.opacity(0.75) : p.hairline)
+            .frame(width: 1)
+            .frame(maxHeight: .infinity)
+    }
+
+    private func proofreadTableDividerHandle(
         totalWidth: CGFloat,
-        palette p: ThemePalette,
-        isHeader: Bool = false
+        leftWidth: CGFloat,
+        height: CGFloat
     ) -> some View {
+        let handleWidth: CGFloat = 10
         let isActive = isHoveringSplitDivider || isDraggingSplitDivider
         return ZStack {
-            Rectangle()
-                .fill(isActive ? Color.accentColor.opacity(0.75) : p.hairline)
-                .frame(width: isActive ? 1.5 : 1)
+            if isActive {
+                Rectangle()
+                    .fill(Color.accentColor.opacity(0.75))
+                    .frame(width: 1.5)
+            }
+            ColumnResizeCursorView()
         }
-        .frame(width: 1)
-        .frame(maxHeight: .infinity)
-        .overlay(
-            ZStack {
-                Color.clear
-                ColumnResizeCursorView()
+        .frame(width: handleWidth, height: max(height, 1))
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            isHoveringSplitDivider = hovering
+        }
+        .onTapGesture(count: 2) {
+            withAnimation(.easeOut(duration: 0.14)) {
+                liveProofreadSplitRatio = nil
+                proofreadSplitRatio = 0.45
             }
-            .frame(width: isHeader ? 12 : 9)
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .onHover { hovering in
-                isHoveringSplitDivider = hovering
-            }
-            .onTapGesture(count: 2) {
-                withAnimation(.easeOut(duration: 0.14)) {
-                    proofreadSplitRatio = 0.45
+        }
+        .gesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .named(Self.proofreadTableCoordinateSpace))
+                .onChanged { value in
+                    if dragStartSplitRatio == nil {
+                        dragStartSplitRatio = activeProofreadSplitRatio
+                        isDraggingSplitDivider = true
+                    }
+                    let base = dragStartSplitRatio ?? 0.45
+                    let usable = max(totalWidth - 1, 140)
+                    let deltaRatio = Double(value.translation.width / usable)
+                    // Update transient @State during drag to avoid 60fps UserDefaults writes.
+                    liveProofreadSplitRatio = min(max(base + deltaRatio, 0.22), 0.78)
                 }
-            }
-            .gesture(
-                DragGesture(minimumDistance: 1, coordinateSpace: .named(Self.proofreadTableCoordinateSpace))
-                    .onChanged { value in
-                        if dragStartSplitRatio == nil {
-                            dragStartSplitRatio = proofreadSplitRatio
-                            isDraggingSplitDivider = true
-                        }
-                        let base = dragStartSplitRatio ?? 0.45
-                        let usable = max(totalWidth - 1, 140)
-                        let deltaRatio = Double(value.translation.width / usable)
-                        proofreadSplitRatio = min(max(base + deltaRatio, 0.22), 0.78)
+                .onEnded { _ in
+                    if let committed = liveProofreadSplitRatio {
+                        proofreadSplitRatio = committed
                     }
-                    .onEnded { _ in
-                        isDraggingSplitDivider = false
-                        dragStartSplitRatio = nil
-                    }
-            )
-            .help(settingsStore.t("panel.review.col_divider_help"))
+                    liveProofreadSplitRatio = nil
+                    isDraggingSplitDivider = false
+                    dragStartSplitRatio = nil
+                }
         )
-        .zIndex(2)
+        .help(settingsStore.t("panel.review.col_divider_help"))
+        .offset(x: leftWidth + 0.5 - handleWidth * 0.5, y: 0)
+        .zIndex(5)
     }
 
     private func proofreadTableRowView(
         row: ProofreadTableRow,
-        totalWidth: CGFloat,
         leftWidth: CGFloat,
         rightWidth: CGFloat,
         palette p: ThemePalette
@@ -281,7 +295,7 @@ extension LabelTreePanelView {
                 proofreadTranslationCell(row: row, palette: p)
                     .frame(width: leftWidth, alignment: .leading)
 
-                proofreadColumnDivider(totalWidth: totalWidth, palette: p)
+                staticProofreadColumnHairline(palette: p)
 
                 // Right cell: Proofread editable layer (empty when deleted)
                 proofreadCandidateCell(row: row, isSelected: isSelected, isHovered: isHovered, palette: p)

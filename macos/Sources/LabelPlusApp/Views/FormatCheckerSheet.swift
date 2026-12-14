@@ -42,7 +42,14 @@ struct FormatCheckerSheet: View {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
-                                Text("\(issue.pageName) · #\(issue.labelIndex + 1)")
+                                let issuePage = issue.pageIndex < viewModel.snapshot.pages.count
+                                    ? viewModel.snapshot.pages[issue.pageIndex]
+                                    : nil
+                                let displayNum = viewModel.displayNumber(
+                                    forRawLabelIndex: issue.labelIndex,
+                                    in: issuePage
+                                ) ?? (issue.labelIndex + 1)
+                                Text("\(issue.pageName) · #\(displayNum)")
                                     .font(.system(size: 12, weight: .semibold))
                                 Text(issue.kind.localizedName(for: store.appLanguage))
                                     .font(.caption)

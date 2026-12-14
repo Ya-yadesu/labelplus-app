@@ -123,6 +123,21 @@ struct ContentView: View {
         .sheet(isPresented: $viewModel.isShowingEnterProofreadSheet) {
             EnterProofreadSheet(viewModel: viewModel)
         }
+        .sheet(isPresented: Binding(
+            get: { viewModel.activeReconcileReport != nil },
+            set: { if !$0 { viewModel.activeReconcileReport = nil } }
+        )) {
+            if let report = viewModel.activeReconcileReport {
+                ReconcileSheet(report: report, viewModel: viewModel)
+            }
+        }
+        .sheet(isPresented: $viewModel.isShowingMultiMergeSheet) {
+            MultiTranslationMergeSheet(
+                viewModel: viewModel,
+                initialDirectory: viewModel.multiMergeInitialDirectory,
+                initialFiles: viewModel.multiMergeInitialFiles
+            )
+        }
         .onAppear {
             viewModel.performStartupTasksIfNeeded()
         }

@@ -564,7 +564,8 @@ extension WorkspaceViewModel {
                 projectDiff = full
                 diffCacheCandidateSnapshot = snapshot
                 diffCacheByPageName = Dictionary(
-                    uniqueKeysWithValues: full.pages.map { ($0.pageName, $0) }
+                    full.pages.map { ($0.pageName, $0) },
+                    uniquingKeysWith: { _, last in last }
                 )
                 diffCacheRevision &+= 1
                 return
@@ -616,7 +617,8 @@ extension WorkspaceViewModel {
             projectDiff = full
             diffCacheCandidateSnapshot = snapshot
             diffCacheByPageName = Dictionary(
-                uniqueKeysWithValues: full.pages.map { ($0.pageName, $0) }
+                full.pages.map { ($0.pageName, $0) },
+                uniquingKeysWith: { _, last in last }
             )
             diffCacheRevision &+= 1
             return
@@ -624,7 +626,8 @@ extension WorkspaceViewModel {
 
         guard let prev = diffCacheCandidateSnapshot else { return }
         let refPagesByName = Dictionary(
-            uniqueKeysWithValues: refSnap.pages.map { ($0.name, $0) }
+            refSnap.pages.map { ($0.name, $0) },
+            uniquingKeysWith: { _, last in last }
         )
 
         var anyPageUpdated = false
@@ -845,15 +848,38 @@ extension WorkspaceViewModel {
             return
         }
 
+        let currentRuntimeID = currentLabel?.runtimeId
         let currentTargetIdx: Int? = targets.firstIndex { t in
             guard t.pageIndex == selectedPageIndex else { return false }
             if let del = selectedDeletedReferenceEntry {
                 return t.entry.status == .deleted && t.entry.referenceIndex == del.referenceIndex
             }
             if let sel = selectedLabelIndex {
-                return t.entry.candidateIndex == UInt32(sel)
+                if let candIdx = t.entry.candidateIndex {
+                    return candIdx == UInt32(sel)
+                }
+                // Unified v2 soft-deleted selection: selectedLabelIndex points directly to the soft-deleted raw slot
+                if isProofreadSession,
+                   t.entry.status == .deleted,
+                   let rid = t.entry.candidateRuntimeId,
+                   rid == currentRuntimeID {
+                    return true
+                }
             }
             return false
+        }
+
+        func rawOrderIndex(for target: DiffTarget) -> Int {
+            if let candIdx = target.entry.candidateIndex {
+                return Int(candIdx)
+            }
+            if isProofreadSession,
+               let rid = target.entry.candidateRuntimeId,
+               target.pageIndex < snapshot.pages.count,
+               let raw = snapshot.pages[target.pageIndex].labels.firstIndex(where: { $0.runtimeId == rid }) {
+                return raw
+            }
+            return Int(target.entry.referenceIndex ?? 0)
         }
 
         let nextIdx: Int
@@ -867,14 +893,12 @@ extension WorkspaceViewModel {
             if forward {
                 nextIdx = targets.firstIndex(where: { t in
                     if t.pageIndex != curPage { return t.pageIndex > curPage }
-                    let idxVal = Int(t.entry.candidateIndex ?? t.entry.referenceIndex ?? 0)
-                    return idxVal > curLabel
+                    return rawOrderIndex(for: t) > curLabel
                 }) ?? 0
             } else {
                 nextIdx = targets.lastIndex(where: { t in
                     if t.pageIndex != curPage { return t.pageIndex < curPage }
-                    let idxVal = Int(t.entry.candidateIndex ?? t.entry.referenceIndex ?? 0)
-                    return idxVal < curLabel
+                    return rawOrderIndex(for: t) < curLabel
                 }) ?? (targets.count - 1)
             }
         }
@@ -892,6 +916,25 @@ extension WorkspaceViewModel {
 
     func selectDeletedReferenceEntry(_ entry: LabelDiffEntry, centerCanvas: Bool = true) {
         guard entry.status == .deleted else { return }
+        // In v2 proofread projects, always route soft-deleted label selection through the single
+        // `selectedLabelIndex` channel so table clicks, canvas ghost clicks, and ⌘⌥↑/↓ stay 100% consistent.
+        if isProofreadSession, let page = currentPage {
+            let rawIdx = entry.candidateRuntimeId.flatMap { rid in
+                page.labels.firstIndex(where: { $0.runtimeId == rid && $0.isDeleted })
+            } ?? entry.referenceIndex.flatMap { refIdx in
+                page.labels.firstIndex(where: { $0.originIndex == refIdx && $0.isDeleted })
+            }
+            if let rawIdx {
+                selectedDeletedReferenceEntry = nil
+                selectedLabelIndex = rawIdx
+                isEditorExpanded = true
+                if centerCanvas {
+                    requestAutoCenterOnCurrentLabel(animated: true)
+                }
+                statusMessage = "已选中已删除的标号（原 #\(Int(entry.referenceIndex ?? 0) + 1)），双击虚影或点击恢复按钮可还原"
+                return
+            }
+        }
         selectedLabelIndex = nil
         selectedDeletedReferenceEntry = entry
         isEditorExpanded = true
@@ -1007,11 +1050,9 @@ extension WorkspaceViewModel {
         guard reviewMode.isInProofreadSession else { return }
         if isProofreadSession {
             perform {
-                for pIdx in snapshot.pages.indices {
-                    try session.confirmAll(pageIndex: UInt32(pIdx))
-                }
+                try session.confirmAllPages()
             }
-            statusMessage = "已将全项目标号全部标为校对完成 ✓"
+            statusMessage = "已将全项目标号全部标为校对完成 ✓（支持 ⌘Z 单步撤销）"
             return
         }
         for page in snapshot.pages {
@@ -1071,6 +1112,101 @@ extension WorkspaceViewModel {
         diffCacheRevision &+= 1
         completedReviewLabelIDs.removeAll()
         selectedDeletedReferenceEntry = nil
+        activeReconcileReport = nil
+    }
+
+    // MARK: - External LP Reconcile (P1)
+
+    /// Checks the companion `.txt` file against the opened v2 proofread project.
+    /// - Small non-ambiguous drift: auto-applies as a single undoable command (never writes to disk).
+    /// - Large/ambiguous drift or structural conflict: opens `ReconcileSheet`.
+    @discardableResult
+    func reconcileCompanionLPIfNeeded() -> ReconcileReport? {
+        guard isProofreadSession else { return nil }
+        do {
+            let report = try session.reconcileCompanionLp()
+            handleReconcileReport(report)
+            return report
+        } catch {
+            reportError(error)
+            return nil
+        }
+    }
+
+    @discardableResult
+    func reconcileExternalLPText(_ externalLP: String, externalPath: String? = nil) -> ReconcileReport? {
+        guard isProofreadSession else { return nil }
+        do {
+            let report = try session.reconcileExternalLp(
+                externalLp: externalLP,
+                externalLpPath: externalPath
+            )
+            handleReconcileReport(report)
+            return report
+        } catch {
+            reportError(error)
+            return nil
+        }
+    }
+
+    private func handleReconcileReport(_ report: ReconcileReport) {
+        switch report.status {
+        case .noDrift:
+            activeReconcileReport = nil
+        case .autoApplicable:
+            activeReconcileReport = nil
+            do {
+                let applied = try session.applyReconcile(changes: report.changes)
+                if applied > 0 {
+                    fetchAndApplySnapshot(force: true)
+                    syncCompletedIDsFromV2Snapshot()
+                    recomputeProjectDiff(forceFull: true)
+                    statusMessage = "已自动回流外部 LP 改动（\(applied) 处，支持 ⌘Z 单步撤销，按 ⌘S 保存）"
+                }
+            } catch {
+                reportError(error)
+            }
+        case .needsReview, .structuralConflict:
+            activeReconcileReport = report
+        }
+    }
+
+    @discardableResult
+    func applyAcceptedReconcileChanges(_ accepted: [ReconcileChangeItem]) -> UInt32 {
+        guard isProofreadSession else { return 0 }
+        activeReconcileReport = nil
+        guard !accepted.isEmpty else {
+            statusMessage = "已忽略外部 LP 改动，保留当前校对工程内容"
+            return 0
+        }
+        do {
+            let applied = try session.applyReconcile(changes: accepted)
+            fetchAndApplySnapshot(force: true)
+            syncCompletedIDsFromV2Snapshot()
+            recomputeProjectDiff(forceFull: true)
+            statusMessage = "已同步外部 LP 改动（\(applied) 处，支持 ⌘Z 单步撤销，按 ⌘S 保存）"
+            return applied
+        } catch {
+            reportError(error)
+            return 0
+        }
+    }
+
+    func keepProofreadProjectIgnoringExternalLP() {
+        activeReconcileReport = nil
+        statusMessage = "已以校对工程为准，忽略外部 LP 改动（按 ⌘S 保存将重导配套 LP）"
+    }
+
+    func openExternalLPAsPlainText(from report: ReconcileReport) {
+        activeReconcileReport = nil
+        let targetPath = report.externalLpPath ?? currentProofreadCompanionLPURL?.path
+        guard let targetPath else { return }
+        let url = URL(fileURLWithPath: targetPath)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            lastErrorMessage = "外部 LP 文件不存在：\(url.lastPathComponent)"
+            return
+        }
+        openFile(url: url, skipUnsavedCheck: true, promptForBackup: false)
     }
 
 }

@@ -80,6 +80,7 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var selectedPageIndex: Int? {
         didSet {
             if oldValue != selectedPageIndex {
+                canvasHoverState.clear()
                 refreshCachedCurrentImageURL()
             }
         }
@@ -108,6 +109,10 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var reviewMode: ReviewSessionMode = .translation
     @Published var reviewFilter: ReviewFilterMode = .all
     @Published var isShowingEnterProofreadSheet: Bool = false
+    @Published var activeReconcileReport: ReconcileReport?
+    @Published var isShowingMultiMergeSheet: Bool = false
+    @Published var multiMergeInitialDirectory: URL?
+    @Published var multiMergeInitialFiles: [URL] = []
     @Published var referenceTranslationSnapshot: ProjectSnapshot?
     @Published var referenceTranslationURL: URL?
     @Published var projectDiff: ProjectDiffSnapshot?
@@ -148,8 +153,12 @@ final class WorkspaceViewModel: ObservableObject {
     /// Isolated high-frequency HUD state (hover coords & elapsed timer) so updates
     /// only redraw `StatsBarView` instead of invalidating the canvas.
     let hudState = WorkspaceHUDState()
+    /// Isolated hover preview state for canvas label floating popovers.
+    let canvasHoverState = CanvasHoverState()
     /// Async image decoder and bounded `NSCache` for page images.
     let imageLoader = PageImageLoader()
+
+    // MARK: - Internal Extension State (for WorkspaceViewModel+*.swift domain extensions only; Views must not mutate directly)
 
     var session: DocumentSession
     private var listenerToken: UInt64?
@@ -324,6 +333,11 @@ final class WorkspaceViewModel: ObservableObject {
         }
     }
 
+    /// Cached category color lookup map shared with canvas and panel views without per-frame allocations.
+    var categoryColorMap: [UInt32: Color] {
+        cachedCategoryColorMap
+    }
+
     func color(forCategoryIndex index: UInt32) -> Color {
         cachedCategoryColorMap[index] ?? .red
     }
@@ -335,8 +349,14 @@ final class WorkspaceViewModel: ObservableObject {
     private func refreshCategoryLookupCaches(for categories: [CategorySnapshot]) {
         guard categories != cachedCategoriesKey else { return }
         cachedCategoriesKey = categories
-        cachedCategoryColorMap = Dictionary(uniqueKeysWithValues: categories.map { ($0.index, Color(hex: $0.colorHex)) })
-        cachedCategoryNameMap = Dictionary(uniqueKeysWithValues: categories.map { ($0.index, $0.name) })
+        cachedCategoryColorMap = Dictionary(
+            categories.map { ($0.index, Color(hex: $0.colorHex)) },
+            uniquingKeysWith: { _, last in last }
+        )
+        cachedCategoryNameMap = Dictionary(
+            categories.map { ($0.index, $0.name) },
+            uniquingKeysWith: { _, last in last }
+        )
     }
 
 
@@ -433,8 +453,10 @@ final class WorkspaceViewModel: ObservableObject {
         currentFileURL = fileURL
         fetchAndApplySnapshot(force: true)
         selectedPageIndex = snapshot.pages.isEmpty ? nil : 0
-        selectedLabelIndex = snapshot.pages.first?.labels.isEmpty == false ? 0 : nil
-        activeCategoryIndex = 0
+        selectedLabelIndex = snapshot.pages.first.flatMap {
+            ProofreadTableBuilder.activeLabelIndices(in: $0).first
+        }
+        activeCategoryIndex = currentLabel?.categoryIndex ?? 0
         refreshCachedCurrentImageURL()
         refreshMissingPageCountOnDisk(force: true)
         attachListener(to: newSession)

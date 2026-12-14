@@ -148,20 +148,21 @@ struct CanvasWorkspaceView: View {
                             .padding(.horizontal, 1)
 
                         let missingCount = viewModel.missingPageCountOnDisk
+                        let caps = viewModel.capabilities
                         Menu {
                             Button {
                                 viewModel.presentEditProjectPicturesPanel()
                             } label: {
                                 Label(viewModel.settingsStore.t("canvas.menu.manage_pics"), systemImage: "photo.stack")
                             }
-                            .disabled(viewModel.currentFileURL == nil && viewModel.imagesDirectoryURL == nil)
+                            .disabled(!caps.canEditProjectPictures)
 
                             Button {
                                 viewModel.addExternalPicturesPanel()
                             } label: {
                                 Label(viewModel.settingsStore.t("canvas.menu.add_external"), systemImage: "photo.badge.plus")
                             }
-                            .disabled(viewModel.currentFileURL == nil && viewModel.imagesDirectoryURL == nil)
+                            .disabled(!caps.canAddExternalPictures)
 
                             Divider()
 
@@ -175,7 +176,7 @@ struct CanvasWorkspaceView: View {
                                     systemImage: "wand.and.stars"
                                 )
                             }
-                            .disabled(viewModel.snapshot.pages.isEmpty || viewModel.imagesDirectoryURL == nil)
+                            .disabled(!caps.canRemapPictures)
                         } label: {
                             Image(systemName: "plus")
                                 .font(.system(size: 11.5, weight: .semibold))
@@ -184,7 +185,7 @@ struct CanvasWorkspaceView: View {
                         .menuIndicator(.hidden)
                         .controlSize(.small)
                         .frame(width: 24, height: 20)
-                        .disabled(!viewModel.capabilities.canEditProjectPictures)
+                        .disabled(!caps.canEditProjectPictures && !caps.canAddExternalPictures && !caps.canRemapPictures)
                         .help(viewModel.settingsStore.t("canvas.menu.plus_help"))
                     }
                 }
@@ -226,15 +227,19 @@ struct CanvasView: View {
     }
 
     var body: some View {
-        InteractiveCanvasRepresentable(
-            viewModel: viewModel,
-            settingsStore: settingsStore,
-            palette: palette,
-            cachedImage: loadedImageForCurrentPage,
-            isLoadingImage: imageLoader.isLoading && currentImageURL != nil,
-            baseSize: baseCanvasSize
-        )
-        .background(Color(nsColor: palette.canvasStageNSColor))
+        ZStack(alignment: .topLeading) {
+            InteractiveCanvasRepresentable(
+                viewModel: viewModel,
+                settingsStore: settingsStore,
+                palette: palette,
+                cachedImage: loadedImageForCurrentPage,
+                isLoadingImage: imageLoader.isLoading && currentImageURL != nil,
+                baseSize: baseCanvasSize
+            )
+            .background(Color(nsColor: palette.canvasStageNSColor))
+
+            CanvasHoverPreviewOverlay(hoverState: viewModel.canvasHoverState)
+        }
         .onAppear {
             viewModel.refreshCachedCurrentImageURL()
             imageLoader.load(url: currentImageURL)

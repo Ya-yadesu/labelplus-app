@@ -356,6 +356,7 @@ enum L10n {
             // File menu
             "menu.new": "新建翻译…",
             "menu.open": "打开翻译…",
+            "menu.open_multiple": "打开多个翻译文件…",
             "menu.recent": "打开最近的翻译",
             "menu.recent.empty": "（无最近记录）",
             "menu.recent.clear": "清空最近记录",
@@ -384,6 +385,7 @@ enum L10n {
             // Export menu
             "menu.export": "导出",
             "menu.export.lp": "导出为 LP 文件 (.txt)…",
+            "menu.export.retarget_proofread_lp": "更改配套校对稿路径 (.txt)…",
             "menu.export.lp_page": "导出当前页为 LP 文件 (.txt)…",
             "menu.export.meo": "导出为 MEO 文件 (.json)…",
 
@@ -440,6 +442,9 @@ enum L10n {
             "settings.general.font_hint": "提示：在底部翻译编辑框中按住 ⌘ 并滚动滚轮，也可快速缩放字号。",
             "settings.general.show_stats_bar": "显示底部状态栏",
             "settings.general.ui_theme": "界面视觉主题",
+            "settings.general.canvas_dim_enabled": "深色模式画布柔光遮罩",
+            "settings.general.canvas_dim_opacity": "遮罩强度",
+            "settings.general.canvas_dim_hint": "仅在系统深色模式下生效：在漫画图片上方叠加柔和中性灰遮罩以减轻白底刺眼，不影响标号与导出文件。",
             "theme.native_studio.name": "现代原生工作室",
             "theme.native_studio.desc": "通透轻材质与柔和胶囊控件，浅色/深色自然协调",
             "theme.darkroom_focus.name": "极简暗房专注",
@@ -720,6 +725,7 @@ enum L10n {
             // File menu
             "menu.new": "新建翻譯…",
             "menu.open": "開啟翻譯…",
+            "menu.open_multiple": "開啟多個翻譯檔案…",
             "menu.recent": "開啟最近的翻譯",
             "menu.recent.empty": "（無最近記錄）",
             "menu.recent.clear": "清除最近記錄",
@@ -748,6 +754,7 @@ enum L10n {
             // Export menu
             "menu.export": "匯出",
             "menu.export.lp": "匯出為 LP 檔案 (.txt)…",
+            "menu.export.retarget_proofread_lp": "變更配套校對稿路徑 (.txt)…",
             "menu.export.lp_page": "匯出目前頁為 LP 檔案 (.txt)…",
             "menu.export.meo": "匯出為 MEO 檔案 (.json)…",
 
@@ -804,6 +811,9 @@ enum L10n {
             "settings.general.font_hint": "提示：在底部翻譯編輯框中按住 ⌘ 並捲動滾輪，也可快速縮放字型大小。",
             "settings.general.show_stats_bar": "顯示底部狀態列",
             "settings.general.ui_theme": "介面視覺主題",
+            "settings.general.canvas_dim_enabled": "深色模式畫布柔光遮罩",
+            "settings.general.canvas_dim_opacity": "遮罩強度",
+            "settings.general.canvas_dim_hint": "僅在系統深色模式下生效：在漫畫圖片上方疊加柔和中性灰遮罩以減輕白底刺眼，不影響標號與匯出檔案。",
             "theme.native_studio.name": "現代原生工作室",
             "theme.native_studio.desc": "通透輕材質與柔和膠囊控制項，淺色/深色自然協調",
             "theme.darkroom_focus.name": "極簡暗房專注",
@@ -1084,6 +1094,7 @@ enum L10n {
             // File menu
             "menu.new": "New Translation…",
             "menu.open": "Open Translation…",
+            "menu.open_multiple": "Open Multiple Translation Files…",
             "menu.recent": "Open Recent",
             "menu.recent.empty": "(No Recent Files)",
             "menu.recent.clear": "Clear Recent",
@@ -1112,6 +1123,7 @@ enum L10n {
             // Export menu
             "menu.export": "Export",
             "menu.export.lp": "Export as LP File (.txt)…",
+            "menu.export.retarget_proofread_lp": "Set Companion Proofread LP Path (.txt)…",
             "menu.export.lp_page": "Export Current Page as LP (.txt)…",
             "menu.export.meo": "Export as MEO File (.json)…",
 
@@ -1168,6 +1180,9 @@ enum L10n {
             "settings.general.font_hint": "Tip: Hold ⌘ and scroll over the translation editor to resize font size.",
             "settings.general.show_stats_bar": "Show Status Bar",
             "settings.general.ui_theme": "Visual Theme",
+            "settings.general.canvas_dim_enabled": "Dark Mode Canvas Soft Dimming",
+            "settings.general.canvas_dim_opacity": "Dimming Intensity",
+            "settings.general.canvas_dim_hint": "Active in Dark Mode only: applies a gentle neutral overlay over comic pages to reduce white glare without affecting pins or exports.",
             "theme.native_studio.name": "Native Studio",
             "theme.native_studio.desc": "Translucent macOS surfaces & soft pills for Light and Dark mode",
             "theme.darkroom_focus.name": "Darkroom Focus",

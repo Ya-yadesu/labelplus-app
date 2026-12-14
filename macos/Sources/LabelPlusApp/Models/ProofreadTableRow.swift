@@ -363,7 +363,34 @@ enum ProofreadTableBuilder {
         markedLabelIDs: Set<UInt64>,
         filter: ReviewFilterMode
     ) -> [ProofreadTableRow] {
-        guard let pageDiff else { return [] }
+        guard let pageDiff else {
+            // Graceful fallback during transient nil-diff frames so the table never flashes blank.
+            var fallbackRows: [ProofreadTableRow] = []
+            fallbackRows.reserveCapacity(page.labels.count)
+            for (idx, label) in page.labels.enumerated() where !label.isDeleted {
+                let row = ProofreadTableRow(
+                    id: "legacy-fallback-\(label.runtimeId)",
+                    kind: .unchanged,
+                    translationNumber: nil,
+                    translationText: nil,
+                    translationCategoryName: nil,
+                    proofreadDisplayNumber: fallbackRows.count + 1,
+                    proofreadRawIndex: idx,
+                    proofreadRuntimeId: label.runtimeId,
+                    proofreadText: label.effectiveText,
+                    proofreadCategoryIndex: label.categoryIndex,
+                    isConfirmed: completedIDs.contains(label.runtimeId),
+                    isMarked: markedLabelIDs.contains(label.runtimeId),
+                    groupCategoryIndex: label.categoryIndex,
+                    restoreAction: nil,
+                    diffEntry: nil
+                )
+                if matchesFilter(row, filter: filter) {
+                    fallbackRows.append(row)
+                }
+            }
+            return fallbackRows
+        }
         let catIndexByName: [String: UInt32] = Dictionary(
             categories.map { ($0.name, $0.index) },
             uniquingKeysWith: { first, _ in first }

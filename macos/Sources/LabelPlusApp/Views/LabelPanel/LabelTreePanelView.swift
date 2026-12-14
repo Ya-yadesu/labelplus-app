@@ -13,6 +13,7 @@ struct LabelTreePanelView: View {
     @State var hoveredLabelIndex: Int?
     @State var hoveredProofreadRowID: String?
     @AppStorage("LabelPlus.proofreadTableSplitRatio") var proofreadSplitRatio: Double = 0.45
+    @State var liveProofreadSplitRatio: Double?
     @State var isHoveringSplitDivider = false
     @State var isDraggingSplitDivider = false
     @State var dragStartSplitRatio: Double?
@@ -94,7 +95,7 @@ struct LabelTreePanelView: View {
                         .labelsHidden()
                         .frame(minWidth: 68, maxWidth: 140)
                         .controlSize(.small)
-                        .disabled(viewModel.currentLabel?.isDeleted == true)
+                        .disabled(!viewModel.capabilities.canCycleSelectedLabelCategory)
                         .help(settingsStore.t("panel.change_group_help"))
 
                         reviewModeControls
@@ -102,25 +103,35 @@ struct LabelTreePanelView: View {
                         Spacer(minLength: 4)
 
                         if viewModel.reviewMode == .proofreadDual {
-                            let isChangedOnly = viewModel.reviewFilter == .changedOnly
-                            Button {
-                                viewModel.reviewFilter = isChangedOnly ? .all : .changedOnly
+                            let isFiltered = viewModel.reviewFilter != .all
+                            Menu {
+                                ForEach(ReviewFilterMode.allCases) { mode in
+                                    Button {
+                                        viewModel.reviewFilter = mode
+                                    } label: {
+                                        if viewModel.reviewFilter == mode {
+                                            Label(
+                                                mode.localizedName(for: settingsStore.appLanguage),
+                                                systemImage: "checkmark"
+                                            )
+                                        } else {
+                                            Text(mode.localizedName(for: settingsStore.appLanguage))
+                                        }
+                                    }
+                                }
                             } label: {
                                 HStack(spacing: 4) {
-                                    Image(systemName: isChangedOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                                    Image(systemName: isFiltered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                                         .font(.system(size: 10.5))
-                                    Text(
-                                        (isChangedOnly ? ReviewFilterMode.changedOnly : ReviewFilterMode.all)
-                                            .localizedName(for: settingsStore.appLanguage)
-                                    )
-                                    .font(.system(size: 11.5, weight: isChangedOnly ? .semibold : .medium))
+                                    Text(viewModel.reviewFilter.localizedName(for: settingsStore.appLanguage))
+                                        .font(.system(size: 11.5, weight: isFiltered ? .semibold : .medium))
                                 }
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
                                 .background(
                                     RoundedRectangle(cornerRadius: p.chipCornerRadius, style: .continuous)
                                         .fill(
-                                            isChangedOnly
+                                            isFiltered
                                                 ? Color.orange.opacity(p.isDark ? 0.24 : 0.14)
                                                 : p.controlTrayFill
                                         )
@@ -128,14 +139,16 @@ struct LabelTreePanelView: View {
                                 .overlay(
                                     RoundedRectangle(cornerRadius: p.chipCornerRadius, style: .continuous)
                                         .strokeBorder(
-                                            isChangedOnly ? Color.orange.opacity(0.45) : p.controlTrayStroke,
+                                            isFiltered ? Color.orange.opacity(0.45) : p.controlTrayStroke,
                                             lineWidth: 0.75
                                         )
                                 )
-                                .foregroundStyle(isChangedOnly ? Color.orange : Color.primary.opacity(0.88))
+                                .foregroundStyle(isFiltered ? Color.orange : Color.primary.opacity(0.88))
                             }
-                            .buttonStyle(.plain)
-                            .help(isChangedOnly ? "当前仅显示有差异标号，点击切换为显示全部" : "当前显示全部标号，点击切换为仅看差异")
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .help("筛选校对列表（全部 / 仅看差异 / 未校对 / 已完成）")
                         }
 
                         Button {

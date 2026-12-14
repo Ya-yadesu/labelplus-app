@@ -375,7 +375,36 @@ extension WorkspaceViewModel {
         refreshMissingPageCountOnDisk(force: true)
     }
 
+    func applyMergedTranslationSession(
+        _ merged: DocumentSession,
+        imagesDirectory: URL,
+        sourceCount: Int,
+        matchedCount: Int
+    ) {
+        replaceSession(merged, fileURL: nil)
+        imagesDirectoryURL = imagesDirectory
+        recoveredSuggestedBaseName = "\(imagesDirectory.lastPathComponent)_合并"
+        hudState.elapsedSeconds = 0
+        hudState.lastBackupDate = nil
+        applyPageSwitchScaleStrategy()
+        statusMessage = "已合并 \(sourceCount) 份翻译文件（匹配 \(matchedCount) 张图片，共 \(snapshot.pages.count) 页；未保存，按 ⌘S 保存）"
+    }
+
     func handleDroppedFileURLs(_ urls: [URL]) {
+        let droppedTranslationFiles = urls.filter {
+            $0.isFileURL
+                && ProjectImageScanner.supportedTranslationExtensions.contains($0.pathExtension.lowercased())
+                && !isProofreadProjectFile(path: $0.path)
+        }
+        if droppedTranslationFiles.count >= 2 {
+            guard confirmDiscardUnsavedChanges(actionDescription: "合并多个翻译文件") else { return }
+            presentMultiTranslationMerge(
+                initialDirectory: droppedTranslationFiles[0].deletingLastPathComponent(),
+                initialFiles: droppedTranslationFiles
+            )
+            return
+        }
+
         switch ProjectImageScanner.classifyDroppedURLs(urls) {
         case .translationFile(let url):
             openFile(url: url, skipUnsavedCheck: false, promptForBackup: true)

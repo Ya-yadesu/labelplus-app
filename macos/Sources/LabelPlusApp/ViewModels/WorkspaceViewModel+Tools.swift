@@ -159,6 +159,11 @@ extension WorkspaceViewModel {
         let deltaLen = (newText as NSString).length - (oldText as NSString).length
         let afterOffset = max(0, match.utf16Range.location + match.utf16Range.length + deltaLen)
 
+        let displayNum = displayNumber(
+            forRawLabelIndex: match.labelIndex,
+            in: snapshot.pages[match.pageIndex]
+        ) ?? (match.labelIndex + 1)
+
         perform {
             try session.setLabelTranslation(
                 pageIndex: UInt32(match.pageIndex),
@@ -166,7 +171,7 @@ extension WorkspaceViewModel {
                 translation: newText,
                 coalesce: false
             )
-            statusMessage = "已替换 1 处匹配（\(match.pageName) #\(match.labelIndex + 1)）"
+            statusMessage = "已替换 1 处匹配（\(match.pageName) #\(displayNum)）"
         }
 
         // Advance cleanly to the next match after the replacement offset to avoid infinite loops

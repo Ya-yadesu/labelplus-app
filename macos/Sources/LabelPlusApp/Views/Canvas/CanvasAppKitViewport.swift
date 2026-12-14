@@ -256,17 +256,19 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
                 docView.frame = CGRect(origin: .zero, size: metrics.documentSize)
             }
 
-            let categoryColors: [UInt32: Color] = Dictionary(
-                uniqueKeysWithValues: viewModel.snapshot.categories.map {
-                    ($0.index, Color(hex: $0.colorHex))
-                }
-            )
+            let categoryColors = viewModel.categoryColorMap
             let usesTiled = cachedImage.map {
                 CachedPageImage.shouldUseTiledRendering(
                     pixelSize: $0.pixelSize,
                     scaledSize: metrics.scaledSize
                 )
             } ?? false
+
+            let dimOpacity = AppSettingsStore.effectiveCanvasDimOpacity(
+                isDarkMode: palette.isDark,
+                isEnabled: settingsStore.darkModeCanvasDimEnabled,
+                intensity: settingsStore.darkModeCanvasDimOpacity
+            )
 
             let visual = CanvasVisualLayer(
                 page: viewModel.currentPage,
@@ -289,7 +291,8 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
                 effectivePinRadius: effectivePinRadius,
                 colorOpacity: settingsStore.labelColorOpacity,
                 textOpaque: settingsStore.labelTextOpaque,
-                showSelectedStroke: settingsStore.labelSelectedStroke
+                showSelectedStroke: settingsStore.labelSelectedStroke,
+                darkModeCanvasDimOpacity: dimOpacity
             )
             docView.updateHostedView(rootView: visual, size: metrics.documentSize)
             docView.updateTiledImageLayer(
@@ -528,16 +531,146 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
         func updateHoverCoords(atDocumentPoint point: CGPoint?) {
             guard let point, viewModel.currentPage != nil else {
                 viewModel.hudState.cursorCoords = nil
+                viewModel.canvasHoverState.clear()
                 return
             }
             let imgRect = currentMetrics.imageRect
-            guard imgRect.contains(point), imgRect.width > 1, imgRect.height > 1 else {
+            if imgRect.contains(point), imgRect.width > 1, imgRect.height > 1 {
+                let nx = min(max(Double((point.x - imgRect.minX) / imgRect.width), 0), 1)
+                let ny = min(max(Double((point.y - imgRect.minY) / imgRect.height), 0), 1)
+                viewModel.hudState.cursorCoords = (nx, ny)
+            } else {
                 viewModel.hudState.cursorCoords = nil
+            }
+            updateHoverPreview(atDocumentPoint: point)
+        }
+
+        func clearHoverPreview() {
+            viewModel.canvasHoverState.clear()
+        }
+
+        func updateHoverPreview(atDocumentPoint point: CGPoint?) {
+            guard let point,
+                  !isSpacePressed,
+                  let page = viewModel.currentPage,
+                  let scrollView else {
+                viewModel.canvasHoverState.clear()
                 return
             }
-            let nx = min(max(Double((point.x - imgRect.minX) / imgRect.width), 0), 1)
-            let ny = min(max(Double((point.y - imgRect.minY) / imgRect.height), 0), 1)
-            viewModel.hudState.cursorCoords = (nx, ny)
+
+            let clipOrigin = scrollView.contentView.bounds.origin
+            let imgOrigin = currentMetrics.imageOrigin
+            let scaledW = currentMetrics.scaledSize.width
+            let scaledH = currentMetrics.scaledSize.height
+
+            if let hitIdx = hitTestLabel(atDocumentPoint: point),
+               hitIdx >= 0,
+               hitIdx < page.labels.count {
+                let label = page.labels[hitIdx]
+                guard !label.isDeleted else {
+                    viewModel.canvasHoverState.clear()
+                    return
+                }
+                let displayNum = viewModel.displayNumber(forRawLabelIndex: hitIdx, in: page) ?? (hitIdx + 1)
+                let cat = viewModel.snapshot.categories.first(where: { $0.index == label.categoryIndex })
+                let catName = cat?.name ?? "分组 \(label.categoryIndex + 1)"
+                let catHex = cat?.colorHex ?? "FF0000"
+
+                let pinDocX = imgOrigin.x + CGFloat(label.x) * scaledW
+                let pinDocY = imgOrigin.y + CGFloat(label.y) * scaledH
+                let anchorInViewport = CGPoint(x: pinDocX - clipOrigin.x, y: pinDocY - clipOrigin.y)
+
+                let kind: CanvasHoverPreviewKind
+                if viewModel.reviewMode == .proofreadDual {
+                    if viewModel.isProofreadSession {
+                        if label.originIndex != nil {
+                            let origText = label.originText ?? ""
+                            let isModified = origText != label.effectiveText
+                                || (label.originCategoryIndex != nil && label.originCategoryIndex != label.categoryIndex)
+                            kind = .proofreadDerived(
+                                displayNumber: displayNum,
+                                categoryName: catName,
+                                categoryColorHex: catHex,
+                                originalText: origText,
+                                proofreadText: label.effectiveText,
+                                isModified: isModified,
+                                isConfirmed: label.proofreadConfirmed
+                            )
+                        } else {
+                            kind = .proofreadAdded(
+                                displayNumber: displayNum,
+                                categoryName: catName,
+                                categoryColorHex: catHex,
+                                proofreadText: label.effectiveText,
+                                isConfirmed: label.proofreadConfirmed
+                            )
+                        }
+                    } else {
+                        let diffEntry = viewModel.diffEntry(forCandidateLabelIndex: hitIdx)
+                        let isConfirmed = viewModel.isLabelReviewCompleted(runtimeID: label.runtimeId)
+                        if diffEntry == nil || diffEntry?.status == .added || diffEntry?.referenceIndex == nil {
+                            kind = .proofreadAdded(
+                                displayNumber: displayNum,
+                                categoryName: catName,
+                                categoryColorHex: catHex,
+                                proofreadText: label.effectiveText,
+                                isConfirmed: isConfirmed
+                            )
+                        } else {
+                            kind = .proofreadDerived(
+                                displayNumber: displayNum,
+                                categoryName: catName,
+                                categoryColorHex: catHex,
+                                originalText: diffEntry?.referenceText ?? "",
+                                proofreadText: label.effectiveText,
+                                isModified: diffEntry?.textChanged == true || diffEntry?.categoryChanged == true,
+                                isConfirmed: isConfirmed
+                            )
+                        }
+                    }
+                } else {
+                    kind = .standard(
+                        displayNumber: displayNum,
+                        categoryName: catName,
+                        categoryColorHex: catHex,
+                        text: label.effectiveText
+                    )
+                }
+
+                viewModel.canvasHoverState.update(
+                    CanvasHoverPreviewModel(
+                        id: "label-\(label.runtimeId)",
+                        anchorInViewport: anchorInViewport,
+                        pinRadius: effectivePinRadius,
+                        kind: kind
+                    )
+                )
+                return
+            }
+
+            if let deletedGhost = hitTestDeletedGhost(atDocumentPoint: point),
+               let rx = deletedGhost.referenceX,
+               let ry = deletedGhost.referenceY {
+                let pinDocX = imgOrigin.x + CGFloat(rx) * scaledW
+                let pinDocY = imgOrigin.y + CGFloat(ry) * scaledH
+                let anchorInViewport = CGPoint(x: pinDocX - clipOrigin.x, y: pinDocY - clipOrigin.y)
+                let refNum = Int(deletedGhost.referenceIndex ?? 0) + 1
+                viewModel.canvasHoverState.update(
+                    CanvasHoverPreviewModel(
+                        id: "ghost-\(refNum)-\(deletedGhost.candidateRuntimeId ?? 0)",
+                        anchorInViewport: anchorInViewport,
+                        pinRadius: max(effectivePinRadius, 7.0),
+                        kind: .proofreadDeletedGhost(
+                            referenceNumber: refNum,
+                            categoryName: deletedGhost.referenceCategoryName,
+                            originalText: deletedGhost.referenceText
+                        )
+                    )
+                )
+                return
+            }
+
+            viewModel.canvasHoverState.clear()
         }
     }
 }
@@ -561,6 +694,7 @@ final class InteractiveCanvasScrollView: NSScrollView {
             return
         }
         coordinator.cancelOngoingClipAnimation()
+        coordinator.clearHoverPreview()
 
         let modifierPressed = !event.modifierFlags.intersection([.command, .option, .control]).isEmpty
         let action = scrollGestureResolver.resolve(
@@ -597,6 +731,7 @@ final class InteractiveCanvasScrollView: NSScrollView {
             super.magnify(with: event)
             return
         }
+        coordinator.clearHoverPreview()
         let anchor = viewportAnchor(for: event)
         let nextScale = coordinator.currentScale * (1.0 + Double(event.magnification))
         coordinator.applyCursorAnchoredZoom(to: nextScale, anchorInViewport: anchor)
@@ -731,6 +866,7 @@ final class CanvasDocumentNSView: NSView {
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.coordinator?.isSpacePressed = false
+                    self?.coordinator?.clearHoverPreview()
                     self?.refreshCursor(forDocPoint: nil)
                 }
             }
@@ -818,6 +954,7 @@ final class CanvasDocumentNSView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         guard let coordinator, let scrollView = coordinator.scrollView else { return }
+        coordinator.clearHoverPreview()
 
         // Focus canvas so canvas keyboard shortcuts (Tab / Q / W / 1-9 / Space) activate immediately
         if window?.firstResponder !== self {
@@ -968,6 +1105,7 @@ final class CanvasDocumentNSView: NSView {
     private func panCanvas(from startWin: NSPoint, to currentWin: NSPoint, initialOrigin: CGPoint) {
         guard let coordinator, let scrollView = coordinator.scrollView else { return }
         coordinator.cancelOngoingClipAnimation()
+        coordinator.clearHoverPreview()
         // Window Y increases upward while flipped clipView origin Y increases downward.
         let dx = currentWin.x - startWin.x
         let dy = currentWin.y - startWin.y

@@ -130,16 +130,51 @@ enum WorkspaceDialogService {
         allowedContentTypes: [UTType]? = nil,
         initialDirectory: URL? = nil
     ) -> URL? {
+        chooseOpenFiles(
+            title: title,
+            allowedContentTypes: allowedContentTypes,
+            initialDirectory: initialDirectory,
+            allowsMultipleSelection: false
+        ).first
+    }
+
+    static func chooseOpenFiles(
+        title: String? = nil,
+        prompt: String? = nil,
+        allowedContentTypes: [UTType]? = nil,
+        initialDirectory: URL? = nil,
+        allowsMultipleSelection: Bool = true
+    ) -> [URL] {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
+        panel.allowsMultipleSelection = allowsMultipleSelection
         if let allowedContentTypes {
             panel.allowedContentTypes = allowedContentTypes
         }
         if let title {
             panel.title = title
         }
+        if let prompt {
+            panel.prompt = prompt
+        }
+        if let dir = initialDirectory {
+            panel.directoryURL = dir
+        }
+        return panel.runModal() == .OK ? panel.urls : []
+    }
+
+    static func chooseDirectory(
+        title: String,
+        prompt: String = "选择目录",
+        initialDirectory: URL? = nil
+    ) -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.title = title
+        panel.prompt = prompt
         if let dir = initialDirectory {
             panel.directoryURL = dir
         }

@@ -303,6 +303,11 @@ struct LabelPlusApp: App {
                 }
                 .keyboardShortcut("o", modifiers: .command)
 
+                Button(settingsStore.t("menu.open_multiple")) {
+                    viewModel.openMultipleTranslationFilesPanel()
+                }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+
                 Menu(settingsStore.t("menu.recent")) {
                     if settingsStore.recentFiles.isEmpty {
                         Button(settingsStore.t("menu.recent.empty")) {}
@@ -347,6 +352,7 @@ struct LabelPlusApp: App {
 
             // 编辑菜单
             CommandGroup(replacing: .undoRedo) {
+                let caps = viewModel.capabilities
                 Button(
                     viewModel.localizedUndoDescription.map {
                         L10n.formatParen(
@@ -380,28 +386,28 @@ struct LabelPlusApp: App {
                 Button(settingsStore.t("menu.edit.project_pics")) {
                     viewModel.presentEditProjectPicturesPanel()
                 }
-                .disabled(!viewModel.capabilities.canEditProjectPictures)
+                .disabled(!caps.canEditProjectPictures)
 
                 Button(settingsStore.t("menu.edit.add_external_pics")) {
                     viewModel.addExternalPicturesPanel()
                 }
-                .disabled(!viewModel.capabilities.canAddExternalPictures)
+                .disabled(!caps.canAddExternalPictures)
 
                 Button(settingsStore.t("menu.edit.remap_pics")) {
                     viewModel.presentPictureRemapSheet()
                 }
-                .disabled(!viewModel.capabilities.canRemapPictures)
+                .disabled(!caps.canRemapPictures)
 
                 Button(settingsStore.t("menu.edit.comment")) {
                     isEditingComment = true
                 }
-                .disabled(!viewModel.capabilities.canEditComment)
+                .disabled(!caps.canEditComment)
 
                 Button(settingsStore.t("menu.edit.toggle_mark")) {
                     viewModel.toggleMarkOnSelectedLabel()
                 }
                 .configuredShortcut(settingsStore.binding(for: .labelMarkToggle))
-                .disabled(!viewModel.capabilities.canEditSelectedLabel)
+                .disabled(!caps.canEditSelectedLabel)
 
                 Divider()
 
@@ -409,37 +415,37 @@ struct LabelPlusApp: App {
                     viewModel.moveSelectedLabelIndex(delta: -1)
                 }
                 .configuredShortcut(settingsStore.binding(for: .labelIndexPrev))
-                .disabled(!viewModel.capabilities.canMoveSelectedLabelUp)
+                .disabled(!caps.canMoveSelectedLabelUp)
 
                 Button(settingsStore.t("menu.edit.move_index_next")) {
                     viewModel.moveSelectedLabelIndex(delta: 1)
                 }
                 .configuredShortcut(settingsStore.binding(for: .labelIndexNext))
-                .disabled(!viewModel.capabilities.canMoveSelectedLabelDown)
+                .disabled(!caps.canMoveSelectedLabelDown)
 
                 Button(settingsStore.t("menu.edit.cycle_group_prev")) {
                     viewModel.cycleSelectedLabelCategory(delta: -1)
                 }
                 .configuredShortcut(settingsStore.binding(for: .labelGroupPrev))
-                .disabled(!viewModel.capabilities.canCycleSelectedLabelCategory)
+                .disabled(!caps.canCycleSelectedLabelCategory)
 
                 Button(settingsStore.t("menu.edit.cycle_group_next")) {
                     viewModel.cycleSelectedLabelCategory(delta: 1)
                 }
                 .configuredShortcut(settingsStore.binding(for: .labelGroupNext))
-                .disabled(!viewModel.capabilities.canCycleSelectedLabelCategory)
+                .disabled(!caps.canCycleSelectedLabelCategory)
 
                 Divider()
 
                 Button(settingsStore.t("menu.edit.delete_label")) {
                     viewModel.removeSelectedLabel()
                 }
-                .disabled(!viewModel.capabilities.canDeleteSelectedLabel)
+                .disabled(!caps.canDeleteSelectedLabel)
 
                 Button(settingsStore.t("menu.edit.remove_page")) {
                     viewModel.removeSelectedPage()
                 }
-                .disabled(!viewModel.capabilities.canRemovePage)
+                .disabled(!caps.canRemovePage)
             }
 
             // 替换系统默认查找子菜单，使 ⌘F 直接唤起全项目查找与替换栏
@@ -464,27 +470,35 @@ struct LabelPlusApp: App {
 
             // 导出菜单
             CommandMenu(settingsStore.t("menu.export")) {
+                let caps = viewModel.capabilities
                 Button(settingsStore.t("menu.export.lp")) {
                     viewModel.saveDocumentAs(format: .lpText)
                 }
                 .keyboardShortcut("e", modifiers: .command)
 
+                if viewModel.isProofreadSession {
+                    Button(settingsStore.t("menu.export.retarget_proofread_lp")) {
+                        viewModel.presentRetargetProofreadCompanionLPPanel()
+                    }
+                }
+
                 Button(settingsStore.t("menu.export.lp_page")) {
                     viewModel.exportCurrentPageAsLP()
                 }
                 .configuredShortcut(settingsStore.binding(for: .exportCurrentPageLP))
-                .disabled(!viewModel.capabilities.canExportSinglePage)
+                .disabled(!caps.canExportSinglePage)
 
                 Divider()
 
                 Button(settingsStore.t("menu.export.meo")) {
                     viewModel.saveDocumentAs(format: .meoJson)
                 }
-                .disabled(!viewModel.capabilities.canSaveAs)
+                .disabled(!caps.canSaveAs)
             }
 
             // 导航与工具菜单（对齐旧版快捷键）
             CommandMenu(settingsStore.t("menu.tools")) {
+                let caps = viewModel.capabilities
                 let workModeTitle = L10n.formatParen(
                     settingsStore.t("menu.tools.toggle_work_mode"),
                     detail: viewModel.workMode.localizedName(for: settingsStore.appLanguage),
@@ -519,14 +533,14 @@ struct LabelPlusApp: App {
                         await viewModel.convertAllTranslations(direction: .toSimplified)
                     }
                 }
-                .disabled(!viewModel.capabilities.canConvertScript)
+                .disabled(!caps.canConvertScript)
 
                 Button(settingsStore.t("menu.tools.zh2cht")) {
                     Task {
                         await viewModel.convertAllTranslations(direction: .toTraditional)
                     }
                 }
-                .disabled(!viewModel.capabilities.canConvertScript)
+                .disabled(!caps.canConvertScript)
 
                 Button(settingsStore.t("menu.tools.format_check")) {
                     viewModel.runManualFormatCheck()
@@ -555,27 +569,27 @@ struct LabelPlusApp: App {
                         viewModel.toggleReviewCompletedOnSelectedLabel()
                     }
                     .keyboardShortcut(.return, modifiers: [.command, .option])
-                    .disabled(!viewModel.capabilities.canToggleSelectedLabelReviewDone)
+                    .disabled(!caps.canToggleSelectedLabelReviewDone)
 
                     Button(settingsStore.t("menu.review.prev_diff")) {
                         viewModel.jumpToPreviousDiffEntry()
                     }
                     .keyboardShortcut(.upArrow, modifiers: [.command, .option])
-                    .disabled(!viewModel.capabilities.canJumpDiff)
+                    .disabled(!caps.canJumpDiff)
 
                     Button(settingsStore.t("menu.review.next_diff")) {
                         viewModel.jumpToNextDiffEntry()
                     }
                     .keyboardShortcut(.downArrow, modifiers: [.command, .option])
-                    .disabled(!viewModel.capabilities.canJumpDiff)
+                    .disabled(!caps.canJumpDiff)
 
                     Button(settingsStore.t("menu.review.revert_ref")) {
                         viewModel.revertSelectedLabelToReference()
                     }
                     .keyboardShortcut("r", modifiers: [.control, .option])
-                    .disabled(!viewModel.capabilities.canRevertSelectedLabel)
+                    .disabled(!caps.canRevertSelectedLabel)
 
-                    if viewModel.capabilities.canExitProofreadMode {
+                    if caps.canExitProofreadMode {
                         Button(settingsStore.t("menu.review.exit")) {
                             viewModel.exitProofreadMode()
                         }

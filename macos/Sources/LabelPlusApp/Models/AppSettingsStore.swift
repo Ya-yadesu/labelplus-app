@@ -266,7 +266,17 @@ enum ExportTemplateFormatter {
         currentFileURL: URL?,
         imagesDirectoryURL: URL?
     ) -> String {
-        let fileBase = currentFileURL?.deletingPathExtension().lastPathComponent ?? "translation"
+        let fileBase: String
+        if let url = currentFileURL {
+            let name = url.lastPathComponent
+            if name.lowercased().hasSuffix(".proofread.json"), name.count > ".proofread.json".count {
+                fileBase = String(name.dropLast(".proofread.json".count))
+            } else {
+                fileBase = url.deletingPathExtension().lastPathComponent
+            }
+        } else {
+            fileBase = "translation"
+        }
         let dirName = currentFileURL?.deletingLastPathComponent().lastPathComponent
             ?? imagesDirectoryURL?.lastPathComponent
             ?? "Project"
@@ -671,6 +681,8 @@ struct CanvasDigitGroupSequencer {
 private struct PersistedSettingsPayload: Codable {
     var appLanguage: AppLanguage
     var uiTheme: AppUITheme
+    var darkModeCanvasDimEnabled: Bool
+    var darkModeCanvasDimOpacity: Double
     var autoCheckUpdate: Bool
     var lastUpdateNoticeTimestamp: TimeInterval
     var autoOpenLastFile: Bool
@@ -701,6 +713,8 @@ private struct PersistedSettingsPayload: Codable {
     init(
         appLanguage: AppLanguage = .system,
         uiTheme: AppUITheme = .nativeStudio,
+        darkModeCanvasDimEnabled: Bool = true,
+        darkModeCanvasDimOpacity: Double = AppSettingsStore.defaultDarkModeCanvasDimOpacity,
         autoCheckUpdate: Bool = true,
         lastUpdateNoticeTimestamp: TimeInterval = 0,
         autoOpenLastFile: Bool = false,
@@ -730,6 +744,8 @@ private struct PersistedSettingsPayload: Codable {
     ) {
         self.appLanguage = appLanguage
         self.uiTheme = uiTheme
+        self.darkModeCanvasDimEnabled = darkModeCanvasDimEnabled
+        self.darkModeCanvasDimOpacity = darkModeCanvasDimOpacity.clamped(to: AppSettingsStore.darkModeCanvasDimOpacityRange)
         self.autoCheckUpdate = autoCheckUpdate
         self.lastUpdateNoticeTimestamp = lastUpdateNoticeTimestamp
         self.autoOpenLastFile = autoOpenLastFile
@@ -769,6 +785,11 @@ private struct PersistedSettingsPayload: Codable {
         let defaults = PersistedSettingsPayload()
         self.appLanguage = try c.decodeIfPresent(AppLanguage.self, forKey: .appLanguage) ?? defaults.appLanguage
         self.uiTheme = try c.decodeIfPresent(AppUITheme.self, forKey: .uiTheme) ?? defaults.uiTheme
+        self.darkModeCanvasDimEnabled = try c.decodeIfPresent(Bool.self, forKey: .darkModeCanvasDimEnabled) ?? defaults.darkModeCanvasDimEnabled
+        self.darkModeCanvasDimOpacity = (
+            try c.decodeIfPresent(Double.self, forKey: .darkModeCanvasDimOpacity)
+                ?? defaults.darkModeCanvasDimOpacity
+        ).clamped(to: AppSettingsStore.darkModeCanvasDimOpacityRange)
         self.autoCheckUpdate = try c.decodeIfPresent(Bool.self, forKey: .autoCheckUpdate) ?? defaults.autoCheckUpdate
         self.lastUpdateNoticeTimestamp = try c.decodeIfPresent(TimeInterval.self, forKey: .lastUpdateNoticeTimestamp) ?? defaults.lastUpdateNoticeTimestamp
         self.autoOpenLastFile = try c.decodeIfPresent(Bool.self, forKey: .autoOpenLastFile) ?? defaults.autoOpenLastFile
@@ -804,6 +825,17 @@ private struct PersistedSettingsPayload: Codable {
 final class AppSettingsStore: ObservableObject {
     nonisolated static let defaultStorageKey = "com.labelplus.app.settings.v1"
     nonisolated static let maxRecentFilesCount = 20
+    nonisolated static let darkModeCanvasDimOpacityRange: ClosedRange<Double> = 0.05...0.50
+    nonisolated static let defaultDarkModeCanvasDimOpacity: Double = 0.15
+
+    nonisolated static func effectiveCanvasDimOpacity(
+        isDarkMode: Bool,
+        isEnabled: Bool,
+        intensity: Double
+    ) -> Double {
+        guard isDarkMode, isEnabled else { return 0.0 }
+        return intensity.clamped(to: darkModeCanvasDimOpacityRange)
+    }
 
     // General & Runtime Preferences
     @Published var appLanguage: AppLanguage {
@@ -815,6 +847,17 @@ final class AppSettingsStore: ObservableObject {
         }
     }
     @Published var uiTheme: AppUITheme { didSet { persistIfReady() } }
+    @Published var darkModeCanvasDimEnabled: Bool { didSet { persistIfReady() } }
+    @Published var darkModeCanvasDimOpacity: Double {
+        didSet {
+            let clamped = darkModeCanvasDimOpacity.clamped(to: Self.darkModeCanvasDimOpacityRange)
+            if clamped != darkModeCanvasDimOpacity {
+                darkModeCanvasDimOpacity = clamped
+                return
+            }
+            persistIfReady()
+        }
+    }
     @Published var autoCheckUpdate: Bool { didSet { persistIfReady() } }
     @Published var lastUpdateNoticeTimestamp: TimeInterval { didSet { persistIfReady() } }
     @Published var autoOpenLastFile: Bool { didSet { persistIfReady() } }
@@ -873,6 +916,7 @@ final class AppSettingsStore: ObservableObject {
     private let persistDebounceInterval: TimeInterval
     private var isInitializing = true
     private var recentProgressByPath: [String: RecentFileProgress] = [:]
+    private var proofreadCompanionLPByProjectPath: [String: String] = [:]
     private var hasPendingSettingsPersist = false
     private var hasPendingProgressPersist = false
     private var settingsPersistWorkItem: DispatchWorkItem?
@@ -885,6 +929,10 @@ final class AppSettingsStore: ObservableObject {
 
     private var progressStorageKey: String {
         "\(storageKey).recentProgress"
+    }
+
+    private var proofreadCompanionStorageKey: String {
+        "\(storageKey).proofreadCompanions"
     }
 
     init(
@@ -908,6 +956,8 @@ final class AppSettingsStore: ObservableObject {
 
         self.appLanguage = payload.appLanguage
         self.uiTheme = payload.uiTheme
+        self.darkModeCanvasDimEnabled = payload.darkModeCanvasDimEnabled
+        self.darkModeCanvasDimOpacity = payload.darkModeCanvasDimOpacity
         self.autoCheckUpdate = payload.autoCheckUpdate
         self.lastUpdateNoticeTimestamp = payload.lastUpdateNoticeTimestamp
         self.autoOpenLastFile = payload.autoOpenLastFile
@@ -962,6 +1012,11 @@ final class AppSettingsStore: ObservableObject {
             }
         }
         self.recentProgressByPath = progressMap
+
+        if let compData = userDefaults.data(forKey: "\(storageKey).proofreadCompanions"),
+           let decodedComp = try? JSONDecoder().decode([String: String].self, from: compData) {
+            self.proofreadCompanionLPByProjectPath = decodedComp
+        }
 
         self.isInitializing = false
 
@@ -1088,6 +1143,44 @@ final class AppSettingsStore: ObservableObject {
             recentProgressByPath.removeAll()
             scheduleProgressPersist()
         }
+    }
+
+    // MARK: - Custom Proofread Companion LP Path Bindings
+
+    func recordProofreadCompanionLP(projectURL: URL, lpURL: URL) {
+        let key = projectURL.standardizedFileURL.path
+        let val = lpURL.standardizedFileURL.path
+        guard proofreadCompanionLPByProjectPath[key] != val else { return }
+        proofreadCompanionLPByProjectPath[key] = val
+        if let encoded = try? JSONEncoder().encode(proofreadCompanionLPByProjectPath) {
+            userDefaults.set(encoded, forKey: proofreadCompanionStorageKey)
+        }
+    }
+
+    func savedProofreadCompanionLP(for projectURL: URL) -> URL? {
+        let key = projectURL.standardizedFileURL.path
+        guard let raw = proofreadCompanionLPByProjectPath[key], !raw.isEmpty else {
+            return nil
+        }
+        return URL(fileURLWithPath: raw)
+    }
+
+    func resolvedProofreadCompanionLP(for projectURL: URL) -> URL {
+        if let custom = savedProofreadCompanionLP(for: projectURL) {
+            return custom
+        }
+        return Self.defaultProofreadCompanionLP(for: projectURL)
+    }
+
+    nonisolated static func defaultProofreadCompanionLP(for projectURL: URL) -> URL {
+        let name = projectURL.lastPathComponent
+        let dir = projectURL.deletingLastPathComponent()
+        if name.lowercased().hasSuffix(".proofread.json"), name.count > ".proofread.json".count {
+            let stem = String(name.dropLast(".proofread.json".count))
+            return dir.appendingPathComponent("\(stem).txt")
+        }
+        let stem = projectURL.deletingPathExtension().lastPathComponent
+        return dir.appendingPathComponent("\(stem).txt")
     }
 
     func t(_ key: String) -> String {
@@ -1238,6 +1331,8 @@ final class AppSettingsStore: ObservableObject {
         let payload = PersistedSettingsPayload(
             appLanguage: appLanguage,
             uiTheme: uiTheme,
+            darkModeCanvasDimEnabled: darkModeCanvasDimEnabled,
+            darkModeCanvasDimOpacity: darkModeCanvasDimOpacity,
             autoCheckUpdate: autoCheckUpdate,
             lastUpdateNoticeTimestamp: lastUpdateNoticeTimestamp,
             autoOpenLastFile: autoOpenLastFile,
