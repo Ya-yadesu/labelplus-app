@@ -514,4 +514,202 @@ final class PriorityFeaturesTests: XCTestCase {
         XCTAssertEqual(vm.reviewCompletionStats.completed, 0)
         XCTAssertFalse(vm.snapshot.isDirty)
     }
+
+    // MARK: - Code Review Regression Tests (R1, R2, R3, R4, R5/R8)
+
+    @MainActor
+    func testR1MovedProjectFolderPreservesPortableCompanionAndBlocksOverwritingOriginalTranslation() throws {
+        let (store1, suite1) = try makeIsolatedStore()
+        defer { cleanupDefaults(suite1) }
+        let (store2, suite2) = try makeIsolatedStore() // Simulates a fresh Mac / cleared UserDefaults
+        defer { cleanupDefaults(suite2) }
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lp-r1-portable-\(UUID().uuidString)", isDirectory: true)
+        let folderA = root.appendingPathComponent("第01话", isDirectory: true)
+        let folderB = root.appendingPathComponent("NAS同步副本/第01话", isDirectory: true)
+        try FileManager.default.createDirectory(at: folderA, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let seed = try DocumentSession.withPresetsAndPages(
+            presets: store1.engineCreationPresets,
+            pageNames: ["001.jpg"],
+            defaultFormat: .lpText
+        )
+        _ = try seed.addLabel(pageIndex: 0, x: 0.25, y: 0.35, categoryIndex: 0, translation: "原始翻译台词")
+        let refLPText = seed.exportLpText()
+
+        let origRefURL = folderA.appendingPathComponent("第01话.txt")
+        try refLPText.write(to: origRefURL, atomically: true, encoding: .utf8)
+
+        let projectURL = folderA.appendingPathComponent("第01话.proofread.json")
+        let companionURL = folderA.appendingPathComponent("第01话_校对.txt")
+
+        let vm = WorkspaceViewModel(settingsStore: store1)
+        XCTAssertTrue(vm.createProofreadProject(
+            lpText: refLPText,
+            proofreadURL: companionURL,
+            projectURL: projectURL,
+            referenceURL: origRefURL
+        ))
+        vm.updateSelectedTranslation("校对后新台词")
+        XCTAssertTrue(vm.saveDocument(bypassFormatCheck: true))
+
+        // Move the entire folder to a brand-new location and open with a completely empty UserDefaults store!
+        try FileManager.default.createDirectory(at: folderB.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: folderA, to: folderB)
+
+        let movedRefURL = folderB.appendingPathComponent("第01话.txt")
+        let movedProjectURL = folderB.appendingPathComponent("第01话.proofread.json")
+        let movedCompanionURL = folderB.appendingPathComponent("第01话_校对.txt")
+
+        let vmFresh = WorkspaceViewModel(settingsStore: store2)
+        XCTAssertTrue(vmFresh.openProofreadProject(url: movedProjectURL, skipUnsavedCheck: true, promptForBackup: false))
+        XCTAssertNil(vmFresh.pendingAmbiguousCompanion)
+        XCTAssertEqual(vmFresh.currentProofreadCompanionLPURL?.standardizedFileURL, movedCompanionURL.standardizedFileURL)
+        XCTAssertEqual(vmFresh.referenceTranslationURL?.standardizedFileURL, movedRefURL.standardizedFileURL)
+        // Attempting to retarget companion LP onto the protected original translation must fail!
+        XCTAssertFalse(vmFresh.retargetProofreadCompanionLP(to: movedRefURL))
+
+        vmFresh.updateSelectedTranslation("异地继续校对")
+        XCTAssertTrue(vmFresh.saveDocument(bypassFormatCheck: true))
+        XCTAssertTrue(try String(contentsOf: movedCompanionURL, encoding: .utf8).contains("异地继续校对"))
+        XCTAssertTrue(try String(contentsOf: movedRefURL, encoding: .utf8).contains("原始翻译台词"))
+        XCTAssertFalse(try String(contentsOf: movedRefURL, encoding: .utf8).contains("异地继续校对"))
+
+        // Scenario 2: Cleared UserDefaults AND missing sidecar metadata -> opening project with existing sibling `.txt`
+        // must NOT bind or silently overwrite the existing original translation!
+        let metaURL = folderB.appendingPathComponent(".\(movedProjectURL.lastPathComponent).meta.json")
+        try? FileManager.default.removeItem(at: metaURL)
+
+        let (store3, suite3) = try makeIsolatedStore()
+        defer { cleanupDefaults(suite3) }
+        let vmNoMeta = WorkspaceViewModel(settingsStore: store3)
+        XCTAssertTrue(vmNoMeta.openProofreadProject(url: movedProjectURL, skipUnsavedCheck: true, promptForBackup: false))
+        let pending = try XCTUnwrap(vmNoMeta.pendingAmbiguousCompanion)
+        XCTAssertEqual(pending.candidateLPURL.standardizedFileURL, movedRefURL.standardizedFileURL)
+        XCTAssertTrue(pending.matchesReferenceBaseline)
+        XCTAssertNil(vmNoMeta.currentProofreadCompanionLPURL)
+        XCTAssertNil(vmNoMeta.activeReconcileReport)
+        XCTAssertFalse(vmNoMeta.saveProofreadDocument())
+        XCTAssertTrue(try String(contentsOf: movedRefURL, encoding: .utf8).contains("原始翻译台词"))
+    }
+
+    @MainActor
+    func testR2R3R4StaleLPBlocksAutoRollbackMovedRewrittenNeedsReviewAndTransactionalStaleRevision() throws {
+        let (store, suiteName) = try makeIsolatedStore()
+        defer { cleanupDefaults(suiteName) }
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lp-r234-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let seed = try DocumentSession.withPresetsAndPages(
+            presets: store.engineCreationPresets,
+            pageNames: ["001.jpg"],
+            defaultFormat: .lpText
+        )
+        _ = try seed.addLabel(pageIndex: 0, x: 0.15, y: 0.20, categoryIndex: 0, translation: "台词A")
+        _ = try seed.addLabel(pageIndex: 0, x: 0.80, y: 0.80, categoryIndex: 0, translation: "台词B")
+
+        let lpURL = dir.appendingPathComponent("ep02_校对.txt")
+        let vm = WorkspaceViewModel(settingsStore: store)
+        XCTAssertTrue(vm.createProofreadProject(lpText: seed.exportLpText(), proofreadURL: lpURL, referenceURL: nil))
+        let projectURL = try XCTUnwrap(vm.currentFileURL)
+        let oldLPContent = try String(contentsOf: lpURL, encoding: .utf8)
+
+        // R2: Edit JSON to B, save both, then restore old LP to simulate JSON=B while LP stayed at old synced version A
+        // (and also test explicit partial save failure by making lp_path unwriteable temporarily)
+        vm.updateSelectedTranslation("最新校对内容B")
+        try FileManager.default.removeItem(at: lpURL)
+        try FileManager.default.createDirectory(at: lpURL, withIntermediateDirectories: true)
+        XCTAssertFalse(vm.saveProofreadDocument()) // JSON saved (lp_write_pending = true), LP write failed!
+        // Restore old LP file A on disk (as if the prior write failed without touching old LP)
+        try FileManager.default.removeItem(at: lpURL)
+        try oldLPContent.write(to: lpURL, atomically: true, encoding: .utf8)
+
+        let vmReopen = WorkspaceViewModel(settingsStore: store)
+        XCTAssertTrue(vmReopen.openProofreadProject(url: projectURL, skipUnsavedCheck: true, promptForBackup: false))
+        let staleReport = try XCTUnwrap(vmReopen.activeReconcileReport)
+        XCTAssertEqual(staleReport.status, .staleCompanionLp)
+        XCTAssertNotNil(staleReport.staleReason)
+        // Must NOT roll back JSON's new edit to old LP!
+        XCTAssertEqual(vmReopen.snapshot.pages[0].labels[0].effectiveText, "最新校对内容B")
+
+        // Rebuilding companion LP from project repairs LP to B and clears pending flag
+        XCTAssertTrue(vmReopen.rebuildCompanionLPFromProject())
+        XCTAssertTrue(try String(contentsOf: lpURL, encoding: .utf8).contains("最新校对内容B"))
+
+        // R3: One label simultaneously moved far AND rewritten -> exceeds match cost -> becomes deleted+added -> MUST require manual review!
+        let currentLP = try String(contentsOf: lpURL, encoding: .utf8)
+        let movedAndRewrittenLP = currentLP
+            .replacingOccurrences(of: "[0.1500,0.2000,1]\n最新校对内容B", with: "[0.9200,0.9400,1]\n完全重写的全新剧情")
+        try movedAndRewrittenLP.write(to: lpURL, atomically: true, encoding: .utf8)
+
+        let vmR3 = WorkspaceViewModel(settingsStore: store)
+        XCTAssertTrue(vmR3.openProofreadProject(url: projectURL, skipUnsavedCheck: true, promptForBackup: false))
+        let reviewReport = try XCTUnwrap(vmR3.activeReconcileReport)
+        XCTAssertEqual(reviewReport.status, .needsReview)
+        XCTAssertEqual(vmR3.snapshot.pages[0].labels[0].effectiveText, "最新校对内容B")
+        XCTAssertFalse(vmR3.snapshot.isDirty)
+
+        // R4a: Applying a report with an invalid second item leaves first item untouched (transactional)
+        let validEdit = ReconcileChangeItem(
+            id: 1,
+            pageIndex: 0,
+            pageName: "001.jpg",
+            kind: .textModified,
+            ambiguous: false,
+            matchCost: 0.1,
+            existingLabelIndex: 0,
+            existingDisplayNumber: 1,
+            existingText: "最新校对内容B",
+            existingX: 0.15,
+            existingY: 0.20,
+            existingCategoryIndex: 0,
+            existingCategoryName: nil,
+            externalDisplayNumber: 1,
+            externalText: "第一条不应落盘",
+            externalX: 0.15,
+            externalY: 0.20,
+            externalCategoryIndex: 0,
+            externalCategoryName: nil
+        )
+        let invalidSecond = ReconcileChangeItem(
+            id: 2,
+            pageIndex: 0,
+            pageName: "001.jpg",
+            kind: .categoryChanged,
+            ambiguous: false,
+            matchCost: 0.1,
+            existingLabelIndex: 1,
+            existingDisplayNumber: 2,
+            existingText: "台词B",
+            existingX: 0.80,
+            existingY: 0.80,
+            existingCategoryIndex: 0,
+            existingCategoryName: nil,
+            externalDisplayNumber: 2,
+            externalText: "无效分组",
+            externalX: 0.80,
+            externalY: 0.80,
+            externalCategoryIndex: 999,
+            externalCategoryName: nil
+        )
+        XCTAssertEqual(
+            vmR3.applyAcceptedReconcileChanges([validEdit, invalidSecond], expectedRevision: reviewReport.baseRevision),
+            0
+        )
+        XCTAssertEqual(vmR3.snapshot.pages[0].labels[0].effectiveText, "最新校对内容B")
+        XCTAssertFalse(vmR3.snapshot.isDirty)
+
+        // R4b: Mutating the project bumps revision -> applying stale report is rejected!
+        vmR3.updateSelectedTranslation("本地手动修改")
+        XCTAssertEqual(
+            vmR3.applyAcceptedReconcileChanges([validEdit], expectedRevision: reviewReport.baseRevision),
+            0
+        )
+        XCTAssertEqual(vmR3.snapshot.pages[0].labels[0].effectiveText, "本地手动修改")
+    }
 }

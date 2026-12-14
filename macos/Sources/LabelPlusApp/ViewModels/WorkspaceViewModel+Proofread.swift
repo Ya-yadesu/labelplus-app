@@ -1113,16 +1113,22 @@ extension WorkspaceViewModel {
         completedReviewLabelIDs.removeAll()
         selectedDeletedReferenceEntry = nil
         activeReconcileReport = nil
+        pendingAmbiguousCompanion = nil
     }
 
     // MARK: - External LP Reconcile (P1)
 
     /// Checks the companion `.txt` file against the opened v2 proofread project.
-    /// - Small non-ambiguous drift: auto-applies as a single undoable command (never writes to disk).
-    /// - Large/ambiguous drift or structural conflict: opens `ReconcileSheet`.
+    /// - Small non-ambiguous drift (only when JSON is unchanged since last sync and no add/delete):
+    ///   auto-applies as a single undoable command (never writes to disk).
+    /// - Stale LP after partial save, large/ambiguous/add/delete drift, or structural conflict:
+    ///   opens `ReconcileSheet` without touching the project.
     @discardableResult
     func reconcileCompanionLPIfNeeded() -> ReconcileReport? {
         guard isProofreadSession else { return nil }
+        guard case .bound = session.proofreadCompanionStatus() else {
+            return nil
+        }
         do {
             let report = try session.reconcileCompanionLp()
             handleReconcileReport(report)
@@ -1134,12 +1140,17 @@ extension WorkspaceViewModel {
     }
 
     @discardableResult
-    func reconcileExternalLPText(_ externalLP: String, externalPath: String? = nil) -> ReconcileReport? {
+    func reconcileExternalLPText(
+        _ externalLP: String,
+        externalPath: String? = nil,
+        allowAutoApply: Bool = false
+    ) -> ReconcileReport? {
         guard isProofreadSession else { return nil }
         do {
             let report = try session.reconcileExternalLp(
                 externalLp: externalLP,
-                externalLpPath: externalPath
+                externalLpPath: externalPath,
+                allowAutoApply: allowAutoApply
             )
             handleReconcileReport(report)
             return report
@@ -1156,7 +1167,10 @@ extension WorkspaceViewModel {
         case .autoApplicable:
             activeReconcileReport = nil
             do {
-                let applied = try session.applyReconcile(changes: report.changes)
+                let applied = try session.applyReconcile(
+                    expectedRevision: report.baseRevision,
+                    changes: report.changes
+                )
                 if applied > 0 {
                     fetchAndApplySnapshot(force: true)
                     syncCompletedIDsFromV2Snapshot()
@@ -1166,21 +1180,28 @@ extension WorkspaceViewModel {
             } catch {
                 reportError(error)
             }
-        case .needsReview, .structuralConflict:
+        case .needsReview, .structuralConflict, .staleCompanionLp:
             activeReconcileReport = report
         }
     }
 
     @discardableResult
-    func applyAcceptedReconcileChanges(_ accepted: [ReconcileChangeItem]) -> UInt32 {
+    func applyAcceptedReconcileChanges(
+        _ accepted: [ReconcileChangeItem],
+        expectedRevision: UInt64? = nil
+    ) -> UInt32 {
         guard isProofreadSession else { return 0 }
+        let targetRevision = expectedRevision ?? activeReconcileReport?.baseRevision ?? snapshot.revision
         activeReconcileReport = nil
         guard !accepted.isEmpty else {
             statusMessage = "已忽略外部 LP 改动，保留当前校对工程内容"
             return 0
         }
         do {
-            let applied = try session.applyReconcile(changes: accepted)
+            let applied = try session.applyReconcile(
+                expectedRevision: targetRevision,
+                changes: accepted
+            )
             fetchAndApplySnapshot(force: true)
             syncCompletedIDsFromV2Snapshot()
             recomputeProjectDiff(forceFull: true)
@@ -1190,6 +1211,23 @@ extension WorkspaceViewModel {
             reportError(error)
             return 0
         }
+    }
+
+    @discardableResult
+    func rebuildCompanionLPFromProject() -> Bool {
+        activeReconcileReport = nil
+        return saveProofreadDocument()
+    }
+
+    func inspectStaleCompanionLPManually(from report: ReconcileReport) {
+        let targetPath = report.externalLpPath ?? currentProofreadCompanionLPURL?.path
+        guard let targetPath else { return }
+        let url = URL(fileURLWithPath: targetPath)
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            lastErrorMessage = "无法读取配套 LP 文件：\(url.lastPathComponent)"
+            return
+        }
+        _ = reconcileExternalLPText(text, externalPath: targetPath, allowAutoApply: false)
     }
 
     func keepProofreadProjectIgnoringExternalLP() {

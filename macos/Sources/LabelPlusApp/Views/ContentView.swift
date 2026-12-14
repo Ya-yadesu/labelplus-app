@@ -27,6 +27,37 @@ struct ContentView: View {
                 p.horizontalHairline
             }
 
+            if let pending = viewModel.pendingAmbiguousCompanion {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(Color.orange)
+                    Text(
+                        pending.matchesReferenceBaseline
+                            ? "检测到同名「\(pending.candidateLPURL.lastPathComponent)」内容与原翻译稿一致，已阻止自动绑定与覆盖。请指定独立的配套校对稿 (.txt) 路径。"
+                            : "缺少可移植配套记录且目录中已存在同名「\(pending.candidateLPURL.lastPathComponent)」，保存前请先确认或指定配套校对稿 (.txt) 路径。"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(2)
+                    Spacer()
+                    if !pending.matchesReferenceBaseline {
+                        Button("确认使用该同名 .txt") {
+                            _ = viewModel.confirmAmbiguousCompanionLP()
+                        }
+                        .controlSize(.small)
+                    }
+                    Button("指定配套校对稿路径…") {
+                        viewModel.presentRetargetProofreadCompanionLPPanel()
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Color.orange.opacity(0.12))
+                p.horizontalHairline
+            }
+
             HSplitView {
                 CanvasWorkspaceView(viewModel: viewModel)
                     .frame(minWidth: 140, idealWidth: 740, maxWidth: .infinity, maxHeight: .infinity)

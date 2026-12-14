@@ -72,6 +72,14 @@ struct CanvasCenterRequest: Equatable {
     let token: Int
 }
 
+/// Companion `.txt` conflict detected when opening a v2 proofread project that has no portable
+/// sidecar metadata yet and encounters an existing sibling `.txt` that may be the original translation.
+struct AmbiguousProofreadCompanion: Equatable {
+    let projectURL: URL
+    let candidateLPURL: URL
+    let matchesReferenceBaseline: Bool
+}
+
 @MainActor
 final class WorkspaceViewModel: ObservableObject {
     let settingsStore: AppSettingsStore
@@ -110,6 +118,7 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var reviewFilter: ReviewFilterMode = .all
     @Published var isShowingEnterProofreadSheet: Bool = false
     @Published var activeReconcileReport: ReconcileReport?
+    @Published var pendingAmbiguousCompanion: AmbiguousProofreadCompanion?
     @Published var isShowingMultiMergeSheet: Bool = false
     @Published var multiMergeInitialDirectory: URL?
     @Published var multiMergeInitialFiles: [URL] = []

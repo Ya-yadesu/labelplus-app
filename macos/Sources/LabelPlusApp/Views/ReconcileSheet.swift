@@ -28,20 +28,104 @@ struct ReconcileSheet: View {
         report.changes.filter(\.ambiguous).count
     }
 
+    private var structuralAddDeleteCount: Int {
+        report.changes.filter { $0.kind == .added || $0.kind == .deleted }.count
+    }
+
+    private var sheetHeight: CGFloat {
+        switch report.status {
+        case .structuralConflict: return 380
+        case .staleCompanionLp: return 340
+        case .noDrift, .autoApplicable, .needsReview: return 540
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if report.status == .structuralConflict {
+            if report.status == .staleCompanionLp {
+                staleCompanionLPBody
+            } else if report.status == .structuralConflict {
                 structuralConflictBody
             } else {
                 manualReviewBody
             }
         }
         .padding(20)
-        .frame(width: 680, height: report.status == .structuralConflict ? 380 : 540)
+        .frame(width: 680, height: sheetHeight)
         .background(palette.panelBackground)
         .onAppear {
-            // Default to selecting clear non-ambiguous changes while leaving ambiguous ones unchecked for explicit review.
-            selectedIDs = Set(report.changes.filter { !$0.ambiguous }.map(\.id))
+            // Default to selecting clear non-ambiguous in-place edits; leave ambiguous & add/delete unchecked for explicit confirmation.
+            selectedIDs = Set(
+                report.changes
+                    .filter { !$0.ambiguous && $0.kind != .added && $0.kind != .deleted }
+                    .map(\.id)
+            )
+        }
+    }
+
+    // MARK: - Stale Companion LP Body (R2)
+
+    private var staleCompanionLPBody: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ThemeSheetHeader(
+                icon: "exclamationmark.shield.fill",
+                tint: .orange,
+                title: "配套校对稿 (.txt) 可能已过期，已阻止自动回流",
+                subtitle: "为防止旧版「\(externalFileName)」覆盖校对工程中的最新修改，本次打开未执行自动同步。"
+            )
+
+            palette.horizontalHairline
+
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "info.circle.fill")
+                    .font(.callout)
+                    .foregroundStyle(Color.orange)
+                    .padding(.top, 1)
+                Text(report.staleReason ?? "上次保存可能未能将配套 .txt 完整写盘，当前校对工程 JSON 含有更新内容。")
+                    .font(.callout)
+                    .foregroundStyle(Color.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: palette.rowCornerRadius, style: .continuous)
+                    .fill(palette.cardBackground)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: palette.rowCornerRadius, style: .continuous)
+                    .strokeBorder(Color.orange.opacity(0.35), lineWidth: 0.9)
+            )
+
+            Text("推荐直接以当前校对工程为准并立即重建配套 .txt；若您确实在外部编辑过该 .txt，也可以手动查看差异后再逐条决定。")
+                .font(.caption)
+                .foregroundStyle(Color.secondary)
+
+            Spacer(minLength: 0)
+
+            palette.horizontalHairline
+
+            HStack(spacing: 10) {
+                Button("查看旧版 LP 差异（手动核对）") {
+                    viewModel.inspectStaleCompanionLPManually(from: report)
+                }
+                .buttonStyle(.bordered)
+
+                Spacer()
+
+                Button("稍后处理") {
+                    viewModel.keepProofreadProjectIgnoringExternalLP()
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button("以工程为准并重建配套 LP（推荐）") {
+                    _ = viewModel.rebuildCompanionLPFromProject()
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
         }
     }
 
@@ -129,8 +213,12 @@ struct ReconcileSheet: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Color.primary)
 
-                if ambiguousCount > 0 {
-                    Label("含 \(ambiguousCount) 处模糊匹配（默认未勾选）", systemImage: "questionmark.circle.fill")
+                if ambiguousCount > 0 || structuralAddDeleteCount > 0 {
+                    let parts = [
+                        ambiguousCount > 0 ? "\(ambiguousCount) 处模糊匹配" : nil,
+                        structuralAddDeleteCount > 0 ? "\(structuralAddDeleteCount) 处增删" : nil
+                    ].compactMap { $0 }.joined(separator: "、")
+                    Label("含 \(parts)（默认未勾选）", systemImage: "questionmark.circle.fill")
                         .font(.caption)
                         .foregroundStyle(Color.orange)
                 }
@@ -142,9 +230,13 @@ struct ReconcileSheet: View {
                 }
                 .controlSize(.small)
 
-                if ambiguousCount > 0 {
-                    Button("仅选明确改动") {
-                        selectedIDs = Set(report.changes.filter { !$0.ambiguous }.map(\.id))
+                if ambiguousCount > 0 || structuralAddDeleteCount > 0 {
+                    Button("仅选明确修改") {
+                        selectedIDs = Set(
+                            report.changes
+                                .filter { !$0.ambiguous && $0.kind != .added && $0.kind != .deleted }
+                                .map(\.id)
+                        )
                     }
                     .controlSize(.small)
                 }
@@ -177,7 +269,10 @@ struct ReconcileSheet: View {
 
                 Button("应用已勾选的 \(selectedIDs.count) 处改动") {
                     let accepted = report.changes.filter { selectedIDs.contains($0.id) }
-                    _ = viewModel.applyAcceptedReconcileChanges(accepted)
+                    _ = viewModel.applyAcceptedReconcileChanges(
+                        accepted,
+                        expectedRevision: report.baseRevision
+                    )
                     dismiss()
                 }
                 .buttonStyle(.borderedProminent)

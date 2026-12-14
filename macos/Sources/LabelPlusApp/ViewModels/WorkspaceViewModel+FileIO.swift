@@ -109,15 +109,9 @@ extension WorkspaceViewModel {
         do {
             let isV2Project = isProofreadProjectFile(path: url.path)
             var loaded: DocumentSession
-            var companionLPURL: URL?
             if isV2Project {
                 guard validateProjectName(url) else { return }
-                let resolvedLP = settingsStore.resolvedProofreadCompanionLP(for: url)
-                companionLPURL = resolvedLP
-                loaded = try DocumentSession.fromProofreadFileWithLpPath(
-                    path: url.path,
-                    lpPath: resolvedLP.path
-                )
+                loaded = try loadV2ProofreadSession(for: url)
             } else {
                 loaded = try DocumentSession.fromAnyFile(path: url.path)
             }
@@ -143,7 +137,7 @@ extension WorkspaceViewModel {
                         secondaryTitle: "打开原工程"
                     ) {
                         let backupSession = try DocumentSession.fromProofreadFile(path: newerPair.jsonURL.path)
-                        let lpTarget = companionLPURL ?? settingsStore.resolvedProofreadCompanionLP(for: url)
+                        let lpTarget = safeRecoveryCompanionLPURL(for: url, loadedSession: loaded)
                         try backupSession.markProofreadRecovered(
                             projectPath: url.path,
                             lpPath: lpTarget.path
@@ -176,6 +170,7 @@ extension WorkspaceViewModel {
             hudState.lastBackupDate = nil
             if isProofreadSession {
                 activateV2ProofreadReviewMode()
+                syncV2ProofreadMetadataAfterOpen(for: url)
             }
 
             // Restore prior page & label progress if still valid (never auto-selecting a soft-deleted slot)
@@ -208,6 +203,8 @@ extension WorkspaceViewModel {
                 statusMessage = isProofreadSession
                     ? "已从校对备份 \(backupName) 恢复（未保存，按 ⌘S 将写回工程与重建校对 LP）"
                     : "已从备份 \(backupName) 恢复（确认后请按 ⌘S 保存）"
+            } else if pendingAmbiguousCompanion != nil {
+                statusMessage = "已打开校对工程「\(url.lastPathComponent)」，请先确认配套校对稿 (.txt) 路径以免误覆盖原翻译稿"
             } else {
                 statusMessage = "已打开 \(url.lastPathComponent)（\(formatName(snapshot.sourceFormat))）"
                 if isProofreadSession {
@@ -219,6 +216,59 @@ extension WorkspaceViewModel {
         }
     }
 
+
+    private func loadV2ProofreadSession(for projectURL: URL) throws -> DocumentSession {
+        // Portable sidecar metadata in the Engine ALWAYS takes precedence over local UserDefaults cache.
+        // Only pass a cached custom path when explicitly recorded, never blindly guessing an existing sibling `.txt`.
+        if let cachedCustom = settingsStore.savedProofreadCompanionLP(for: projectURL) {
+            return try DocumentSession.fromProofreadFileWithLpPath(
+                path: projectURL.path,
+                lpPath: cachedCustom.path
+            )
+        }
+        return try DocumentSession.fromProofreadFile(path: projectURL.path)
+    }
+
+    private func safeRecoveryCompanionLPURL(for projectURL: URL, loadedSession: DocumentSession?) -> URL {
+        if let boundPath = loadedSession?.proofreadCompanionLpPath(), !boundPath.isEmpty {
+            return URL(fileURLWithPath: boundPath)
+        }
+        if let cached = settingsStore.savedProofreadCompanionLP(for: projectURL) {
+            return cached
+        }
+        let defaultLP = AppSettingsStore.defaultProofreadCompanionLP(for: projectURL)
+        if !FileManager.default.fileExists(atPath: defaultLP.path) {
+            return defaultLP
+        }
+        // Avoid blindly overwriting an existing sibling `.txt` that might be the original translation.
+        let stem = defaultLP.deletingPathExtension().lastPathComponent
+        return defaultLP.deletingLastPathComponent().appendingPathComponent("\(stem)_恢复校对.txt")
+    }
+
+    private func syncV2ProofreadMetadataAfterOpen(for projectURL: URL, fallbackReferenceURL: URL? = nil) {
+        if let refPath = session.proofreadReferenceLpPath(), !refPath.isEmpty {
+            referenceTranslationURL = URL(fileURLWithPath: refPath)
+        } else if let fallbackReferenceURL {
+            referenceTranslationURL = fallbackReferenceURL
+        }
+
+        switch session.proofreadCompanionStatus() {
+        case .bound(let lpPath):
+            pendingAmbiguousCompanion = nil
+            settingsStore.recordProofreadCompanionLP(
+                projectURL: projectURL,
+                lpURL: URL(fileURLWithPath: lpPath)
+            )
+        case .ambiguousExistingFile(let candidatePath, let matchesReferenceBaseline):
+            pendingAmbiguousCompanion = AmbiguousProofreadCompanion(
+                projectURL: projectURL,
+                candidateLPURL: URL(fileURLWithPath: candidatePath),
+                matchesReferenceBaseline: matchesReferenceBaseline
+            )
+        case .unbound:
+            pendingAmbiguousCompanion = nil
+        }
+    }
 
     private func validateProjectName(_ url: URL) -> Bool {
         let suffix = ".proofread.json"
@@ -247,11 +297,7 @@ extension WorkspaceViewModel {
         }
         persistCurrentFileProgress()
         do {
-            let companionLP = settingsStore.resolvedProofreadCompanionLP(for: url)
-            var loaded = try DocumentSession.fromProofreadFileWithLpPath(
-                path: url.path,
-                lpPath: companionLP.path
-            )
+            var loaded = try loadV2ProofreadSession(for: url)
             var recoveredFromBackupName: String?
             if promptForBackup && settingsStore.autoCheckBackup,
                let newerPair = BackupManager.findNewerDifferentProofreadBackup(
@@ -268,9 +314,10 @@ extension WorkspaceViewModel {
                     secondaryTitle: "打开原工程"
                 ) {
                     let backupSession = try DocumentSession.fromProofreadFile(path: newerPair.jsonURL.path)
+                    let lpTarget = safeRecoveryCompanionLPURL(for: url, loadedSession: loaded)
                     try backupSession.markProofreadRecovered(
                         projectPath: url.path,
-                        lpPath: companionLP.path
+                        lpPath: lpTarget.path
                     )
                     loaded = backupSession
                     recoveredFromBackupName = newerPair.timestampName
@@ -281,6 +328,7 @@ extension WorkspaceViewModel {
             hudState.elapsedSeconds = 0
             hudState.lastBackupDate = nil
             activateV2ProofreadReviewMode()
+            syncV2ProofreadMetadataAfterOpen(for: url)
             settingsStore.recordRecentFile(
                 url: url,
                 pageIndex: selectedPageIndex ?? 0,
@@ -290,6 +338,8 @@ extension WorkspaceViewModel {
             requestAutoCenterOnCurrentLabel(animated: false)
             if let backupName = recoveredFromBackupName {
                 statusMessage = "已从校对备份 \(backupName) 恢复（未保存，按 ⌘S 将写回工程与重建校对 LP）"
+            } else if pendingAmbiguousCompanion != nil {
+                statusMessage = "已打开校对工程「\(url.lastPathComponent)」，请先确认配套校对稿 (.txt) 路径以免误覆盖原翻译稿"
             } else {
                 statusMessage = "已打开校对工程「" + url.lastPathComponent + "」"
                 reconcileCompanionLPIfNeeded()
@@ -340,6 +390,7 @@ extension WorkspaceViewModel {
                 lp: lpText,
                 projectPath: projectURL.path,
                 proofreadPath: proofreadURL.path,
+                referencePath: referenceURL?.path,
                 presets: settingsStore.engineColorMatchingPresets,
                 overwrite: false
             )
@@ -349,6 +400,7 @@ extension WorkspaceViewModel {
             replaceSession(loaded, fileURL: projectURL)
             imagesDirectoryURL = proofreadURL.deletingLastPathComponent()
             activateV2ProofreadReviewMode()
+            syncV2ProofreadMetadataAfterOpen(for: projectURL, fallbackReferenceURL: referenceURL)
             settingsStore.recordRecentFile(
                 url: projectURL,
                 pageIndex: selectedPageIndex ?? 0,
@@ -379,23 +431,26 @@ extension WorkspaceViewModel {
         if let path = session.proofreadCompanionLpPath(), !path.isEmpty {
             return URL(fileURLWithPath: path)
         }
-        guard let projectURL = currentFileURL else { return nil }
-        return settingsStore.resolvedProofreadCompanionLP(for: projectURL)
+        return nil
     }
 
     @discardableResult
     func retargetProofreadCompanionLP(to newLPURL: URL) -> Bool {
         guard isProofreadSession, let projectURL = currentFileURL else { return false }
         let normalized = newLPURL.standardizedFileURL.resolvingSymlinksInPath()
+        let engineRefNormalized = session.proofreadReferenceLpPath()
+            .map { URL(fileURLWithPath: $0).standardizedFileURL.resolvingSymlinksInPath() }
         guard newLPURL.pathExtension.lowercased() == "txt",
               normalized != projectURL.standardizedFileURL.resolvingSymlinksInPath(),
-              normalized != referenceTranslationURL?.standardizedFileURL.resolvingSymlinksInPath() else {
+              normalized != referenceTranslationURL?.standardizedFileURL.resolvingSymlinksInPath(),
+              normalized != engineRefNormalized else {
             lastErrorMessage = "请选择独立的 .txt 校对稿路径，不能覆盖原翻译稿或工程文件。"
             return false
         }
         do {
             try session.setProofreadCompanionLpPath(lpPath: newLPURL.path)
             settingsStore.recordProofreadCompanionLP(projectURL: projectURL, lpURL: newLPURL)
+            pendingAmbiguousCompanion = nil
             statusMessage = "已将配套校对稿路径更改为「\(newLPURL.lastPathComponent)」（按 ⌘S 立即写入）"
             return true
         } catch {
@@ -404,11 +459,25 @@ extension WorkspaceViewModel {
         }
     }
 
+    @discardableResult
+    func confirmAmbiguousCompanionLP() -> Bool {
+        guard let pending = pendingAmbiguousCompanion else { return false }
+        guard retargetProofreadCompanionLP(to: pending.candidateLPURL) else { return false }
+        reconcileCompanionLPIfNeeded()
+        return true
+    }
+
     func presentRetargetProofreadCompanionLPPanel() {
         guard isProofreadSession, let projectURL = currentFileURL else { return }
-        let currentLP = currentProofreadCompanionLPURL ?? AppSettingsStore.defaultProofreadCompanionLP(for: projectURL)
+        let currentLP = currentProofreadCompanionLPURL
+            ?? pendingAmbiguousCompanion?.candidateLPURL
+            ?? AppSettingsStore.defaultProofreadCompanionLP(for: projectURL)
         let defaultName: String
-        if settingsStore.useExportNameTemplate {
+        if pendingAmbiguousCompanion?.matchesReferenceBaseline == true {
+            let stem = AppSettingsStore.defaultProofreadCompanionLP(for: projectURL)
+                .deletingPathExtension().lastPathComponent
+            defaultName = "\(stem)_校对.txt"
+        } else if settingsStore.useExportNameTemplate {
             let base = ExportTemplateFormatter.resolveBaseName(
                 useTemplate: true,
                 template: settingsStore.exportNameTemplate,
@@ -434,8 +503,15 @@ extension WorkspaceViewModel {
 
     @discardableResult
     func saveProofreadDocument() -> Bool {
+        if let pending = pendingAmbiguousCompanion, session.proofreadCompanionLpPath() == nil {
+            lastErrorMessage = pending.matchesReferenceBaseline
+                ? "检测到同名「\(pending.candidateLPURL.lastPathComponent)」内容与原翻译稿一致，已阻止直接覆盖。请先指定独立的配套校对稿 (.txt) 路径。"
+                : "尚未确认校对工程的配套输出路径（目录中已存在同名「\(pending.candidateLPURL.lastPathComponent)」）。请先确认或重新指定配套 .txt 路径后再保存。"
+            return false
+        }
         do {
             try session.saveProofread()
+            pendingAmbiguousCompanion = nil
             resetTranslationCoalescing()
             fetchAndApplySnapshot()
             if let projectURL = currentFileURL,
@@ -483,7 +559,13 @@ extension WorkspaceViewModel {
                 let inferredName = BackupManager.inferredSourceFilename(forBackupURL: bakURL)
                     ?? "恢复校对工程.proofread.json"
                 let targetProjectURL = projectDir.appendingPathComponent(inferredName)
-                let targetLPURL = settingsStore.resolvedProofreadCompanionLP(for: targetProjectURL)
+                let existingProjectSession = FileManager.default.fileExists(atPath: targetProjectURL.path)
+                    ? (try? DocumentSession.fromProofreadFile(path: targetProjectURL.path))
+                    : nil
+                let targetLPURL = safeRecoveryCompanionLPURL(
+                    for: targetProjectURL,
+                    loadedSession: existingProjectSession
+                )
                 try loaded.markProofreadRecovered(
                     projectPath: targetProjectURL.path,
                     lpPath: targetLPURL.path
@@ -493,6 +575,7 @@ extension WorkspaceViewModel {
                 hudState.elapsedSeconds = 0
                 hudState.lastBackupDate = nil
                 activateV2ProofreadReviewMode()
+                syncV2ProofreadMetadataAfterOpen(for: targetProjectURL)
                 applyPageSwitchScaleStrategy()
                 statusMessage = "已从校对备份 \(bakURL.lastPathComponent) 恢复（未保存，按 ⌘S 将写回工程与重建压平 LP）"
                 return
