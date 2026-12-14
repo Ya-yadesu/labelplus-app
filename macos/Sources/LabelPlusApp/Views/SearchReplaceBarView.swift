@@ -157,7 +157,7 @@ struct SearchReplaceBarView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
-                    .disabled(viewModel.isProofreadSession || viewModel.searchMatches.isEmpty)
+                    .disabled(!viewModel.capabilities.canRunBatchReplaceAll || viewModel.searchMatches.isEmpty)
 
                     Spacer()
                 }

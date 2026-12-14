@@ -300,7 +300,7 @@ struct LabelTreePanelView: View {
                     Button(settingsStore.t("panel.review.mark_project_done")) {
                         viewModel.markAllProjectReviewCompleted()
                     }
-                    if !viewModel.isProofreadSession {
+                    if viewModel.capabilities.canExitProofreadMode {
                         Divider()
                         Button(settingsStore.t("menu.review.exit"), role: .destructive) {
                             viewModel.exitProofreadMode()

@@ -337,14 +337,14 @@ struct EnterProofreadSheet: View {
             suggestedURL = directory.appendingPathComponent("未命名翻译_校对.txt")
         }
 
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = suggestedURL.lastPathComponent
-        panel.directoryURL = suggestedURL.deletingLastPathComponent()
-        panel.title = "创建校对工程（立即落盘）"
-        panel.prompt = "创建校对工程"
-        panel.allowedContentTypes = [.plainText]
-        panel.message = "请选择新的 .txt 文件。已有翻译稿、校对稿和工程不会被覆盖。使用当前稿时，副本包含未保存的修改。"
-        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        guard let destination = WorkspaceDialogService.chooseSaveFile(
+            title: "创建校对工程（立即落盘）",
+            prompt: "创建校对工程",
+            defaultName: suggestedURL.lastPathComponent,
+            initialDirectory: suggestedURL.deletingLastPathComponent(),
+            allowedContentTypes: [.plainText],
+            message: "请选择新的 .txt 文件。已有翻译稿、校对稿和工程不会被覆盖。使用当前稿时，副本包含未保存的修改。"
+        ) else { return }
 
         let lpText: String
         if let ref = selectedReferenceURL {
@@ -376,18 +376,14 @@ struct EnterProofreadSheet: View {
     }
 
     private func pickProofreadProjectFile() -> URL? {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.json]
-        panel.title = "选择校对工程（.proofread.json）"
-        if let dir = selectedProofreadURL?.deletingLastPathComponent()
+        let dir = selectedProofreadURL?.deletingLastPathComponent()
             ?? openDocumentURL?.deletingLastPathComponent()
-            ?? viewModel.imagesDirectoryURL {
-            panel.directoryURL = dir
-        }
-        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+            ?? viewModel.imagesDirectoryURL
+        guard let url = WorkspaceDialogService.chooseOpenFile(
+            title: "选择校对工程（.proofread.json）",
+            allowedContentTypes: [.json],
+            initialDirectory: dir
+        ) else { return nil }
         guard isProofreadProjectFile(path: url.path) else {
             inlineErrorMessage = "「" + url.lastPathComponent + "」不是 v2 校对工程（schema_version 2）。"
             return nil
@@ -396,17 +392,11 @@ struct EnterProofreadSheet: View {
     }
 
     private func pickTranslationOrProofreadFile(title: String, initialDirectory: URL?) -> URL? {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.plainText, .json]
-        panel.title = title
-        if let dir = initialDirectory {
-            panel.directoryURL = dir
-        }
-        guard panel.runModal() == .OK else { return nil }
-        return panel.url
+        WorkspaceDialogService.chooseOpenFile(
+            title: title,
+            allowedContentTypes: [.plainText, .json],
+            initialDirectory: initialDirectory
+        )
     }
 
     // MARK: - Shared card

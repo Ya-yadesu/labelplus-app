@@ -168,6 +168,24 @@ final class WorkspaceViewModel: ObservableObject {
     private var canvasCenterCounter: Int = 0
     private var diffCacheCandidateSnapshot: ProjectSnapshot?
     private var diffCacheByPageName: [String: PageDiffSnapshot] = [:]
+    private var diffCacheRevision: UInt64 = 0
+    private var cachedSessionKind: SessionKind = .translation
+    private var cachedCategoryColorMap: [UInt32: Color] = [:]
+    private var cachedCategoryNameMap: [UInt32: String] = [:]
+    private var cachedCategoriesKey: [CategorySnapshot] = []
+    private struct ProofreadTableCacheKey: Equatable {
+        let sessionGeneration: Int
+        let snapshotRevision: UInt64
+        let pageIndex: UInt32
+        let pageName: String
+        let diffRevision: UInt64
+        let isProofreadSession: Bool
+        let filter: ReviewFilterMode
+        let completedIDs: Set<UInt64>
+        let markedIDs: Set<UInt64>
+    }
+    private var cachedProofreadTableKey: ProofreadTableCacheKey?
+    private var cachedProofreadTableRows: [ProofreadTableRow] = []
     private var remainingImageConflicts: [PendingImageConflict] = []
     private var lastCheckedPageNamesForMissingCount: [String] = []
     private var lastCheckedImagesDirForMissingCount: URL?
@@ -180,9 +198,11 @@ final class WorkspaceViewModel: ObservableObject {
 
         let initialSession = Self.createBlankSession(using: store)
         self.session = initialSession
+        self.cachedSessionKind = initialSession.sessionKind()
         let initialSnapshot = initialSession.snapshot()
         self.snapshot = initialSnapshot
         self.totalCharCount = Self.computeTotalCharCount(initialSnapshot)
+        refreshCategoryLookupCaches(for: initialSnapshot.categories)
 
         // Forward only settings properties read indirectly through `viewModel.settingsStore`
         // so editing ligature rules, quick inputs, presets, or recent progress never redraws the workspace.
@@ -280,12 +300,16 @@ final class WorkspaceViewModel: ObservableObject {
         return snapshot.isDirty ? "\(prefix)\(name) * - LabelPlus" : "\(prefix)\(name) - LabelPlus"
     }
 
+    var capabilities: WorkspaceCapabilities {
+        WorkspaceCapabilities.resolve(for: self)
+    }
+
     var currentPageDiff: PageDiffSnapshot? {
         guard reviewMode == .proofreadDual,
               let pageName = currentPage?.name else {
             return nil
         }
-        return projectDiff?.pages.first(where: { $0.pageName == pageName })
+        return diffCacheByPageName[pageName]
     }
 
     func diffEntry(forCandidateLabelIndex index: Int) -> LabelDiffEntry? {
@@ -315,25 +339,45 @@ final class WorkspaceViewModel: ObservableObject {
 
     /// Unified rows for the two-column proofread correspondence table ("翻译 | 校对"),
     /// transparently supporting both v2 proofread projects and legacy dual-file sessions.
+    /// Memoized so 60fps hover and column-divider drags are O(1).
     func proofreadTableRows(for page: PageSnapshot) -> [ProofreadTableRow] {
-        let pageDiff = projectDiff?.pages.first(where: { $0.pageName == page.name })
+        let key = ProofreadTableCacheKey(
+            sessionGeneration: sessionGeneration,
+            snapshotRevision: snapshot.revision,
+            pageIndex: page.index,
+            pageName: page.name,
+            diffRevision: diffCacheRevision,
+            isProofreadSession: isProofreadSession,
+            filter: reviewFilter,
+            completedIDs: completedReviewLabelIDs,
+            markedIDs: markedLabelIDs
+        )
+        if cachedProofreadTableKey == key {
+            return cachedProofreadTableRows
+        }
+        let pageDiff = diffCacheByPageName[page.name]
+        let rows: [ProofreadTableRow]
         if isProofreadSession {
-            return ProofreadTableBuilder.buildRowsForV2(
+            rows = ProofreadTableBuilder.buildRowsForV2(
                 page: page,
                 categories: snapshot.categories,
                 pageDiff: pageDiff,
                 markedLabelIDs: markedLabelIDs,
                 filter: reviewFilter
             )
+        } else {
+            rows = ProofreadTableBuilder.buildRowsForLegacy(
+                page: page,
+                categories: snapshot.categories,
+                pageDiff: pageDiff,
+                completedIDs: completedReviewLabelIDs,
+                markedLabelIDs: markedLabelIDs,
+                filter: reviewFilter
+            )
         }
-        return ProofreadTableBuilder.buildRowsForLegacy(
-            page: page,
-            categories: snapshot.categories,
-            pageDiff: pageDiff,
-            completedIDs: completedReviewLabelIDs,
-            markedLabelIDs: markedLabelIDs,
-            filter: reviewFilter
-        )
+        cachedProofreadTableKey = key
+        cachedProofreadTableRows = rows
+        return rows
     }
 
     func selectProofreadRow(_ row: ProofreadTableRow, focusEditor: Bool = false) {
@@ -507,14 +551,18 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func color(forCategoryIndex index: UInt32) -> Color {
-        guard let category = snapshot.categories.first(where: { $0.index == index }) else {
-            return .red
-        }
-        return Color(hex: category.colorHex)
+        cachedCategoryColorMap[index] ?? .red
     }
 
     func categoryName(forIndex index: UInt32) -> String {
-        snapshot.categories.first(where: { $0.index == index })?.name ?? "分组 \(index + 1)"
+        cachedCategoryNameMap[index] ?? "分组 \(index + 1)"
+    }
+
+    private func refreshCategoryLookupCaches(for categories: [CategorySnapshot]) {
+        guard categories != cachedCategoriesKey else { return }
+        cachedCategoriesKey = categories
+        cachedCategoryColorMap = Dictionary(uniqueKeysWithValues: categories.map { ($0.index, Color(hex: $0.colorHex)) })
+        cachedCategoryNameMap = Dictionary(uniqueKeysWithValues: categories.map { ($0.index, $0.name) })
     }
 
     func imageURL(forPageName name: String) -> URL? {
@@ -871,20 +919,16 @@ final class WorkspaceViewModel: ObservableObject {
 
         let defaultExt = settingsStore.defaultSaveFormat == .lpText ? "txt" : "json"
         let fileName = currentFileURL?.lastPathComponent ?? "未命名翻译.\(defaultExt)"
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "当前文档有未保存的修改"
-        alert.informativeText = "在\(actionDescription)之前，是否保存对「\(fileName)」的更改？"
-        alert.addButton(withTitle: "保存")
-        alert.addButton(withTitle: "不保存")
-        alert.addButton(withTitle: "取消")
 
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:
+        switch WorkspaceDialogService.confirmUnsavedChanges(
+            actionDescription: actionDescription,
+            documentName: fileName
+        ) {
+        case .save:
             return saveDocument(bypassFormatCheck: true) && !snapshot.isDirty
-        case .alertSecondButtonReturn:
+        case .discard:
             return true
-        default:
+        case .cancel:
             return false
         }
     }
@@ -913,36 +957,14 @@ final class WorkspaceViewModel: ObservableObject {
     func presentNewTranslationPanel(initialDirectory: URL? = nil) {
         guard confirmDiscardUnsavedChanges(actionDescription: "新建翻译") else { return }
 
-        let panel = NSSavePanel()
-        panel.title = "新建翻译文件"
-        panel.prompt = "下一步"
-        panel.canCreateDirectories = true
-        panel.isExtensionHidden = false
-
         let targetDir = initialDirectory ?? currentFileURL?.deletingLastPathComponent() ?? imagesDirectoryURL
-        if let targetDir {
-            panel.directoryURL = targetDir
-        }
-
-        let initialFormat = settingsStore.defaultSaveFormat
-        let defaultExt = initialFormat == .lpText ? "txt" : "json"
-        let folderStem = targetDir?.lastPathComponent ?? "未命名翻译"
-        panel.nameFieldStringValue = "\(folderStem).\(defaultExt)"
-        panel.allowedContentTypes = [initialFormat == .lpText ? .plainText : .json]
-        panel.allowsOtherFileTypes = false
-
-        let formatAccessory = NewTranslationFormatAccessory(initialFormat: initialFormat, panel: panel)
-        panel.accessoryView = formatAccessory.containerView
-
-        guard panel.runModal() == .OK, let rawURL = panel.url else { return }
-        let chosenFormat = formatAccessory.selectedFormat
-        let expectedExt = chosenFormat == .lpText ? "txt" : "json"
-        let finalURL: URL
-        if rawURL.pathExtension.lowercased() == expectedExt {
-            finalURL = rawURL
-        } else {
-            finalURL = rawURL.deletingPathExtension().appendingPathExtension(expectedExt)
-        }
+        guard let picked = WorkspaceDialogService.chooseNewTranslationDestination(
+            initialFormat: settingsStore.defaultSaveFormat,
+            initialDirectory: targetDir
+        ) else { return }
+        let rawURL = picked.rawURL
+        let finalURL = picked.finalURL
+        let chosenFormat = picked.format
 
         // Guard against overwriting read-only reference translation file
         if reviewMode.isInProofreadSession,
@@ -955,13 +977,13 @@ final class WorkspaceViewModel: ObservableObject {
         // Secondary overwrite confirmation if extension normalization changed rawURL to an existing file
         if finalURL.standardizedFileURL != rawURL.standardizedFileURL,
            FileManager.default.fileExists(atPath: finalURL.path) {
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "文件「\(finalURL.lastPathComponent)」已存在"
-            alert.informativeText = "新建翻译将在选择图片并确认后覆盖该已有文件，是否继续？"
-            alert.addButton(withTitle: "继续")
-            alert.addButton(withTitle: "取消")
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            guard WorkspaceDialogService.confirmBinary(
+                title: "文件「\(finalURL.lastPathComponent)」已存在",
+                message: "新建翻译将在选择图片并确认后覆盖该已有文件，是否继续？",
+                primaryTitle: "继续",
+                secondaryTitle: "取消",
+                style: .warning
+            ) else { return }
         }
 
         beginNewTranslationPictureSelection(targetFileURL: finalURL, format: chosenFormat.engineFormat)
@@ -1123,17 +1145,10 @@ final class WorkspaceViewModel: ObservableObject {
 
     func addExternalPicturesPanel() {
         guard !isProofreadSession else { return }
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = true
-        panel.title = "添加外部图片到当前项目"
-        panel.prompt = "添加图片"
-        if let dir = imagesDirectoryURL ?? currentFileURL?.deletingLastPathComponent() {
-            panel.directoryURL = dir
-        }
-        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
-        importExternalImageURLs(panel.urls)
+        let dir = imagesDirectoryURL ?? currentFileURL?.deletingLastPathComponent()
+        let urls = WorkspaceDialogService.chooseExternalImages(initialDirectory: dir)
+        guard !urls.isEmpty else { return }
+        importExternalImageURLs(urls)
     }
 
     func importExternalImageURLs(_ urls: [URL]) {
@@ -1324,12 +1339,7 @@ final class WorkspaceViewModel: ObservableObject {
 
     func openDocumentPanel() {
         guard confirmDiscardUnsavedChanges(actionDescription: "打开其他翻译文件") else { return }
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.title = "打开翻译文件（.txt / .json）"
-        if panel.runModal() == .OK, let url = panel.url {
+        if let url = WorkspaceDialogService.chooseOpenFile(title: "打开翻译文件（.txt / .json）") {
             openFile(url: url, skipUnsavedCheck: true, promptForBackup: true)
         }
     }
@@ -1365,13 +1375,12 @@ final class WorkspaceViewModel: ObservableObject {
                    for: url,
                    currentSnapshot: loaded.snapshot()
                ) {
-                let alert = NSAlert()
-                alert.alertStyle = .informational
-                alert.messageText = "检测到更新的自动备份"
-                alert.informativeText = "备份文件「\(newerBackup.lastPathComponent)」比当前翻译文件更新且内容存在差异，是否加载该备份内容？（加载后文档标记为未保存，按 ⌘S 将按原文件格式保存覆盖）"
-                alert.addButton(withTitle: "从备份恢复")
-                alert.addButton(withTitle: "打开原文件")
-                if alert.runModal() == .alertFirstButtonReturn {
+                if WorkspaceDialogService.confirmBinary(
+                    title: "检测到更新的自动备份",
+                    message: "备份文件「\(newerBackup.lastPathComponent)」比当前翻译文件更新且内容存在差异，是否加载该备份内容？（加载后文档标记为未保存，按 ⌘S 将按原文件格式保存覆盖）",
+                    primaryTitle: "从备份恢复",
+                    secondaryTitle: "打开原文件"
+                ) {
                     loaded = try DocumentSession.fromFile(path: newerBackup.path)
                     loaded.markRecovered(targetFormat: originalFormat)
                     recoveredFromBackupName = newerBackup.lastPathComponent
@@ -1422,7 +1431,7 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     var isProofreadSession: Bool {
-        session.sessionKind() == .proofread
+        cachedSessionKind == .proofread
     }
 
     private func validateProjectName(_ url: URL) -> Bool {
@@ -1529,23 +1538,22 @@ final class WorkspaceViewModel: ObservableObject {
 
     func recoverFromBackupPanel() {
         guard confirmDiscardUnsavedChanges(actionDescription: "从备份中恢复") else { return }
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.title = "选择要恢复的备份文件（.bak）"
+        var initialDir: URL?
         if let url = currentFileURL {
             let perFileBakDir = BackupManager.backupDirectory(for: url)
             let rootBakDir = BackupManager.backupRootDirectory(for: url)
             if FileManager.default.fileExists(atPath: perFileBakDir.path) {
-                panel.directoryURL = perFileBakDir
+                initialDir = perFileBakDir
             } else if FileManager.default.fileExists(atPath: rootBakDir.path) {
-                panel.directoryURL = rootBakDir
+                initialDir = rootBakDir
             } else {
-                panel.directoryURL = url.deletingLastPathComponent()
+                initialDir = url.deletingLastPathComponent()
             }
         }
-        guard panel.runModal() == .OK, let bakURL = panel.url else { return }
+        guard let bakURL = WorkspaceDialogService.chooseOpenFile(
+            title: "选择要恢复的备份文件（.bak）",
+            initialDirectory: initialDir
+        ) else { return }
 
         loadBackupFile(at: bakURL)
     }
@@ -1629,7 +1637,6 @@ final class WorkspaceViewModel: ObservableObject {
         }) {
             return false
         }
-        let panel = NSSavePanel()
         let ext = format == .lpText ? "txt" : "json"
         let baseName: String
         if !useExportTemplate, currentFileURL == nil, let recovered = recoveredSuggestedBaseName, !recovered.isEmpty {
@@ -1642,16 +1649,13 @@ final class WorkspaceViewModel: ObservableObject {
                 imagesDirectoryURL: imagesDirectoryURL
             )
         }
-        panel.nameFieldStringValue = "\(baseName).\(ext)"
-        if let dir = currentFileURL?.deletingLastPathComponent() ?? imagesDirectoryURL {
-            panel.directoryURL = dir
-        }
-        if isProofreadSession {
-            panel.allowedContentTypes = [.plainText]
-            panel.message = "导出压平的 LP 副本。请选择新的 .txt 文件，不会覆盖已有文件。"
-        }
-        panel.title = useExportTemplate ? "导出为 \(formatName(format))" : "保存为 \(formatName(format))"
-        if panel.runModal() == .OK, let url = panel.url {
+        if let url = WorkspaceDialogService.chooseSaveFile(
+            title: useExportTemplate ? "导出为 \(formatName(format))" : "保存为 \(formatName(format))",
+            defaultName: "\(baseName).\(ext)",
+            initialDirectory: currentFileURL?.deletingLastPathComponent() ?? imagesDirectoryURL,
+            allowedContentTypes: isProofreadSession ? [.plainText] : nil,
+            message: isProofreadSession ? "导出压平的 LP 副本。请选择新的 .txt 文件，不会覆盖已有文件。" : nil
+        ) {
             if isProofreadSession { return exportProofreadLP(to: url) }
             return saveDocument(to: url, format: format)
         }
@@ -1782,15 +1786,13 @@ final class WorkspaceViewModel: ObservableObject {
         } else if let refURL = currentFileURL {
             targetURL = ReviewProgressStore.suggestedProofreadCopyURL(for: refURL)
         } else {
-            let panel = NSSavePanel()
             let ext = settingsStore.defaultSaveFormat == .lpText ? "txt" : "json"
-            panel.nameFieldStringValue = "未命名翻译_校对.\(ext)"
-            if let dir = imagesDirectoryURL {
-                panel.directoryURL = dir
-            }
-            panel.title = "创建校对稿文件（立即落盘）"
-            panel.prompt = "创建校对稿"
-            guard panel.runModal() == .OK, let picked = panel.url else { return false }
+            guard let picked = WorkspaceDialogService.chooseSaveFile(
+                title: "创建校对稿文件（立即落盘）",
+                prompt: "创建校对稿",
+                defaultName: "未命名翻译_校对.\(ext)",
+                initialDirectory: imagesDirectoryURL
+            ) else { return false }
             targetURL = picked
         }
 
@@ -2063,14 +2065,50 @@ final class WorkspaceViewModel: ObservableObject {
                 projectDiff = nil
                 diffCacheCandidateSnapshot = nil
                 diffCacheByPageName.removeAll()
+                diffCacheRevision &+= 1
                 return
             }
-            let full = ProofreadTableBuilder.buildV2ProjectDiff(snapshot: snapshot)
-            projectDiff = full
+
+            let canUseIncrementalV2: Bool = {
+                guard !forceFull,
+                      let prev = diffCacheCandidateSnapshot,
+                      !diffCacheByPageName.isEmpty,
+                      prev.categories == snapshot.categories,
+                      prev.pages.count == snapshot.pages.count else {
+                    return false
+                }
+                for i in snapshot.pages.indices where snapshot.pages[i].name != prev.pages[i].name {
+                    return false
+                }
+                return true
+            }()
+
+            if !canUseIncrementalV2 {
+                let full = ProofreadTableBuilder.buildV2ProjectDiff(snapshot: snapshot)
+                projectDiff = full
+                diffCacheCandidateSnapshot = snapshot
+                diffCacheByPageName = Dictionary(
+                    uniqueKeysWithValues: full.pages.map { ($0.pageName, $0) }
+                )
+                diffCacheRevision &+= 1
+                return
+            }
+
+            guard let prev = diffCacheCandidateSnapshot else { return }
+            var anyPageUpdated = false
+            for i in snapshot.pages.indices {
+                let currPage = snapshot.pages[i]
+                if currPage != prev.pages[i] {
+                    anyPageUpdated = true
+                    diffCacheByPageName[currPage.name] = ProofreadTableBuilder.buildV2PageDiff(
+                        page: currPage,
+                        categories: snapshot.categories
+                    )
+                }
+            }
             diffCacheCandidateSnapshot = snapshot
-            diffCacheByPageName = Dictionary(
-                uniqueKeysWithValues: full.pages.map { ($0.pageName, $0) }
-            )
+            guard anyPageUpdated, let existingDiff = projectDiff else { return }
+            rebuildProjectDiffTotals(from: existingDiff)
             return
         }
 
@@ -2079,6 +2117,7 @@ final class WorkspaceViewModel: ObservableObject {
             projectDiff = nil
             diffCacheCandidateSnapshot = nil
             diffCacheByPageName.removeAll()
+            diffCacheRevision &+= 1
             return
         }
 
@@ -2103,6 +2142,7 @@ final class WorkspaceViewModel: ObservableObject {
             diffCacheByPageName = Dictionary(
                 uniqueKeysWithValues: full.pages.map { ($0.pageName, $0) }
             )
+            diffCacheRevision &+= 1
             return
         }
 
@@ -2129,7 +2169,10 @@ final class WorkspaceViewModel: ObservableObject {
         }
         diffCacheCandidateSnapshot = snapshot
         guard anyPageUpdated, let existingDiff = projectDiff else { return }
+        rebuildProjectDiffTotals(from: existingDiff)
+    }
 
+    private func rebuildProjectDiffTotals(from existingDiff: ProjectDiffSnapshot) {
         var rebuiltPages: [PageDiffSnapshot] = []
         rebuiltPages.reserveCapacity(existingDiff.pages.count)
         var totalUnchanged: UInt32 = 0
@@ -2153,6 +2196,7 @@ final class WorkspaceViewModel: ObservableObject {
             totalAdded: totalAdded,
             totalDeleted: totalDeleted
         )
+        diffCacheRevision &+= 1
     }
 
     func restoreMissingReferencePage(named pageName: String) {
@@ -2548,6 +2592,7 @@ final class WorkspaceViewModel: ObservableObject {
         projectDiff = nil
         diffCacheCandidateSnapshot = nil
         diffCacheByPageName.removeAll()
+        diffCacheRevision &+= 1
         completedReviewLabelIDs.removeAll()
         selectedDeletedReferenceEntry = nil
     }
@@ -2946,29 +2991,22 @@ final class WorkspaceViewModel: ObservableObject {
         do {
             let result = try await UpdateCheckerService.checkLatestRelease()
             if result.hasUpdate {
-                let alert = NSAlert()
-                alert.alertStyle = .informational
-                alert.messageText = "发现新版本 \(result.latestVersion)"
-                alert.informativeText = "当前版本为 \(result.currentVersion)，最新版本 \(result.latestVersion) 已发布。是否前往下载页面查看更新说明？"
-                alert.addButton(withTitle: "前往下载页面")
-                alert.addButton(withTitle: "7 天后提醒我")
-                alert.addButton(withTitle: "关闭")
-
-                switch alert.runModal() {
-                case .alertFirstButtonReturn:
+                switch WorkspaceDialogService.presentUpdateAvailable(
+                    latestVersion: "\(result.latestVersion)",
+                    currentVersion: "\(result.currentVersion)"
+                ) {
+                case .download:
                     NSWorkspace.shared.open(result.releaseURL)
-                case .alertSecondButtonReturn:
+                case .remindLater:
                     settingsStore.lastUpdateNoticeTimestamp = Date().timeIntervalSince1970
-                default:
+                case .close:
                     break
                 }
             } else if userInitiated {
-                let alert = NSAlert()
-                alert.alertStyle = .informational
-                alert.messageText = "当前已是最新版本"
-                alert.informativeText = "LabelPlus 当前版本 \(result.currentVersion) 已是最新。"
-                alert.addButton(withTitle: "好")
-                alert.runModal()
+                WorkspaceDialogService.showInfoAlert(
+                    title: "当前已是最新版本",
+                    message: "LabelPlus 当前版本 \(result.currentVersion) 已是最新。"
+                )
                 statusMessage = "当前已是最新版本（\(result.currentVersion)）"
             }
         } catch {
@@ -2990,15 +3028,13 @@ final class WorkspaceViewModel: ObservableObject {
         ) {
             return
         }
-        let panel = NSSavePanel()
         let pageStem = (page.name as NSString).deletingPathExtension
         let safeStem = pageStem.isEmpty ? page.name : pageStem
-        panel.nameFieldStringValue = "\(safeStem).txt"
-        if let dir = imagesDirectoryURL ?? currentFileURL?.deletingLastPathComponent() {
-            panel.directoryURL = dir
-        }
-        panel.title = "导出当前页（\(page.name)）为 LP 文件"
-        if panel.runModal() == .OK, let url = panel.url {
+        if let url = WorkspaceDialogService.chooseSaveFile(
+            title: "导出当前页（\(page.name)）为 LP 文件",
+            defaultName: "\(safeStem).txt",
+            initialDirectory: imagesDirectoryURL ?? currentFileURL?.deletingLastPathComponent()
+        ) {
             do {
                 try session.savePageLpText(pageIndex: UInt32(pageIndex), path: url.path)
                 statusMessage = "已导出当前页：\(url.lastPathComponent)"
@@ -3244,6 +3280,7 @@ final class WorkspaceViewModel: ObservableObject {
             || zip(snapshot.pages, newSnapshot.pages).contains { $0.name != $1.name }
 
         snapshot = newSnapshot
+        refreshCategoryLookupCaches(for: newSnapshot.categories)
         totalCharCount = Self.computeTotalCharCount(newSnapshot)
         if isProofreadSession {
             syncCompletedIDsFromV2Snapshot()
@@ -3282,6 +3319,9 @@ final class WorkspaceViewModel: ObservableObject {
             listenerToken = nil
         }
         session = newSession
+        cachedSessionKind = newSession.sessionKind()
+        cachedProofreadTableKey = nil
+        cachedProofreadTableRows = []
         sessionGeneration &+= 1
         currentFileURL = fileURL
         fetchAndApplySnapshot(force: true)
@@ -3366,55 +3406,6 @@ final class WorkspaceViewModel: ObservableObject {
         case .lpText: return "LP 文本"
         case .meoJson: return "MEO JSON"
         }
-    }
-}
-
-/// Native AppKit accessory view for the New Translation `NSSavePanel` letting the user pick
-/// `.txt` (LP Text) or `.json` (MEO JSON) and auto-syncing the filename extension.
-@MainActor
-private final class NewTranslationFormatAccessory: NSObject {
-    let containerView: NSView
-    private let popup: NSPopUpButton
-    private weak var panel: NSSavePanel?
-    private let formats: [DefaultSaveFormat] = [.lpText, .meoJson]
-    private(set) var selectedFormat: DefaultSaveFormat
-
-    init(initialFormat: DefaultSaveFormat, panel: NSSavePanel) {
-        self.selectedFormat = initialFormat
-        self.panel = panel
-        self.containerView = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 42))
-        self.popup = NSPopUpButton(frame: NSRect(x: 108, y: 8, width: 220, height: 26), pullsDown: false)
-        super.init()
-
-        let label = NSTextField(labelWithString: "保存格式：")
-        label.frame = NSRect(x: 16, y: 12, width: 86, height: 18)
-        label.alignment = .right
-
-        for fmt in formats {
-            popup.addItem(withTitle: fmt.displayName)
-        }
-        if let idx = formats.firstIndex(of: initialFormat) {
-            popup.selectItem(at: idx)
-        }
-        popup.target = self
-        popup.action = #selector(formatChanged(_:))
-
-        containerView.addSubview(label)
-        containerView.addSubview(popup)
-    }
-
-    @objc private func formatChanged(_ sender: NSPopUpButton) {
-        let idx = sender.indexOfSelectedItem
-        guard idx >= 0, idx < formats.count else { return }
-        selectedFormat = formats[idx]
-        guard let panel else { return }
-        panel.allowedContentTypes = [selectedFormat == .lpText ? .plainText : .json]
-        panel.allowsOtherFileTypes = false
-        let ext = selectedFormat == .lpText ? "txt" : "json"
-        let currentName = panel.nameFieldStringValue
-        let stem = (currentName as NSString).deletingPathExtension
-        let safeStem = stem.isEmpty ? "未命名翻译" : stem
-        panel.nameFieldStringValue = "\(safeStem).\(ext)"
     }
 }
 
