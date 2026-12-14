@@ -712,4 +712,89 @@ final class PriorityFeaturesTests: XCTestCase {
         )
         XCTAssertEqual(vmR3.snapshot.pages[0].labels[0].effectiveText, "本地手动修改")
     }
+
+    @MainActor
+    func testR5R8SameSourceDuplicateBasenamesAreSelectableIndependentlyAndMergeEfficiently() throws {
+        let (store, suiteName) = try makeIsolatedStore()
+        defer { cleanupDefaults(suiteName) }
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lp-r5-merge-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        try Data("img".utf8).write(to: dir.appendingPathComponent("001.jpg"))
+
+        // Single translation file contains two different chapters' `001.jpg`!
+        let combinedFile = dir.appendingPathComponent("combined.txt")
+        let combinedText = """
+        \u{FEFF}1,0
+        -
+        框内
+        框外
+        -
+        合并测试
+
+        >>>>>>>>[chapter01/001.jpg]<<<<<<<<
+        ----------------[1]----------------[0.2000,0.3000,1]
+        第一章第一页
+
+        >>>>>>>>[chapter02/001.jpg]<<<<<<<<
+        ----------------[1]----------------[0.5000,0.6000,2]
+        第二章第一页
+
+        """
+        try combinedText.write(to: combinedFile, atomically: true, encoding: .utf8)
+
+        let src = try MultiTranslationMergeService.loadSource(from: combinedFile)
+        let plan = MultiTranslationMergeService.buildPlan(imagesDirectory: dir, sources: [src])
+
+        XCTAssertEqual(plan.diskSlots.count, 1)
+        let slot = plan.diskSlots[0]
+        XCTAssertEqual(slot.candidates.count, 2)
+        XCTAssertTrue(slot.hasSameSourceMultipleMatches)
+        XCTAssertTrue(slot.hasConflict)
+        // Distinct page-level IDs even though both come from the exact same source file!
+        XCTAssertNotEqual(slot.candidates[0].id, slot.candidates[1].id)
+        XCTAssertEqual(slot.candidates[0].pageIndex, 0)
+        XCTAssertEqual(slot.candidates[1].pageIndex, 1)
+
+        // Explicitly select the SECOND page (`chapter02/001.jpg`) and verify merge uses its exact page & category!
+        let secondChoice = slot.candidates[1].id
+        let planSecond = MultiTranslationMergeService.buildPlan(
+            imagesDirectory: dir,
+            sources: [src],
+            existingSelections: ["001.jpg": secondChoice]
+        )
+        XCTAssertEqual(planSecond.diskSlots[0].selectedCandidateID, secondChoice)
+
+        let mergedSecond = try MultiTranslationMergeService.buildMergedSession(
+            plan: planSecond,
+            includeUnmatchedDiskImages: true,
+            includeExtraNonDiskPages: false,
+            presets: store.engineColorMatchingPresets,
+            defaultFormat: .lpText
+        )
+        let snapSecond = mergedSecond.snapshot()
+        XCTAssertEqual(snapSecond.pages[0].labels.first?.effectiveText, "第二章第一页")
+        XCTAssertEqual(snapSecond.pages[0].labels.first?.categoryIndex, 1) // 框外
+
+        // Explicitly select the FIRST page (`chapter01/001.jpg`) and verify!
+        let firstChoice = slot.candidates[0].id
+        let planFirst = MultiTranslationMergeService.buildPlan(
+            imagesDirectory: dir,
+            sources: [src],
+            existingSelections: ["001.jpg": firstChoice]
+        )
+        let mergedFirst = try MultiTranslationMergeService.buildMergedSession(
+            plan: planFirst,
+            includeUnmatchedDiskImages: true,
+            includeExtraNonDiskPages: false,
+            presets: store.engineColorMatchingPresets,
+            defaultFormat: .lpText
+        )
+        let snapFirst = mergedFirst.snapshot()
+        XCTAssertEqual(snapFirst.pages[0].labels.first?.effectiveText, "第一章第一页")
+        XCTAssertEqual(snapFirst.pages[0].labels.first?.categoryIndex, 0) // 框内
+    }
 }

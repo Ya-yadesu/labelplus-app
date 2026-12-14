@@ -32,7 +32,7 @@ struct MultiTranslationMergeSheet: View {
 
     @State private var imagesDirectory: URL?
     @State private var sources: [LoadedTranslationSource] = []
-    @State private var selectionsByImageName: [String: UUID?] = [:]
+    @State private var selectionsByImageName: [String: TranslationCandidateID?] = [:]
     @State private var includeUnmatchedDiskImages: Bool = true
     @State private var includeExtraNonDiskPages: Bool = false
     @State private var filter: SlotFilter = .all
@@ -342,17 +342,20 @@ struct MultiTranslationMergeSheet: View {
             } else {
                 Picker(
                     "",
-                    selection: Binding<UUID?>(
-                        get: { slot.selectedSourceID },
+                    selection: Binding<TranslationCandidateID?>(
+                        get: { slot.selectedCandidateID },
                         set: { selectionsByImageName[slot.imageName] = $0 }
                     )
                 ) {
                     ForEach(slot.candidates) { cand in
+                        let pathHint = (slot.hasSameSourceMultipleMatches || cand.pageNameInSource != slot.imageName)
+                            ? " [\(cand.pageNameInSource)]"
+                            : ""
                         let snippet = cand.firstLinePreview.isEmpty ? "" : " · \(cand.firstLinePreview)"
-                        Text("\(cand.sourceFileName)（\(cand.labelCount)条\(snippet)）")
-                            .tag(Optional(cand.sourceID))
+                        Text("\(cand.sourceFileName)\(pathHint)（\(cand.labelCount)条\(snippet)）")
+                            .tag(Optional(cand.id))
                     }
-                    Text("不采用（留空）").tag(UUID?.none)
+                    Text("不采用（留空）").tag(TranslationCandidateID?.none)
                 }
                 .labelsHidden()
                 .controlSize(.small)
@@ -432,7 +435,7 @@ struct MultiTranslationMergeSheet: View {
 
     private func removeSource(_ id: UUID) {
         sources.removeAll { $0.id == id }
-        for (key, value) in selectionsByImageName where value == id {
+        for (key, value) in selectionsByImageName where value?.sourceID == id {
             selectionsByImageName.removeValue(forKey: key)
         }
     }
