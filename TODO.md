@@ -10,23 +10,27 @@
 
 - [ ] **UI 整体改版设计**：前置 4 项核心体验与校对工程能力已全部落地，可基于已模块化的 `Views/LabelPanel/`、`Views/Canvas/`、`Views/Settings/` 与 `WorkspaceCapabilities` 启动整体视觉与布局改版方案。
 
-### 2. 校对工程 P1 / P2 补齐
+### 2. 校对工程低优先级增强（按需）
 
-- [ ] **校对工程批量改写支持**：在 Rust 引擎 `ProofreadState` 中补齐 `batch_set_translations`（单步 `⌘Z` 撤销，自动跳过软删标号），从而在校对工程中开放查找「全部替换」、格式检查「一键修复」与全项目「繁简转换」。
-- [ ] **旧双文件校对升级为 v2 校对工程**：提供入口将既有「翻译 `.txt` + 校对 `.txt` + `.review.json`」迁移生成 `.proofread.json`，保留已删记录与校对完成状态。
-- [ ] **校对 UI 与新增面板三语文案补齐**：将两列校对对照表、右键菜单、筛选提示、已删恢复、`ReconcileSheet`、`MultiTranslationMergeSheet` 与悬停预览浮窗等文案补全到 `AppLocalization.swift`（简体中文 / 繁體中文 / English），并通过三语键一致性测试。
-- [ ] **校对工程低优先级增强（按需）**：校对中新增/重命名分组与删页的两层同步、打开 `.txt` 时同 stem 工程自动探测、重新挂基（把更新后的翻译稿合并进已有工程）、接入 SDK `ILpProofreadProject::get_name/set_name` 持久化工程显示名、分组颜色持久化、大项目（多话/数百标号）性能与体积实测。
-
-### 3. 性能与代码优化
-
-- [ ] **图片预加载**：预先在内存中解码缓存当前页前后各 2–3 张图片（含滑动窗口任务去重/取消与并发节流），消除大图（如测试工程 `macos/Tests/42`）切页时的短暂空白期。
+- [ ] **校对工程低优先级增强（按需）**：校对中新增/重命名分组与删页的两层同步、重新挂基（把更新后的翻译稿合并进已有工程）、接入 SDK `ILpProofreadProject::get_name/set_name` 持久化工程显示名、分组颜色持久化、大项目（多话/数百标号）性能与体积实测。
 
 ---
 
 ## 已完成归档
 
-### 日常体验修复与启动工作流优化
+### 校对工程 P1 / P2 补齐
 
+- [x] **校对工程批量改写支持（`batch_set_translations`）**：在 Rust 引擎 `ProofreadState` 中补齐事务化 `batch_set_translations`（预校验重复/越界、自动跳过软删标号、单步 `⌘Z` 撤销/重做）；在 macOS 端 `WorkspaceCapabilities` 与 `WorkspaceViewModel+Tools` 全面开放 v2 校对工程的查找「全部替换」、格式检查「一键修复」与全项目「繁简转换」。
+- [x] **旧双文件校对升级为 v2 校对工程**：新增 Rust `DocumentSession::migrate_dual_file_to_proofread_project` 与 macOS 端多处升级入口（菜单栏「校对 → 升级为 v2 校对工程…」、旧双文件校对表顶栏按钮、以及 `EnterProofreadSheet` 旧双 `.txt` 槽位页），将既有「原翻译 `.txt` + 校对 `.txt` + `.review.json`」迁移生成 `.proofread.json`，保留改动、软删虚影、新增标号与确认勾选状态。
+- [x] **打开 `.txt` 配套校对工程自动探测**：打开 `.txt` 文件时通过 `detectCompanionProofreadProject(forTextURL:)` 自动扫描同目录 `.proofread.json` 及其 `.meta.json` 绑定（优先匹配自定义配套校对稿，其次未绑定同 stem 工程，严格排除只读原翻译稿 `reference_lp_path`），弹出对话框供选择直接打开 v2 校对工程或仅按纯文本打开。
+- [x] **校对 UI 与新增面板三语文案补齐**：在 `L10n+{ZhHans,ZhHant,English}.swift` 补齐 148 组三语词条，覆盖 `LabelTreePanelView+ProofreadTable`（两列对照表、右键菜单、筛选提示、已删恢复）、`CanvasHoverPreviewOverlay`、`ReconcileSheet`、`MultiTranslationMergeSheet` 与 `EnterProofreadSheet`，并通过三语键一致性单元测试。
+
+### 性能优化、架构解耦与日常体验修复
+
+- [x] **滑动窗口图片预加载（±3 页）**：升级 `PageImageLoader` 支持当前页前后各 3 页按邻近度（`+1/-1/+2/-2/+3/-3`）后台异步预解码与 `384 MB` `NSCache` 预算；支持并发上限节流（2 路 `.utility`）、滑出窗口自动取消陈旧任务、以及前景切页与在途预解码任务复用（In-flight Coalescing），消除大图（如 `macos/Tests/42`）切页空白期。
+- [x] **主 ViewModel 状态收敛与视图重绘减负**：从 `WorkspaceViewModel` 抽出独立 `SearchReplaceState` 与 `WorkspaceSheetRouter`（`ViewModels/WorkspaceSubStates.swift`），将主 ViewModel 的 `@Published` 属性从 51 个压降至 30 个；在 `ContentView` 挂载独立 `SearchReplaceBarHost` 与 `WorkspaceSheetsHostModifier`，消除输入查找词或开关弹窗时的无关画布/列表重绘。
+- [x] **超长热点文件模块化拆分**：将 `AppLocalization.swift`（1,565 → 360 行）按语种拆入 `Models/Localization/L10n+{ZhHans,ZhHant,English}.swift`；将 `AppSettingsStore.swift`（1,423 → 862 行）中的纯工具拆入 `LigatureAndTemplateEngines.swift` 与 `ShortcutSystem.swift`；将 `CanvasAppKitViewport.swift`（1,170 → 800 行）中的点击/右键菜单/悬停逻辑拆入 `CanvasAppKitViewport+Interactions.swift`。
+- [x] **删除标号与撤回/重做的选区身份保持**：在 `removeLabel`、`undo`、`redo` 后基于引擎稳定 `runtimeId` 锚定 `selectedLabelIndex`，修复删除非当前标号后再按 `⌘Z` 导致高亮错位回已有译文标号的问题。
 - [x] **画布悬停浮窗防闪烁与交互后抑制**：为 `CanvasHoverState` 引入 280ms 悬停停留延迟（快速划过标号不闪窗、已展开热态无缝切换）及离开前抑制机制（`suppressUntilExit`）；新增标号、点选/拖拽标号及点击/恢复已删虚影后均抑制至指针离开热区再恢复，右键前主动清窗。
 - [x] **常驻高频快捷键速查（`ⓘ`）与空白画布快捷启动台**：在右侧「翻译编辑区」标题栏最右侧放置常驻 `ⓘ` 按钮（悬停自动弹出、点击固定展开，动态读取自定义快捷键，校对模式置顶高亮）；将空白画布升级为可交互启动台（`CanvasBlankStartView`），提供「新建翻译 / 打开文件 / 开始校对」3 张快捷入口与内置最多 10 条记录的「最近打开」卡片框，补齐简/繁/英三语词条。
 - [x] **项目图片选择器单击选行与双击穿梭修复**：移除 `ProjectPicturesSheet` 左右两栏列表行内截获鼠标事件的 `TapGesture(count: 2)`，改用 macOS 原生 `List(selection:)` + `.contextMenu(forSelectionType:menu:primaryAction:)` 直连 `NSTableView.doubleAction`；抽出 `ProjectPicturesShuttleState` 补齐筛选可见选区校验与 O(1) 页码映射，彻底恢复单击选行、`⌘`/`⇧` 多选、双击移入移出与右键操作。

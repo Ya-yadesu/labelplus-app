@@ -2,33 +2,35 @@ import SwiftUI
 
 struct FormatCheckerSheet: View {
     @ObservedObject var viewModel: WorkspaceViewModel
+    @ObservedObject var sheetRouter: WorkspaceSheetRouter
     @State private var selectedIssueID: String?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
 
     private var selectedIssue: FormatIssue? {
         if let id = selectedIssueID {
-            return viewModel.formatCheckerIssues.first(where: { $0.id == id })
+            return sheetRouter.formatCheckerIssues.first(where: { $0.id == id })
         }
-        return viewModel.formatCheckerIssues.first
+        return sheetRouter.formatCheckerIssues.first
     }
 
     var body: some View {
         let store = viewModel.settingsStore
         let p = store.uiTheme.palette(for: colorScheme)
+        let issues = sheetRouter.formatCheckerIssues
         return VStack(alignment: .leading, spacing: 14) {
             ThemeSheetHeader(
-                icon: viewModel.formatCheckerIssues.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
-                tint: viewModel.formatCheckerIssues.isEmpty ? .green : .orange,
+                icon: issues.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
+                tint: issues.isEmpty ? .green : .orange,
                 title: store.t("format.title"),
-                subtitle: viewModel.formatCheckerIssues.isEmpty
+                subtitle: issues.isEmpty
                     ? store.t("format.subtitle_clean")
-                    : store.f("format.subtitle_count", viewModel.formatCheckerIssues.count)
+                    : store.f("format.subtitle_count", issues.count)
             )
 
             p.horizontalHairline
 
-            if viewModel.formatCheckerIssues.isEmpty {
+            if issues.isEmpty {
                 Spacer()
                 HStack {
                     Spacer()
@@ -38,7 +40,7 @@ struct FormatCheckerSheet: View {
                 }
                 Spacer()
             } else {
-                List(viewModel.formatCheckerIssues, selection: $selectedIssueID) { issue in
+                List(issues, selection: $selectedIssueID) { issue in
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
@@ -78,14 +80,14 @@ struct FormatCheckerSheet: View {
                 .frame(minHeight: 220)
                 .onChange(of: selectedIssueID) { newID in
                     if let newID,
-                       let issue = viewModel.formatCheckerIssues.first(where: { $0.id == newID }) {
+                       let issue = sheetRouter.formatCheckerIssues.first(where: { $0.id == newID }) {
                         viewModel.jumpToFormatIssue(issue)
                     }
                 }
             }
 
             HStack(spacing: 10) {
-                if !viewModel.formatCheckerIssues.isEmpty {
+                if !sheetRouter.formatCheckerIssues.isEmpty {
                     Button(store.t("format.fix_all")) {
                         viewModel.fixAllFormatIssues()
                     }

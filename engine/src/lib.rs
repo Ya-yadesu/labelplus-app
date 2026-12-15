@@ -19,8 +19,9 @@ pub use diff::{
 pub use error::EngineError;
 pub use model::{
     CategoryPreset, CategorySnapshot, DEFAULT_COLOR_HEX_LIST, DocumentEvent, DocumentFormat,
-    LabelLayer, LabelSnapshot, PageRenameEntry, PageSnapshot, ProjectSnapshot, RestoreLabelInput,
-    SessionEventListener, SessionKind, TranslationUpdate,
+    LabelLayer, LabelSnapshot, PageRenameEntry, PageSnapshot, ProjectSnapshot,
+    ProofreadConfirmedTarget, RestoreLabelInput, SessionEventListener, SessionKind,
+    TranslationUpdate,
 };
 pub use proofread_meta::ProofreadCompanionStatus;
 pub use reconcile::{
@@ -1857,6 +1858,158 @@ mod tests {
         assert!(reopened
             .apply_reconcile(rev_before, vec![valid_change])
             .is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn proofread_batch_set_translations_skips_deleted_and_undoes_in_single_step() {
+        let dir = std::env::temp_dir().join(format!("lp-proofread-batch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lp_path = dir.join("ch01_校对.txt");
+        let seed = DocumentSession::new();
+        let p0 = seed.add_page("001.jpg".into()).unwrap();
+        seed.add_label(p0, 0.2, 0.2, 0, "hello one".into()).unwrap();
+        seed.add_label(p0, 0.4, 0.4, 0, "hello deleted".into()).unwrap();
+        seed.add_label(p0, 0.6, 0.6, 0, "hello three".into()).unwrap();
+
+        let session = DocumentSession::create_proofread_from_lp_text(
+            seed.export_lp_text(),
+            lp_path.to_string_lossy().into_owned(),
+            vec![],
+            true,
+        )
+        .unwrap();
+
+        // Confirm label 0 and soft-delete label 1
+        session.set_proofread_confirmed(0, 0, true).unwrap();
+        session.remove_label(0, 1).unwrap();
+
+        // Batch update targeting all 3 slots -> must skip soft-deleted slot 1 cleanly
+        let changed = session
+            .batch_set_translations(
+                vec![
+                    TranslationUpdate {
+                        page_index: 0,
+                        label_index: 0,
+                        translation: "HI one".into(),
+                    },
+                    TranslationUpdate {
+                        page_index: 0,
+                        label_index: 1,
+                        translation: "SHOULD NOT APPLY".into(),
+                    },
+                    TranslationUpdate {
+                        page_index: 0,
+                        label_index: 2,
+                        translation: "HI three".into(),
+                    },
+                ],
+                "查找并全部替换".into(),
+            )
+            .unwrap();
+        assert_eq!(changed, 2);
+
+        let snap = session.snapshot();
+        assert_eq!(snap.pages[0].labels[0].effective_text, "HI one");
+        assert!(!snap.pages[0].labels[0].proofread_confirmed);
+        assert!(snap.pages[0].labels[1].is_deleted);
+        assert_eq!(snap.pages[0].labels[1].effective_text, "hello deleted");
+        assert_eq!(snap.pages[0].labels[2].effective_text, "HI three");
+        assert_eq!(snap.undo_description.as_deref(), Some("查找并全部替换"));
+
+        // Single undo restores both texts AND label 0's previous confirmed state
+        session.undo().unwrap();
+        let after_undo = session.snapshot();
+        assert_eq!(after_undo.pages[0].labels[0].effective_text, "hello one");
+        assert!(after_undo.pages[0].labels[0].proofread_confirmed);
+        assert!(after_undo.pages[0].labels[1].is_deleted);
+        assert_eq!(after_undo.pages[0].labels[2].effective_text, "hello three");
+
+        // Single redo reapplies both cleanly
+        session.redo().unwrap();
+        let after_redo = session.snapshot();
+        assert_eq!(after_redo.pages[0].labels[0].effective_text, "HI one");
+        assert_eq!(after_redo.pages[0].labels[2].effective_text, "HI three");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrate_dual_file_to_proofread_project_preserves_edits_deletions_additions_and_confirmed() {
+        let dir = std::env::temp_dir().join(format!("lp-proofread-migrate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ref_path = dir.join("ch01_翻译.txt");
+        let proof_path = dir.join("ch01_校对.txt");
+        let proj_path = dir.join("ch01_校对.proofread.json");
+
+        let ref_session = DocumentSession::new();
+        let p0 = ref_session.add_page("001.jpg".into()).unwrap();
+        ref_session.add_label(p0, 0.2, 0.2, 0, "原句一".into()).unwrap();
+        ref_session.add_label(p0, 0.4, 0.4, 0, "原句二（将被删）".into()).unwrap();
+        ref_session.add_label(p0, 0.6, 0.6, 0, "原句三".into()).unwrap();
+        let ref_lp = ref_session.export_lp_text();
+        std::fs::write(&ref_path, &ref_lp).unwrap();
+
+        let cand_session = DocumentSession::new();
+        let cp0 = cand_session.add_page("001.jpg".into()).unwrap();
+        cand_session.add_label(cp0, 0.2, 0.2, 0, "校对一".into()).unwrap();
+        cand_session.add_label(cp0, 0.6, 0.6, 0, "原句三".into()).unwrap();
+        cand_session.add_label(cp0, 0.8, 0.8, 1, "校对新增四".into()).unwrap();
+        let cand_lp = cand_session.export_lp_text();
+        std::fs::write(&proof_path, &cand_lp).unwrap();
+
+        // Mark candidate active indices 0 ("校对一") and 2 ("校对新增四") as confirmed
+        let migrated = DocumentSession::migrate_dual_file_to_proofread_project(
+            ref_lp,
+            cand_lp,
+            vec![
+                ProofreadConfirmedTarget {
+                    page_name: "001.jpg".into(),
+                    active_label_index: 0,
+                },
+                ProofreadConfirmedTarget {
+                    page_name: "001.jpg".into(),
+                    active_label_index: 2,
+                },
+            ],
+            proj_path.to_string_lossy().into_owned(),
+            proof_path.to_string_lossy().into_owned(),
+            Some(ref_path.to_string_lossy().into_owned()),
+            vec![],
+            false,
+        )
+        .unwrap();
+
+        assert!(proj_path.exists());
+        assert!(!migrated.is_dirty());
+        assert!(!migrated.can_undo());
+
+        let snap = migrated.snapshot();
+        let labels = &snap.pages[0].labels;
+        assert_eq!(labels.len(), 4);
+        assert_eq!(labels[0].origin_text.as_deref(), Some("原句一"));
+        assert_eq!(labels[0].effective_text, "校对一");
+        assert!(labels[0].proofread_confirmed);
+        assert!(labels[1].is_deleted);
+        assert_eq!(labels[1].origin_text.as_deref(), Some("原句二（将被删）"));
+        assert_eq!(labels[2].effective_text, "原句三");
+        assert!(!labels[2].proofread_confirmed);
+        assert!(labels[3].origin_index.is_none());
+        assert_eq!(labels[3].effective_text, "校对新增四");
+        assert!(labels[3].proofread_confirmed);
+
+        // Re-opening from disk preserves everything cleanly with zero drift
+        let reopened = DocumentSession::from_proofread_file(
+            proj_path.to_string_lossy().into_owned(),
+        )
+        .unwrap();
+        assert_eq!(reopened.snapshot().pages[0].labels.len(), 4);
+        assert!(reopened.snapshot().pages[0].labels[1].is_deleted);
+        assert!(reopened.snapshot().pages[0].labels[0].proofread_confirmed);
+        assert!(reopened.snapshot().pages[0].labels[3].proofread_confirmed);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

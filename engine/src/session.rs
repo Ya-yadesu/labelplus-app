@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -21,11 +21,11 @@ use crate::proofread_meta::{
 use crate::proofread_state::{ProofreadState, validate_project};
 use crate::reconcile::{ReconcileChangeItem, ReconcileReport, ReconcileStatus, analyze_external_lp};
 use crate::model::{
-    CategoryPreset, DocumentEvent, DocumentFormat, PageRenameEntry, PageSnapshot, ProjectSnapshot,
-    ListenerEntry, RestoreLabelInput, SessionEventListener, SessionKind, TranslationUpdate,
-    build_categories_snapshot, default_color_for_index, normalize_and_validate_category_name,
-    normalize_and_validate_page_name, normalize_color_hex, page_to_snapshot,
-    validate_comment_for_lp,
+    CategoryPreset, DocumentEvent, DocumentFormat, ListenerEntry, PageRenameEntry, PageSnapshot,
+    ProjectSnapshot, ProofreadConfirmedTarget, RestoreLabelInput, SessionEventListener,
+    SessionKind, TranslationUpdate, build_categories_snapshot, default_color_for_index,
+    normalize_and_validate_category_name, normalize_and_validate_page_name, normalize_color_hex,
+    page_to_snapshot, validate_comment_for_lp,
 };
 
 struct StandardState {
@@ -482,6 +482,140 @@ impl DocumentSession {
         };
         let mut state = ProofreadState::from_loaded(loaded);
         state.save(overwrite)?;
+        state.mark_saved();
+        Ok(Arc::new(Self {
+            inner: Mutex::new(SessionInner::from_proofread(state)),
+        }))
+    }
+
+    /// Migrates a legacy dual-file proofread session (reference translation `.txt` +
+    /// proofread `.txt` + completed label indices from `.review.json`) into a v2 `.proofread.json`
+    /// project while preserving edits, soft-deleted derived records, added labels, and
+    /// confirmation checkmarks.
+    #[uniffi::constructor]
+    pub fn migrate_dual_file_to_proofread_project(
+        reference_lp: String,
+        candidate_lp: String,
+        confirmed_targets: Vec<ProofreadConfirmedTarget>,
+        project_path: String,
+        proofread_path: String,
+        reference_path: Option<String>,
+        presets: Vec<CategoryPreset>,
+        overwrite: bool,
+    ) -> Result<Arc<Self>, EngineError> {
+        let project_path = PathBuf::from(&project_path);
+        let lp_path = PathBuf::from(&proofread_path);
+        let reference_lp_path = reference_path.map(PathBuf::from);
+        if !has_extension_ignore_ascii_case(&lp_path, "txt") {
+            return Err(EngineError::InvalidArgument {
+                message: "expected a .txt companion output path".into(),
+            });
+        }
+        if !has_extension_ignore_ascii_case(&project_path, "json") {
+            return Err(EngineError::InvalidArgument {
+                message: "expected a .proofread.json project path".into(),
+            });
+        }
+        if let Some(ref ref_path) = reference_lp_path {
+            if paths_refer_to_same_file(&lp_path, ref_path) {
+                return Err(EngineError::InvalidArgument {
+                    message: "companion proofread .txt path cannot be the same as the original reference translation".into(),
+                });
+            }
+        }
+        if !overwrite && project_path.symlink_metadata().is_ok() {
+            return Err(EngineError::AlreadyExists {
+                path: project_path.to_string_lossy().into_owned(),
+            });
+        }
+
+        let project = ProjectHandle::from_sdk(labelplus_sdk::proofread::import_lp_text(&reference_lp)?);
+        proofread_com::enable_proofread_mode(&project)?;
+
+        let category_count = proofread_com::category_count(&project);
+        let mut category_colors = Vec::with_capacity(category_count as usize);
+        for index in 0..category_count {
+            let name = proofread_com::category_name(&project, index).unwrap_or_default();
+            let color = presets
+                .iter()
+                .find(|preset| preset.name.trim() == name)
+                .and_then(|preset| normalize_color_hex(&preset.color_hex))
+                .unwrap_or_else(|| default_color_for_index(index as usize));
+            category_colors.push(color);
+        }
+
+        let page_count = proofread_com::page_count(&project);
+        let mut origins = Vec::with_capacity(page_count as usize);
+        for page in 0..page_count {
+            let count = proofread_com::proofread_count(&project, page)?;
+            origins.push((0..count).map(Some).collect());
+        }
+
+        let reference_lp_digest = export_translation_baseline_lp(&project)
+            .ok()
+            .map(|text| sha256_hex(normalize_lp_for_digest(&text).as_bytes()));
+
+        let loaded = LoadedProofreadProject {
+            project,
+            category_colors,
+            project_path: Some(project_path),
+            companion_status: ProofreadCompanionStatus::Bound {
+                lp_path: lp_path.to_string_lossy().into_owned(),
+            },
+            lp_path: Some(lp_path),
+            reference_lp_path,
+            reference_lp_digest,
+            last_synced_lp_digest: None,
+            lp_write_pending: false,
+            origins,
+        };
+        let mut state = ProofreadState::from_loaded(loaded);
+
+        let report = analyze_external_lp(&state, &candidate_lp, None, false)?;
+        if report.status == ReconcileStatus::StructuralConflict {
+            return Err(EngineError::InvalidFormat {
+                message: if report.structural_reasons.is_empty() {
+                    "原翻译稿与校对稿存在页面或分组结构差异，无法直接升级为校对工程。".into()
+                } else {
+                    report.structural_reasons.join("；")
+                },
+            });
+        }
+        if !report.changes.is_empty() {
+            state.apply_reconcile(report.base_revision, report.changes)?;
+        }
+
+        if !confirmed_targets.is_empty() {
+            let mut confirmed_by_page: HashMap<String, HashSet<u32>> = HashMap::new();
+            for target in confirmed_targets {
+                confirmed_by_page
+                    .entry(target.page_name)
+                    .or_default()
+                    .insert(target.active_label_index);
+            }
+            let total_pages = proofread_com::page_count(&state.project);
+            for p_idx in 0..total_pages {
+                let page_name = proofread_com::page_name(&state.project, p_idx).unwrap_or_default();
+                let Some(wanted_active_indices) = confirmed_by_page.get(&page_name) else {
+                    continue;
+                };
+                let count = proofread_com::proofread_count(&state.project, p_idx)?;
+                let mut active_seq = 0u32;
+                for raw_idx in 0..count {
+                    let view = proofread_com::proofread_label(&state.project, p_idx, raw_idx)?;
+                    if view.deleted {
+                        continue;
+                    }
+                    if wanted_active_indices.contains(&active_seq) {
+                        proofread_com::set_confirmed(&state.project, p_idx, raw_idx, true)?;
+                    }
+                    active_seq += 1;
+                }
+            }
+        }
+
+        state.reset_history_after_migration();
+        state.save(true)?;
         state.mark_saved();
         Ok(Arc::new(Self {
             inner: Mutex::new(SessionInner::from_proofread(state)),
@@ -1726,6 +1860,9 @@ impl DocumentSession {
         updates: Vec<TranslationUpdate>,
         description: String,
     ) -> Result<u32, EngineError> {
+        if self.is_proofread_session() {
+            return self.with_proofread(|state| state.batch_set_translations(updates, description));
+        }
         let mut seen = HashSet::with_capacity(updates.len());
         let (applied_count, maybe_dispatch) = {
             let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());

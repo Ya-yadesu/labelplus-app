@@ -4,6 +4,7 @@ import SwiftUI
 /// Allows inspecting the comic canvas and live editor highlights without modal occlusion.
 struct SearchReplaceBarView: View {
     @ObservedObject var viewModel: WorkspaceViewModel
+    @ObservedObject var searchState: SearchReplaceState
     @Environment(\.colorScheme) private var colorScheme
     @State private var showMatchList: Bool = false
     @State private var hoveredMatchIndex: Int?
@@ -14,17 +15,17 @@ struct SearchReplaceBarView: View {
     }
 
     private var counterText: String {
-        if let err = viewModel.searchRegexError {
+        if let err = searchState.regexError {
             return "正则错误：\(err)"
         }
-        if viewModel.searchQuery.isEmpty {
+        if searchState.searchQuery.isEmpty {
             return ""
         }
-        let total = viewModel.searchMatches.count
+        let total = searchState.matches.count
         if total == 0 {
             return viewModel.settingsStore.t("snr.no_match")
         }
-        if let current = viewModel.currentSearchMatchIndex, current < total {
+        if let current = searchState.currentMatchIndex, current < total {
             return "\(current + 1) / \(total)"
         }
         return "共 \(total) 处"
@@ -40,7 +41,7 @@ struct SearchReplaceBarView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
-                    TextField(viewModel.settingsStore.t("snr.find_placeholder"), text: $viewModel.searchQuery)
+                    TextField(viewModel.settingsStore.t("snr.find_placeholder"), text: $searchState.searchQuery)
                         .textFieldStyle(.roundedBorder)
                         .frame(minWidth: 200, maxWidth: 280)
                         .focused($isSearchFieldFocused)
@@ -51,12 +52,12 @@ struct SearchReplaceBarView: View {
                     if !counterText.isEmpty {
                         Text(counterText)
                             .font(.system(size: 11, weight: .medium).monospacedDigit())
-                            .foregroundStyle(viewModel.searchRegexError != nil ? Color.red : Color.secondary)
+                            .foregroundStyle(searchState.regexError != nil ? Color.red : Color.secondary)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
                             .background(
                                 Capsule()
-                                    .fill(viewModel.searchRegexError != nil ? Color.red.opacity(0.12) : p.controlTrayFill)
+                                    .fill(searchState.regexError != nil ? Color.red.opacity(0.12) : p.controlTrayFill)
                             )
                             .lineLimit(1)
                     }
@@ -70,7 +71,7 @@ struct SearchReplaceBarView: View {
                                 .frame(width: 18, height: 16)
                         }
                         .buttonStyle(.borderless)
-                        .disabled(viewModel.searchMatches.isEmpty)
+                        .disabled(searchState.matches.isEmpty)
                         .help(viewModel.settingsStore.t("snr.find_prev"))
 
                         Rectangle()
@@ -85,25 +86,25 @@ struct SearchReplaceBarView: View {
                                 .frame(width: 18, height: 16)
                         }
                         .buttonStyle(.borderless)
-                        .disabled(viewModel.searchMatches.isEmpty)
+                        .disabled(searchState.matches.isEmpty)
                         .help(viewModel.settingsStore.t("snr.find_next"))
                     }
 
-                    Toggle(viewModel.settingsStore.t("snr.ignore_case"), isOn: $viewModel.searchIgnoreCase)
+                    Toggle(viewModel.settingsStore.t("snr.ignore_case"), isOn: $searchState.ignoreCase)
                         .toggleStyle(.checkbox)
                         .controlSize(.small)
 
-                    Toggle(viewModel.settingsStore.t("snr.wrap_find"), isOn: $viewModel.searchWrapAround)
+                    Toggle(viewModel.settingsStore.t("snr.wrap_find"), isOn: $searchState.wrapAround)
                         .toggleStyle(.checkbox)
                         .controlSize(.small)
 
-                    Toggle(viewModel.settingsStore.t("snr.use_regex"), isOn: $viewModel.searchUseRegex)
+                    Toggle(viewModel.settingsStore.t("snr.use_regex"), isOn: $searchState.useRegex)
                         .toggleStyle(.checkbox)
                         .controlSize(.small)
 
                     Spacer()
 
-                    if !viewModel.searchMatches.isEmpty {
+                    if !searchState.matches.isEmpty {
                         Button {
                             withAnimation(.easeInOut(duration: 0.15)) {
                                 showMatchList.toggle()
@@ -138,7 +139,7 @@ struct SearchReplaceBarView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
-                    TextField(viewModel.settingsStore.t("snr.replace_placeholder"), text: $viewModel.replaceQuery)
+                    TextField(viewModel.settingsStore.t("snr.replace_placeholder"), text: $searchState.replaceQuery)
                         .textFieldStyle(.roundedBorder)
                         .frame(minWidth: 200, maxWidth: 280)
                         .onSubmit {
@@ -150,14 +151,14 @@ struct SearchReplaceBarView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .disabled(viewModel.searchMatches.isEmpty)
+                    .disabled(searchState.matches.isEmpty)
 
                     Button(viewModel.settingsStore.t("snr.replace_all")) {
                         viewModel.replaceAllSearchMatches()
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
-                    .disabled(!viewModel.capabilities.canRunBatchReplaceAll || viewModel.searchMatches.isEmpty)
+                    .disabled(!viewModel.capabilities.canRunBatchReplaceAll || searchState.matches.isEmpty)
 
                     Spacer()
                 }
@@ -166,12 +167,12 @@ struct SearchReplaceBarView: View {
             .padding(.vertical, 8)
             .background(p.toolbarSurface)
 
-            if showMatchList && !viewModel.searchMatches.isEmpty {
+            if showMatchList && !searchState.matches.isEmpty {
                 p.horizontalHairline
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(viewModel.searchMatches.enumerated()), id: \.element.id) { idx, match in
-                            let isCurrent = viewModel.currentSearchMatchIndex == idx
+                        ForEach(Array(searchState.matches.enumerated()), id: \.element.id) { idx, match in
+                            let isCurrent = searchState.currentMatchIndex == idx
                             let isHovered = hoveredMatchIndex == idx
                             HStack(spacing: 8) {
                                 Text("\(match.pageName) · #\(match.labelIndex + 1)")
@@ -216,18 +217,18 @@ struct SearchReplaceBarView: View {
                 isSearchFieldFocused = true
             }
         }
-        .onChange(of: viewModel.searchFocusTrigger) { _ in
+        .onChange(of: searchState.focusTrigger) { _ in
             DispatchQueue.main.async {
                 isSearchFieldFocused = true
             }
         }
-        .onChange(of: viewModel.searchQuery) { _ in
+        .onChange(of: searchState.searchQuery) { _ in
             viewModel.refreshSearchMatches(autoJumpToFirst: false)
         }
-        .onChange(of: viewModel.searchIgnoreCase) { _ in
+        .onChange(of: searchState.ignoreCase) { _ in
             viewModel.refreshSearchMatches(autoJumpToFirst: false)
         }
-        .onChange(of: viewModel.searchUseRegex) { _ in
+        .onChange(of: searchState.useRegex) { _ in
             viewModel.refreshSearchMatches(autoJumpToFirst: false)
         }
     }

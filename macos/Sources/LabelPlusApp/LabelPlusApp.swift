@@ -252,14 +252,17 @@ struct LabelPlusApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var settingsStore: AppSettingsStore
     @StateObject private var viewModel: WorkspaceViewModel
+    @ObservedObject private var searchState: SearchReplaceState
     @State private var isEditingComment = false
 
     init() {
         let store = AppSettingsStore()
         // Sync persisted language into AppleLanguages before AppKit creates menus & panels
         store.appLanguage.applyToAppleLanguages()
+        let vm = WorkspaceViewModel(settingsStore: store)
         _settingsStore = StateObject(wrappedValue: store)
-        _viewModel = StateObject(wrappedValue: WorkspaceViewModel(settingsStore: store))
+        _viewModel = StateObject(wrappedValue: vm)
+        _searchState = ObservedObject(wrappedValue: vm.searchState)
     }
 
     var body: some Scene {
@@ -459,13 +462,13 @@ struct LabelPlusApp: App {
                     viewModel.findNextSearchMatch()
                 }
                 .keyboardShortcut("g", modifiers: .command)
-                .disabled(viewModel.searchMatches.isEmpty)
+                .disabled(searchState.matches.isEmpty)
 
                 Button(settingsStore.t("snr.find_prev")) {
                     viewModel.findPreviousSearchMatch()
                 }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
-                .disabled(viewModel.searchMatches.isEmpty)
+                .disabled(searchState.matches.isEmpty)
             }
 
             // 导出菜单
@@ -590,6 +593,10 @@ struct LabelPlusApp: App {
                     .disabled(!caps.canRevertSelectedLabel)
 
                     if caps.canExitProofreadMode {
+                        Divider()
+                        Button(settingsStore.t("menu.review.upgrade_v2")) {
+                            viewModel.presentUpgradeLegacyDualFileToV2Panel()
+                        }
                         Button(settingsStore.t("menu.review.exit")) {
                             viewModel.exitProofreadMode()
                         }

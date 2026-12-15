@@ -993,6 +993,97 @@ impl ProofreadState {
         Ok(Some(self.commit(command)))
     }
 
+    /// Batch-updates proofread text on multiple labels atomically as ONE single undoable command.
+    /// Automatically skips soft-deleted labels so Replace All, Format Fix All, and
+    /// Traditional/Simplified conversion work cleanly in v2 proofread projects.
+    pub(crate) fn batch_set_translations(
+        &mut self,
+        updates: Vec<crate::model::TranslationUpdate>,
+        description: String,
+    ) -> Result<(u32, Option<DocumentEvent>), EngineError> {
+        let mut seen = std::collections::HashSet::with_capacity(updates.len());
+        let page_count = proofread_com::page_count(&self.project);
+        let mut ops: Vec<ProofreadCommand> = Vec::with_capacity(updates.len());
+
+        for upd in updates {
+            if !seen.insert((upd.page_index, upd.label_index)) {
+                return Err(EngineError::InvalidArgument {
+                    message: format!(
+                        "duplicate target ({}, {}) in batch translation update",
+                        upd.page_index, upd.label_index
+                    ),
+                });
+            }
+            if upd.page_index >= page_count {
+                return Err(EngineError::OutOfBounds {
+                    message: format!(
+                        "page index {} out of bounds (len {})",
+                        upd.page_index, page_count
+                    ),
+                });
+            }
+            let label_count = proofread_com::proofread_count(&self.project, upd.page_index)?;
+            if upd.label_index >= label_count {
+                return Err(EngineError::OutOfBounds {
+                    message: format!(
+                        "label index {} out of bounds (len {})",
+                        upd.label_index, label_count
+                    ),
+                });
+            }
+            let view =
+                proofread_com::proofread_label(&self.project, upd.page_index, upd.label_index)?;
+            if view.deleted {
+                continue;
+            }
+            if view.text != upd.translation || view.confirmed {
+                ops.push(ProofreadCommand::SetText {
+                    page: upd.page_index,
+                    label: upd.label_index,
+                    old_text: view.text,
+                    old_confirmed: view.confirmed,
+                    new_text: upd.translation,
+                });
+            }
+        }
+
+        if ops.is_empty() {
+            return Ok((0, None));
+        }
+
+        let applied_count = ops.len() as u32;
+        let mut applied_ops: Vec<ProofreadCommand> = Vec::with_capacity(ops.len());
+        for op in &ops {
+            if let Err(err) = self.apply_command(op) {
+                for applied in applied_ops.iter().rev() {
+                    let _ = self.invert_command(applied);
+                }
+                return Err(err);
+            }
+            applied_ops.push(op.clone());
+        }
+
+        let desc = if description.trim().is_empty() {
+            "Batch Edit Translations".to_string()
+        } else {
+            description
+        };
+        let batch = ProofreadCommand::BatchReconcile {
+            description: desc,
+            ops,
+        };
+        let event = self.commit(batch);
+        Ok((applied_count, Some(event)))
+    }
+
+    pub(crate) fn reset_history_after_migration(&mut self) {
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.saved_undo_depth = Some(0);
+        self.coalesce_open = false;
+        self.revision = 1;
+    }
+
     /// Applies an accepted subset of external LP reconcile changes atomically as ONE single
     /// undoable command without writing to disk.
     ///

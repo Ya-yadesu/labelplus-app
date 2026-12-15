@@ -37,7 +37,7 @@ enum SearchReplaceService {
         var results: [SearchMatch] = []
         for (pageIdx, page) in snapshot.pages.enumerated() {
             for (labelIdx, label) in page.labels.enumerated() where !label.isDeleted {
-                let text = label.translation
+                let text = label.effectiveText
                 guard !text.isEmpty else { continue }
                 let nsText = text as NSString
                 let fullRange = NSRange(location: 0, length: nsText.length)
@@ -187,7 +187,7 @@ enum SearchReplaceService {
 
         for (pageIdx, page) in snapshot.pages.enumerated() {
             for (labelIdx, label) in page.labels.enumerated() where !label.isDeleted {
-                let text = label.translation
+                let text = label.effectiveText
                 guard !text.isEmpty else { continue }
                 let nsText = text as NSString
                 let fullRange = NSRange(location: 0, length: nsText.length)

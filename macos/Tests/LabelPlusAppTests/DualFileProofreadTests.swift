@@ -627,4 +627,237 @@ extension DualFileProofreadTests {
             XCTAssertEqual(rows[i].proofreadDisplayNumber, i)
         }
     }
+
+    @MainActor
+    func testV2ProofreadBatchReplaceFormatFixAndScriptConversionWithSingleStepUndo() async throws {
+        let (store, suiteName) = try makeIsolatedStore()
+        defer { cleanupDefaults(suiteName) }
+        store.selectedTranslationAPI = .systemLocal
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lp-v2-batch-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let source = dir.appendingPathComponent("chapter.txt")
+        let destination = dir.appendingPathComponent("chapter_校对.txt")
+        let seed = try DocumentSession.withPresetsAndPages(
+            presets: store.engineCreationPresets,
+            pageNames: ["001.jpg"],
+            defaultFormat: .lpText
+        )
+        _ = try seed.addLabel(pageIndex: 0, x: 0.2, y: 0.2, categoryIndex: 0, translation: "foo...简体")
+        _ = try seed.addLabel(pageIndex: 0, x: 0.5, y: 0.5, categoryIndex: 0, translation: "foo...简体测试")
+        _ = try seed.addLabel(pageIndex: 0, x: 0.8, y: 0.8, categoryIndex: 0, translation: "foo\n\n语言转换")
+        try seed.saveToFile(path: source.path, format: .lpText)
+
+        let vm = WorkspaceViewModel(settingsStore: store)
+        vm.openFile(url: source, skipUnsavedCheck: true, promptForBackup: false)
+        XCTAssertTrue(vm.createProofreadProject(lpText: seed.exportLpText(), proofreadURL: destination, referenceURL: source))
+        XCTAssertTrue(vm.isProofreadSession)
+
+        // Capabilities unlock batch rewrite in v2 proofread sessions
+        XCTAssertTrue(vm.capabilities.canRunBatchReplaceAll)
+        XCTAssertTrue(vm.capabilities.canRunBatchFormatFix)
+        XCTAssertTrue(vm.capabilities.canConvertScript)
+
+        // Soft-delete label #0; all batch operations must leave it untouched
+        vm.removeLabel(at: 0)
+        XCTAssertTrue(vm.snapshot.pages[0].labels[0].isDeleted)
+
+        // 1. Batch Search & Replace All + single-step undo/redo
+        vm.searchQuery = "foo"
+        vm.replaceQuery = "bar"
+        vm.replaceAllSearchMatches()
+        XCTAssertEqual(vm.snapshot.pages[0].labels[0].effectiveText, "foo...简体")
+        XCTAssertTrue(vm.snapshot.pages[0].labels[0].isDeleted)
+        XCTAssertEqual(vm.snapshot.pages[0].labels[1].effectiveText, "bar...简体测试")
+        XCTAssertEqual(vm.snapshot.pages[0].labels[2].effectiveText, "bar\n\n语言转换")
+
+        vm.undo()
+        XCTAssertEqual(vm.snapshot.pages[0].labels[1].effectiveText, "foo...简体测试")
+        XCTAssertEqual(vm.snapshot.pages[0].labels[2].effectiveText, "foo\n\n语言转换")
+        vm.redo()
+        XCTAssertEqual(vm.snapshot.pages[0].labels[1].effectiveText, "bar...简体测试")
+        XCTAssertEqual(vm.snapshot.pages[0].labels[2].effectiveText, "bar\n\n语言转换")
+
+        // 2. Format Checker Fix All + single-step undo
+        vm.fixAllFormatIssues()
+        XCTAssertEqual(vm.snapshot.pages[0].labels[0].effectiveText, "foo...简体")
+        XCTAssertEqual(vm.snapshot.pages[0].labels[1].effectiveText, "bar…简体测试")
+        XCTAssertEqual(vm.snapshot.pages[0].labels[2].effectiveText, "bar\n语言转换")
+
+        vm.undo()
+        XCTAssertEqual(vm.snapshot.pages[0].labels[1].effectiveText, "bar...简体测试")
+        XCTAssertEqual(vm.snapshot.pages[0].labels[2].effectiveText, "bar\n\n语言转换")
+        vm.redo()
+        XCTAssertEqual(vm.snapshot.pages[0].labels[1].effectiveText, "bar…简体测试")
+        XCTAssertEqual(vm.snapshot.pages[0].labels[2].effectiveText, "bar\n语言转换")
+
+        // 3. Local ICU Traditional conversion + single-step undo
+        await vm.convertAllTranslations(direction: .toTraditional)
+        XCTAssertEqual(vm.snapshot.pages[0].labels[0].effectiveText, "foo...简体")
+        XCTAssertEqual(vm.snapshot.pages[0].labels[1].effectiveText, "bar…簡體測試")
+        XCTAssertEqual(vm.snapshot.pages[0].labels[2].effectiveText, "bar\n語言轉換")
+
+        vm.undo()
+        XCTAssertEqual(vm.snapshot.pages[0].labels[1].effectiveText, "bar…简体测试")
+        XCTAssertEqual(vm.snapshot.pages[0].labels[2].effectiveText, "bar\n语言转换")
+    }
+
+    @MainActor
+    func testUpgradeLegacyDualFileWithReviewProgressToV2ProofreadProject() throws {
+        let (store, suiteName) = try makeIsolatedStore()
+        defer { cleanupDefaults(suiteName) }
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lp-v2-upgrade-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let refURL = dir.appendingPathComponent("ch05.txt")
+        let proofURL = dir.appendingPathComponent("ch05_校对.txt")
+        let projectURL = dir.appendingPathComponent("ch05_校对.proofread.json")
+
+        let refSeed = try DocumentSession.withPresetsAndPages(
+            presets: store.engineCreationPresets,
+            pageNames: ["001.jpg", "002.jpg"],
+            defaultFormat: .lpText
+        )
+        _ = try refSeed.addLabel(pageIndex: 0, x: 0.2, y: 0.2, categoryIndex: 0, translation: "原文A")
+        _ = try refSeed.addLabel(pageIndex: 0, x: 0.5, y: 0.5, categoryIndex: 0, translation: "待删原文B")
+        _ = try refSeed.addLabel(pageIndex: 0, x: 0.7, y: 0.7, categoryIndex: 0, translation: "保留原文C")
+        _ = try refSeed.addLabel(pageIndex: 1, x: 0.3, y: 0.3, categoryIndex: 0, translation: "第二页原文")
+        try refSeed.saveToFile(path: refURL.path, format: .lpText)
+
+        let proofSeed = try DocumentSession.withPresetsAndPages(
+            presets: store.engineCreationPresets,
+            pageNames: ["001.jpg", "002.jpg"],
+            defaultFormat: .lpText
+        )
+        _ = try proofSeed.addLabel(pageIndex: 0, x: 0.2, y: 0.2, categoryIndex: 0, translation: "校对润色A")
+        _ = try proofSeed.addLabel(pageIndex: 0, x: 0.7, y: 0.7, categoryIndex: 0, translation: "保留原文C")
+        _ = try proofSeed.addLabel(pageIndex: 0, x: 0.88, y: 0.88, categoryIndex: 1, translation: "校对新增D")
+        _ = try proofSeed.addLabel(pageIndex: 1, x: 0.3, y: 0.3, categoryIndex: 0, translation: "第二页原文")
+        try proofSeed.saveToFile(path: proofURL.path, format: .lpText)
+
+        // Persist legacy .review.json progress marking #0 ("校对润色A") and #2 ("校对新增D") as confirmed
+        let proofSnap = proofSeed.snapshot()
+        let completedIDs: Set<UInt64> = [
+            proofSnap.pages[0].labels[0].runtimeId,
+            proofSnap.pages[0].labels[2].runtimeId
+        ]
+        ReviewProgressStore.saveProgress(
+            snapshot: proofSnap,
+            completedRuntimeIDs: completedIDs,
+            proofreadFileURL: proofURL,
+            referenceFileURL: refURL
+        )
+
+        let vm = WorkspaceViewModel(settingsStore: store)
+        XCTAssertTrue(
+            vm.upgradeLegacyDualFileToV2ProofreadProject(
+                referenceURL: refURL,
+                proofreadURL: proofURL,
+                projectURL: projectURL
+            )
+        )
+        XCTAssertTrue(vm.isProofreadSession)
+        XCTAssertEqual(vm.reviewMode, .proofreadDual)
+        XCTAssertEqual(vm.currentFileURL?.standardizedFileURL, projectURL.standardizedFileURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: projectURL.path))
+
+        let page0Labels = vm.snapshot.pages[0].labels
+        XCTAssertEqual(page0Labels.count, 4)
+
+        let modified = try XCTUnwrap(page0Labels.first(where: { $0.originText == "原文A" }))
+        XCTAssertEqual(modified.effectiveText, "校对润色A")
+        XCTAssertFalse(modified.isDeleted)
+        XCTAssertTrue(modified.proofreadConfirmed)
+
+        let deleted = try XCTUnwrap(page0Labels.first(where: { $0.originText == "待删原文B" }))
+        XCTAssertTrue(deleted.isDeleted)
+
+        let unchanged = try XCTUnwrap(page0Labels.first(where: { $0.originText == "保留原文C" }))
+        XCTAssertEqual(unchanged.effectiveText, "保留原文C")
+        XCTAssertFalse(unchanged.isDeleted)
+        XCTAssertFalse(unchanged.proofreadConfirmed)
+
+        let added = try XCTUnwrap(page0Labels.first(where: { $0.layer == .proofread && $0.originIndex == nil }))
+        XCTAssertEqual(added.effectiveText, "校对新增D")
+        XCTAssertFalse(added.isDeleted)
+        XCTAssertTrue(added.proofreadConfirmed)
+
+        XCTAssertEqual(vm.currentPageReviewStats.total, 3)
+        XCTAssertEqual(vm.currentPageReviewStats.completed, 2)
+
+        // Reloading the saved .proofread.json in a fresh ViewModel preserves everything
+        let freshVM = WorkspaceViewModel(settingsStore: store)
+        freshVM.openFile(url: projectURL, skipUnsavedCheck: true, promptForBackup: false)
+        XCTAssertTrue(freshVM.isProofreadSession)
+        XCTAssertEqual(freshVM.snapshot.pages[0].labels.count, 4)
+        XCTAssertEqual(freshVM.currentPageReviewStats.total, 3)
+        XCTAssertEqual(freshVM.currentPageReviewStats.completed, 2)
+    }
+
+    @MainActor
+    func testDetectCompanionProofreadProjectMatchesBoundAndSameStemWhileIgnoringReference() throws {
+        let (store, suiteName) = try makeIsolatedStore()
+        defer { cleanupDefaults(suiteName) }
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lp-v2-detect-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let refURL = dir.appendingPathComponent("raw_translation.txt")
+        let customCompanionURL = dir.appendingPathComponent("custom_export.txt")
+        let customProjectURL = dir.appendingPathComponent("custom_project.proofread.json")
+
+        let seed = try DocumentSession.withPresetsAndPages(
+            presets: store.engineCreationPresets,
+            pageNames: ["001.jpg"],
+            defaultFormat: .lpText
+        )
+        _ = try seed.addLabel(pageIndex: 0, x: 0.25, y: 0.25, categoryIndex: 0, translation: "测试句子")
+        try seed.saveToFile(path: refURL.path, format: .lpText)
+
+        let vm = WorkspaceViewModel(settingsStore: store)
+        vm.openFile(url: refURL, skipUnsavedCheck: true, promptForBackup: false)
+        XCTAssertTrue(
+            vm.createProofreadProject(
+                lpText: seed.exportLpText(),
+                proofreadURL: customCompanionURL,
+                projectURL: customProjectURL,
+                referenceURL: refURL
+            )
+        )
+
+        // Bound custom companion .txt resolves to custom_project.proofread.json
+        XCTAssertEqual(
+            WorkspaceViewModel.detectCompanionProofreadProject(forTextURL: customCompanionURL)?.standardizedFileURL.resolvingSymlinksInPath(),
+            customProjectURL.standardizedFileURL.resolvingSymlinksInPath()
+        )
+        // Read-only reference .txt is strictly ignored
+        XCTAssertNil(WorkspaceViewModel.detectCompanionProofreadProject(forTextURL: refURL))
+
+        // Unbound same-stem .txt + .proofread.json falls back cleanly
+        let sameStemTxt = dir.appendingPathComponent("episode09.txt")
+        let sameStemProj = dir.appendingPathComponent("episode09.proofread.json")
+        _ = try DocumentSession.createProofreadFromLpText(
+            lp: seed.exportLpText(),
+            proofreadPath: sameStemTxt.path,
+            presets: store.engineCreationPresets,
+            overwrite: false
+        )
+        XCTAssertEqual(
+            WorkspaceViewModel.detectCompanionProofreadProject(forTextURL: sameStemTxt)?.standardizedFileURL.resolvingSymlinksInPath(),
+            sameStemProj.standardizedFileURL.resolvingSymlinksInPath()
+        )
+
+        // Unrelated .txt returns nil
+        let unrelatedTxt = dir.appendingPathComponent("other.txt")
+        try seed.saveToFile(path: unrelatedTxt.path, format: .lpText)
+        XCTAssertNil(WorkspaceViewModel.detectCompanionProofreadProject(forTextURL: unrelatedTxt))
+    }
 }

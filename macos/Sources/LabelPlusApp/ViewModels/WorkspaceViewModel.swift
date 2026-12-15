@@ -105,40 +105,19 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var cachedCurrentImageURL: URL?
     @Published var isEditorExpanded: Bool = true
     @Published var markedLabelIDs: Set<UInt64> = []
-    @Published var formatCheckerIssues: [FormatIssue] = []
-    @Published var isShowingFormatChecker: Bool = false
-    @Published var projectPicturesSheetMode: ProjectPicturesSheetMode?
-    @Published var activeImageConflict: PendingImageConflict?
-    @Published var isShowingPictureRemapSheet: Bool = false
     @Published var isConvertingScript: Bool = false
     @Published var isCheckingUpdates: Bool = false
 
     // Dual-File Review & Proofread Mode (3-state: translation / proofreadDual / proofreadSingleHidden)
     @Published var reviewMode: ReviewSessionMode = .translation
     @Published var reviewFilter: ReviewFilterMode = .all
-    @Published var isShowingEnterProofreadSheet: Bool = false
-    @Published var activeReconcileReport: ReconcileReport?
     @Published var pendingAmbiguousCompanion: AmbiguousProofreadCompanion?
-    @Published var isShowingMultiMergeSheet: Bool = false
-    @Published var multiMergeInitialDirectory: URL?
-    @Published var multiMergeInitialFiles: [URL] = []
     @Published var referenceTranslationSnapshot: ProjectSnapshot?
     @Published var referenceTranslationURL: URL?
     @Published var projectDiff: ProjectDiffSnapshot?
     @Published var completedReviewLabelIDs: Set<UInt64> = []
     @Published var selectedDeletedReferenceEntry: LabelDiffEntry?
 
-    // Full-project Search & Replace (`⌘F`)
-    @Published var isShowingSearchReplace: Bool = false
-    @Published var searchQuery: String = ""
-    @Published var replaceQuery: String = ""
-    @Published var searchIgnoreCase: Bool = true
-    @Published var searchWrapAround: Bool = true
-    @Published var searchUseRegex: Bool = false
-    @Published var searchFocusTrigger: Int = 0
-    @Published var searchMatches: [SearchMatch] = []
-    @Published var currentSearchMatchIndex: Int?
-    @Published var searchRegexError: String?
     @Published var editorSelectionRequest: EditorSelectionRequest?
 
     @Published var focusEditorTrigger: Int = 0
@@ -156,7 +135,6 @@ final class WorkspaceViewModel: ObservableObject {
         }
     }
     @Published var missingPageCountOnDisk: Int = 0
-    @Published var lastErrorMessage: String?
     @Published var statusMessage: String = "就绪"
 
     /// Isolated high-frequency HUD state (hover coords & elapsed timer) so updates
@@ -164,8 +142,100 @@ final class WorkspaceViewModel: ObservableObject {
     let hudState = WorkspaceHUDState()
     /// Isolated hover preview state for canvas label floating popovers.
     let canvasHoverState = CanvasHoverState()
+    /// Isolated Search & Replace state so typing queries never redraws the canvas or label list.
+    let searchState = SearchReplaceState()
+    /// Isolated sheet/alert router so presenting modals never invalidates the main workspace views.
+    let sheetRouter = WorkspaceSheetRouter()
     /// Async image decoder and bounded `NSCache` for page images.
     let imageLoader = PageImageLoader()
+
+    // MARK: - Sub-State Forwarding Accessors (do not fire `WorkspaceViewModel.objectWillChange`)
+
+    var formatCheckerIssues: [FormatIssue] {
+        get { sheetRouter.formatCheckerIssues }
+        set { sheetRouter.formatCheckerIssues = newValue }
+    }
+    var isShowingFormatChecker: Bool {
+        get { sheetRouter.isShowingFormatChecker }
+        set { sheetRouter.isShowingFormatChecker = newValue }
+    }
+    var projectPicturesSheetMode: ProjectPicturesSheetMode? {
+        get { sheetRouter.projectPicturesSheetMode }
+        set { sheetRouter.projectPicturesSheetMode = newValue }
+    }
+    var activeImageConflict: PendingImageConflict? {
+        get { sheetRouter.activeImageConflict }
+        set { sheetRouter.activeImageConflict = newValue }
+    }
+    var isShowingPictureRemapSheet: Bool {
+        get { sheetRouter.isShowingPictureRemapSheet }
+        set { sheetRouter.isShowingPictureRemapSheet = newValue }
+    }
+    var isShowingEnterProofreadSheet: Bool {
+        get { sheetRouter.isShowingEnterProofreadSheet }
+        set { sheetRouter.isShowingEnterProofreadSheet = newValue }
+    }
+    var activeReconcileReport: ReconcileReport? {
+        get { sheetRouter.activeReconcileReport }
+        set { sheetRouter.activeReconcileReport = newValue }
+    }
+    var isShowingMultiMergeSheet: Bool {
+        get { sheetRouter.isShowingMultiMergeSheet }
+        set { sheetRouter.isShowingMultiMergeSheet = newValue }
+    }
+    var multiMergeInitialDirectory: URL? {
+        get { sheetRouter.multiMergeInitialDirectory }
+        set { sheetRouter.multiMergeInitialDirectory = newValue }
+    }
+    var multiMergeInitialFiles: [URL] {
+        get { sheetRouter.multiMergeInitialFiles }
+        set { sheetRouter.multiMergeInitialFiles = newValue }
+    }
+    var lastErrorMessage: String? {
+        get { sheetRouter.lastErrorMessage }
+        set { sheetRouter.lastErrorMessage = newValue }
+    }
+
+    var isShowingSearchReplace: Bool {
+        get { searchState.isShowing }
+        set { searchState.isShowing = newValue }
+    }
+    var searchQuery: String {
+        get { searchState.searchQuery }
+        set { searchState.searchQuery = newValue }
+    }
+    var replaceQuery: String {
+        get { searchState.replaceQuery }
+        set { searchState.replaceQuery = newValue }
+    }
+    var searchIgnoreCase: Bool {
+        get { searchState.ignoreCase }
+        set { searchState.ignoreCase = newValue }
+    }
+    var searchWrapAround: Bool {
+        get { searchState.wrapAround }
+        set { searchState.wrapAround = newValue }
+    }
+    var searchUseRegex: Bool {
+        get { searchState.useRegex }
+        set { searchState.useRegex = newValue }
+    }
+    var searchFocusTrigger: Int {
+        get { searchState.focusTrigger }
+        set { searchState.focusTrigger = newValue }
+    }
+    var searchMatches: [SearchMatch] {
+        get { searchState.matches }
+        set { searchState.matches = newValue }
+    }
+    var currentSearchMatchIndex: Int? {
+        get { searchState.currentMatchIndex }
+        set { searchState.currentMatchIndex = newValue }
+    }
+    var searchRegexError: String? {
+        get { searchState.regexError }
+        set { searchState.regexError = newValue }
+    }
 
     // MARK: - Internal Extension State (for WorkspaceViewModel+*.swift domain extensions only; Views must not mutate directly)
 

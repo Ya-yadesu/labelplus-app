@@ -231,6 +231,7 @@ private struct PopoverSizePreferenceKey: PreferenceKey {
 /// and—in proofread mode—side-by-side vertical comparison of original vs. proofread text.
 struct CanvasHoverPreviewOverlay: View {
     @ObservedObject var hoverState: CanvasHoverState
+    var language: AppLanguage = .system
     @State private var measuredSize: CGSize = CGSize(width: CanvasHoverLayout.fixedWidth, height: 84)
 
     var body: some View {
@@ -242,7 +243,7 @@ struct CanvasHoverPreviewOverlay: View {
                     popoverSize: measuredSize,
                     viewportSize: geo.size
                 )
-                CanvasHoverPreviewCard(kind: preview.kind)
+                CanvasHoverPreviewCard(kind: preview.kind, language: language)
                     .frame(width: CanvasHoverLayout.fixedWidth, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .background(
@@ -266,6 +267,11 @@ struct CanvasHoverPreviewOverlay: View {
 
 private struct CanvasHoverPreviewCard: View {
     let kind: CanvasHoverPreviewKind
+    let language: AppLanguage
+
+    private func t(_ key: String) -> String {
+        L10n.t(key, language: language)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -277,7 +283,7 @@ private struct CanvasHoverPreviewCard: View {
                     color: Color(hex: categoryColorHex),
                     statusTag: nil
                 )
-                translationBody(text, emptyPlaceholder: "（空白译文）", primary: true)
+                translationBody(text, emptyPlaceholder: t("hover.empty_translation"), primary: true)
 
             case let .proofreadDerived(displayNumber, categoryName, categoryColorHex, originalText, proofreadText, isModified, isConfirmed):
                 headerRow(
@@ -285,13 +291,13 @@ private struct CanvasHoverPreviewCard: View {
                     categoryName: categoryName,
                     color: Color(hex: categoryColorHex),
                     statusTag: isConfirmed
-                        ? ("已确认 ✓", Color.green)
-                        : (isModified ? ("已修改", Color.orange) : ("未改动", Color.white.opacity(0.55)))
+                        ? (t("hover.status.confirmed"), Color.green)
+                        : (isModified ? (t("hover.status.modified"), Color.orange) : (t("hover.status.unchanged"), Color.white.opacity(0.55)))
                 )
 
                 VStack(alignment: .leading, spacing: 4) {
-                    sectionTitle("原翻译", tint: Color.white.opacity(0.58))
-                    translationBody(originalText, emptyPlaceholder: "（原翻译为空）", primary: false)
+                    sectionTitle(t("hover.section.original"), tint: Color.white.opacity(0.58))
+                    translationBody(originalText, emptyPlaceholder: t("hover.empty_original"), primary: false)
                 }
 
                 Rectangle()
@@ -299,8 +305,8 @@ private struct CanvasHoverPreviewCard: View {
                     .frame(height: 1)
 
                 VStack(alignment: .leading, spacing: 4) {
-                    sectionTitle("当前校对", tint: Color(red: 0.55, green: 0.78, blue: 1.0))
-                    translationBody(proofreadText, emptyPlaceholder: "（当前校对为空）", primary: true)
+                    sectionTitle(t("hover.section.proofread"), tint: Color(red: 0.55, green: 0.78, blue: 1.0))
+                    translationBody(proofreadText, emptyPlaceholder: t("hover.empty_proofread"), primary: true)
                 }
 
             case let .proofreadAdded(displayNumber, categoryName, categoryColorHex, proofreadText, isConfirmed):
@@ -308,12 +314,12 @@ private struct CanvasHoverPreviewCard: View {
                     badge: "#\(displayNumber)",
                     categoryName: categoryName,
                     color: Color(hex: categoryColorHex),
-                    statusTag: isConfirmed ? ("新增 · 已确认 ✓", Color.green) : ("校对新增", Color.green)
+                    statusTag: isConfirmed ? (t("hover.status.added_confirmed"), Color.green) : (t("hover.status.added"), Color.green)
                 )
 
                 VStack(alignment: .leading, spacing: 3) {
-                    sectionTitle("原翻译", tint: Color.white.opacity(0.58))
-                    Text("原翻译稿中无此标号（校对阶段新增）")
+                    sectionTitle(t("hover.section.original"), tint: Color.white.opacity(0.58))
+                    Text(t("hover.added_origin_note"))
                         .font(.system(size: 11.5))
                         .italic()
                         .foregroundStyle(Color.white.opacity(0.55))
@@ -324,21 +330,21 @@ private struct CanvasHoverPreviewCard: View {
                     .frame(height: 1)
 
                 VStack(alignment: .leading, spacing: 4) {
-                    sectionTitle("当前校对", tint: Color(red: 0.45, green: 0.88, blue: 0.58))
-                    translationBody(proofreadText, emptyPlaceholder: "（当前校对为空）", primary: true)
+                    sectionTitle(t("hover.section.proofread"), tint: Color(red: 0.45, green: 0.88, blue: 0.58))
+                    translationBody(proofreadText, emptyPlaceholder: t("hover.empty_proofread"), primary: true)
                 }
 
             case let .proofreadDeletedGhost(referenceNumber, categoryName, originalText):
                 headerRow(
                     badge: "-\(referenceNumber)",
-                    categoryName: categoryName ?? "已删标号",
+                    categoryName: categoryName ?? t("hover.deleted_category_fallback"),
                     color: Color.red,
-                    statusTag: ("已删除", Color.red)
+                    statusTag: (t("hover.status.deleted"), Color.red)
                 )
 
                 VStack(alignment: .leading, spacing: 4) {
-                    sectionTitle("原翻译", tint: Color.white.opacity(0.62))
-                    translationBody(originalText, emptyPlaceholder: "（原翻译为空）", primary: false)
+                    sectionTitle(t("hover.section.original"), tint: Color.white.opacity(0.62))
+                    translationBody(originalText, emptyPlaceholder: t("hover.empty_original"), primary: false)
                 }
 
                 Rectangle()
@@ -346,8 +352,8 @@ private struct CanvasHoverPreviewCard: View {
                     .frame(height: 1)
 
                 VStack(alignment: .leading, spacing: 3) {
-                    sectionTitle("当前校对", tint: Color(red: 1.0, green: 0.52, blue: 0.52))
-                    Text("该标号已删除（双击虚影可恢复）")
+                    sectionTitle(t("hover.section.proofread"), tint: Color(red: 1.0, green: 0.52, blue: 0.52))
+                    Text(t("hover.deleted_hint"))
                         .font(.system(size: 11.5))
                         .italic()
                         .foregroundStyle(Color(red: 1.0, green: 0.65, blue: 0.65))

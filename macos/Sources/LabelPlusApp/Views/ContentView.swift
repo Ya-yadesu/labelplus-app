@@ -22,10 +22,11 @@ struct ContentView: View {
     var body: some View {
         let p = palette
         VStack(spacing: 0) {
-            if viewModel.isShowingSearchReplace {
-                SearchReplaceBarView(viewModel: viewModel)
-                p.horizontalHairline
-            }
+            SearchReplaceBarHost(
+                viewModel: viewModel,
+                searchState: viewModel.searchState,
+                palette: p
+            )
 
             if let pending = viewModel.pendingAmbiguousCompanion {
                 HStack(spacing: 10) {
@@ -117,14 +118,6 @@ struct ContentView: View {
             }
         )
         .navigationTitle(viewModel.windowTitle)
-        .alert("操作失败", isPresented: Binding(
-            get: { viewModel.lastErrorMessage != nil },
-            set: { if !$0 { viewModel.lastErrorMessage = nil } }
-        )) {
-            Button("确定", role: .cancel) {}
-        } message: {
-            Text(viewModel.lastErrorMessage ?? "")
-        }
         .sheet(isPresented: $isEditingComment) {
             CommentEditorSheet(
                 initialComment: viewModel.snapshot.comment,
@@ -133,42 +126,12 @@ struct ContentView: View {
                 viewModel.updateComment(updated)
             }
         }
-        .sheet(isPresented: $viewModel.isShowingFormatChecker) {
-            FormatCheckerSheet(viewModel: viewModel)
-        }
-        .sheet(item: $viewModel.projectPicturesSheetMode) { mode in
-            ProjectPicturesSheet(mode: mode, viewModel: viewModel)
-        }
-        .sheet(item: $viewModel.activeImageConflict) { conflict in
-            ImageConflictResolutionSheet(
-                conflict: conflict,
-                remainingCount: viewModel.pendingImageConflictCount,
-                uiTheme: viewModel.settingsStore.uiTheme
-            ) { choice in
-                viewModel.resolveActiveImageConflict(choice)
-            }
-        }
-        .sheet(isPresented: $viewModel.isShowingPictureRemapSheet) {
-            PictureRemapSheet(viewModel: viewModel)
-        }
-        .sheet(isPresented: $viewModel.isShowingEnterProofreadSheet) {
-            EnterProofreadSheet(viewModel: viewModel)
-        }
-        .sheet(isPresented: Binding(
-            get: { viewModel.activeReconcileReport != nil },
-            set: { if !$0 { viewModel.activeReconcileReport = nil } }
-        )) {
-            if let report = viewModel.activeReconcileReport {
-                ReconcileSheet(report: report, viewModel: viewModel)
-            }
-        }
-        .sheet(isPresented: $viewModel.isShowingMultiMergeSheet) {
-            MultiTranslationMergeSheet(
+        .modifier(
+            WorkspaceSheetsHostModifier(
                 viewModel: viewModel,
-                initialDirectory: viewModel.multiMergeInitialDirectory,
-                initialFiles: viewModel.multiMergeInitialFiles
+                sheetRouter: viewModel.sheetRouter
             )
-        }
+        )
         .onAppear {
             viewModel.performStartupTasksIfNeeded()
         }
@@ -213,6 +176,72 @@ struct ContentView: View {
             return URL(string: str.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         return nil
+    }
+}
+
+private struct SearchReplaceBarHost: View {
+    let viewModel: WorkspaceViewModel
+    @ObservedObject var searchState: SearchReplaceState
+    let palette: ThemePalette
+
+    var body: some View {
+        if searchState.isShowing {
+            SearchReplaceBarView(viewModel: viewModel, searchState: searchState)
+            palette.horizontalHairline
+        }
+    }
+}
+
+private struct WorkspaceSheetsHostModifier: ViewModifier {
+    let viewModel: WorkspaceViewModel
+    @ObservedObject var sheetRouter: WorkspaceSheetRouter
+
+    func body(content: Content) -> some View {
+        content
+            .alert("操作失败", isPresented: Binding(
+                get: { sheetRouter.lastErrorMessage != nil },
+                set: { if !$0 { sheetRouter.lastErrorMessage = nil } }
+            )) {
+                Button("确定", role: .cancel) {}
+            } message: {
+                Text(sheetRouter.lastErrorMessage ?? "")
+            }
+            .sheet(isPresented: $sheetRouter.isShowingFormatChecker) {
+                FormatCheckerSheet(viewModel: viewModel, sheetRouter: sheetRouter)
+            }
+            .sheet(item: $sheetRouter.projectPicturesSheetMode) { mode in
+                ProjectPicturesSheet(mode: mode, viewModel: viewModel)
+            }
+            .sheet(item: $sheetRouter.activeImageConflict) { conflict in
+                ImageConflictResolutionSheet(
+                    conflict: conflict,
+                    remainingCount: viewModel.pendingImageConflictCount,
+                    uiTheme: viewModel.settingsStore.uiTheme
+                ) { choice in
+                    viewModel.resolveActiveImageConflict(choice)
+                }
+            }
+            .sheet(isPresented: $sheetRouter.isShowingPictureRemapSheet) {
+                PictureRemapSheet(viewModel: viewModel)
+            }
+            .sheet(isPresented: $sheetRouter.isShowingEnterProofreadSheet) {
+                EnterProofreadSheet(viewModel: viewModel)
+            }
+            .sheet(isPresented: Binding(
+                get: { sheetRouter.activeReconcileReport != nil },
+                set: { if !$0 { sheetRouter.activeReconcileReport = nil } }
+            )) {
+                if let report = sheetRouter.activeReconcileReport {
+                    ReconcileSheet(report: report, viewModel: viewModel)
+                }
+            }
+            .sheet(isPresented: $sheetRouter.isShowingMultiMergeSheet) {
+                MultiTranslationMergeSheet(
+                    viewModel: viewModel,
+                    initialDirectory: sheetRouter.multiMergeInitialDirectory,
+                    initialFiles: sheetRouter.multiMergeInitialFiles
+                )
+            }
     }
 }
 

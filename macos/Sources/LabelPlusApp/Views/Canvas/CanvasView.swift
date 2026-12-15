@@ -246,14 +246,13 @@ struct CanvasView: View {
                 )
             }
 
-            CanvasHoverPreviewOverlay(hoverState: viewModel.canvasHoverState)
+            CanvasHoverPreviewOverlay(
+                hoverState: viewModel.canvasHoverState,
+                language: settingsStore.appLanguage
+            )
         }
         .onAppear {
             viewModel.refreshCachedCurrentImageURL()
-            imageLoader.load(url: currentImageURL)
-        }
-        .onChange(of: currentImageURL) { newURL in
-            imageLoader.load(url: newURL)
         }
         .onChange(of: imageLoader.isLoading) { loading in
             if !loading,

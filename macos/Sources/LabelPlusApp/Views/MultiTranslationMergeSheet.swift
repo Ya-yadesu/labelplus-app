@@ -14,11 +14,11 @@ struct MultiTranslationMergeSheet: View {
 
         var id: String { rawValue }
 
-        var title: String {
+        func localizedTitle(for language: AppLanguage) -> String {
             switch self {
-            case .all: return "全部图片"
-            case .unmatched: return "未匹配"
-            case .conflicts: return "多文件重叠"
+            case .all: return L10n.t("merge.filter.all", language: language)
+            case .unmatched: return L10n.t("merge.filter.unmatched", language: language)
+            case .conflicts: return L10n.t("merge.filter.conflicts", language: language)
             }
         }
     }
@@ -40,6 +40,14 @@ struct MultiTranslationMergeSheet: View {
 
     private var palette: ThemePalette {
         viewModel.settingsStore.uiTheme.palette(for: colorScheme)
+    }
+
+    private func t(_ key: String) -> String {
+        viewModel.settingsStore.t(key)
+    }
+
+    private func f(_ key: String, _ args: CVarArg...) -> String {
+        String(format: viewModel.settingsStore.t(key), arguments: args)
     }
 
     private var plan: MultiTranslationMergePlan? {
@@ -72,8 +80,8 @@ struct MultiTranslationMergeSheet: View {
             ThemeSheetHeader(
                 icon: "doc.on.doc.fill",
                 tint: .accentColor,
-                title: "合并多个翻译文件",
-                subtitle: "先确定项目图片目录，再载入多位翻译分工产生的 .txt / .json 文件，核对每张图片的匹配来源后一键合并。"
+                title: t("merge.title"),
+                subtitle: t("merge.subtitle")
             )
 
             palette.horizontalHairline
@@ -83,7 +91,7 @@ struct MultiTranslationMergeSheet: View {
                 Image(systemName: "folder.fill")
                     .foregroundStyle(Color.accentColor)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("1. 项目图片目录")
+                    Text(t("merge.step1.title"))
                         .font(.caption.weight(.semibold))
                     if let dir = imagesDirectory {
                         Text(dir.path)
@@ -92,13 +100,13 @@ struct MultiTranslationMergeSheet: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                     } else {
-                        Text("尚未选择项目图片目录")
+                        Text(t("merge.step1.unselected"))
                             .font(.caption2)
                             .foregroundStyle(Color.orange)
                     }
                 }
                 Spacer()
-                Button(imagesDirectory == nil ? "选择目录…" : "更改目录…") {
+                Button(imagesDirectory == nil ? t("merge.step1.choose") : t("merge.step1.change")) {
                     chooseImageDirectory()
                 }
                 .buttonStyle(.bordered)
@@ -117,20 +125,20 @@ struct MultiTranslationMergeSheet: View {
             // Step 2: Loaded translation source files
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("2. 已载入的翻译文件（\(sources.count) 份）")
+                    Text(f("merge.step2.title", sources.count))
                         .font(.caption.weight(.semibold))
                     Spacer()
                     Button {
                         addTranslationFiles()
                     } label: {
-                        Label("添加翻译文件…", systemImage: "plus")
+                        Label(t("merge.step2.add"), systemImage: "plus")
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
 
                 if sources.isEmpty {
-                    Text("点击右侧「添加翻译文件…」可一次多选多个 .txt 或 MEO .json 文件。")
+                    Text(t("merge.step2.empty_hint"))
                         .font(.caption)
                         .foregroundStyle(Color.secondary)
                         .padding(.vertical, 4)
@@ -145,7 +153,7 @@ struct MultiTranslationMergeSheet: View {
                                     Text(src.fileName)
                                         .font(.caption.weight(.medium))
                                         .lineLimit(1)
-                                    Text("(\(src.nonEmptyPageCount)页/\(src.totalLabelCount)条)")
+                                    Text(f("merge.step2.source_stats", src.nonEmptyPageCount, src.totalLabelCount))
                                         .font(.caption2.monospacedDigit())
                                         .foregroundStyle(Color.secondary)
                                     Button {
@@ -191,18 +199,18 @@ struct MultiTranslationMergeSheet: View {
             // Step 3: Per-image match status table
             if let plan {
                 HStack(spacing: 10) {
-                    Text("共 \(plan.totalDiskImages) 张图片")
+                    Text(f("merge.stats.total", plan.totalDiskImages))
                         .font(.caption.weight(.semibold))
-                    Label("已匹配 \(plan.matchedDiskImages)", systemImage: "checkmark.circle.fill")
+                    Label(f("merge.stats.matched", plan.matchedDiskImages), systemImage: "checkmark.circle.fill")
                         .font(.caption)
                         .foregroundStyle(Color.green)
                     if plan.unmatchedDiskImages > 0 {
-                        Label("未匹配 \(plan.unmatchedDiskImages)", systemImage: "circle.dashed")
+                        Label(f("merge.stats.unmatched", plan.unmatchedDiskImages), systemImage: "circle.dashed")
                             .font(.caption)
                             .foregroundStyle(Color.secondary)
                     }
                     if plan.conflictDiskImages > 0 {
-                        Label("多文件重叠 \(plan.conflictDiskImages)", systemImage: "exclamationmark.triangle.fill")
+                        Label(f("merge.stats.conflicts", plan.conflictDiskImages), systemImage: "exclamationmark.triangle.fill")
                             .font(.caption)
                             .foregroundStyle(Color.orange)
                     }
@@ -211,7 +219,7 @@ struct MultiTranslationMergeSheet: View {
 
                     Picker("", selection: $filter) {
                         ForEach(SlotFilter.allCases) { item in
-                            Text(item.title).tag(item)
+                            Text(item.localizedTitle(for: viewModel.settingsStore.appLanguage)).tag(item)
                         }
                     }
                     .labelsHidden()
@@ -222,7 +230,7 @@ struct MultiTranslationMergeSheet: View {
                 ScrollView {
                     LazyVStack(spacing: 6) {
                         if filteredDiskSlots.isEmpty {
-                            Text(plan.totalDiskImages == 0 ? "所选目录中未找到受支持的图片文件。" : "当前筛选条件下没有图片。")
+                            Text(plan.totalDiskImages == 0 ? t("merge.empty.no_images") : t("merge.empty.filtered"))
                                 .font(.caption)
                                 .foregroundStyle(Color.secondary)
                                 .padding(.vertical, 24)
@@ -236,11 +244,11 @@ struct MultiTranslationMergeSheet: View {
                             Divider()
                                 .padding(.vertical, 4)
                             HStack {
-                                Text("翻译文件中存在、但当前目录未找到对应图片的页面（\(plan.extraSlots.count) 页）")
+                                Text(f("merge.extra.header", plan.extraSlots.count))
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(Color.orange)
                                 Spacer()
-                                Toggle("合并时保留这些页面", isOn: $includeExtraNonDiskPages)
+                                Toggle(t("merge.extra.keep_toggle"), isOn: $includeExtraNonDiskPages)
                                     .font(.caption)
                             }
                             ForEach(plan.extraSlots) { slot in
@@ -255,26 +263,26 @@ struct MultiTranslationMergeSheet: View {
                 Spacer()
             }
 
-            Toggle("在合并结果中保留未匹配到翻译的图片页（空白页）", isOn: $includeUnmatchedDiskImages)
+            Toggle(t("merge.keep_unmatched_toggle"), isOn: $includeUnmatchedDiskImages)
                 .font(.caption)
 
             palette.horizontalHairline
 
             HStack {
-                Button("取消") {
+                Button(t("common.cancel")) {
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
 
                 Spacer()
 
-                Button("合并并进入编辑") {
+                Button(t("merge.action.edit")) {
                     mergeIntoEditing()
                 }
                 .buttonStyle(.bordered)
                 .disabled(!canMerge)
 
-                Button("合并并创建校对工程…") {
+                Button(t("merge.action.proofread")) {
                     mergeAndCreateProofreadProject()
                 }
                 .buttonStyle(.borderedProminent)
@@ -317,7 +325,7 @@ struct MultiTranslationMergeSheet: View {
                 .truncationMode(.middle)
 
             if slot.candidates.isEmpty {
-                Text("未匹配到翻译")
+                Text(t("merge.slot.unmatched"))
                     .font(.caption)
                     .foregroundStyle(Color.secondary)
                 Spacer()
@@ -327,7 +335,7 @@ struct MultiTranslationMergeSheet: View {
                         Text(only.sourceFileName)
                             .font(.caption.weight(.medium))
                             .foregroundStyle(Color.primary)
-                        Text("\(only.labelCount) 条标号")
+                        Text(f("merge.slot.label_count", only.labelCount))
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(Color.secondary)
                     }
@@ -355,7 +363,7 @@ struct MultiTranslationMergeSheet: View {
                         Text("\(cand.sourceFileName)\(pathHint)（\(cand.labelCount)条\(snippet)）")
                             .tag(Optional(cand.id))
                     }
-                    Text("不采用（留空）").tag(TranslationCandidateID?.none)
+                    Text(t("merge.slot.skip")).tag(TranslationCandidateID?.none)
                 }
                 .labelsHidden()
                 .controlSize(.small)

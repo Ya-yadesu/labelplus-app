@@ -16,10 +16,10 @@ struct EnterProofreadSheet: View {
 
         var id: String { rawValue }
 
-        var title: String {
+        func localizedTitle(for language: AppLanguage) -> String {
             switch self {
-            case .translation: return "翻译文件"
-            case .proofread: return "校对文件"
+            case .translation: return L10n.t("enter_proofread.role.translation", language: language)
+            case .proofread: return L10n.t("enter_proofread.role.proofread", language: language)
             }
         }
     }
@@ -30,6 +30,10 @@ struct EnterProofreadSheet: View {
 
     private var palette: ThemePalette {
         viewModel.settingsStore.uiTheme.palette(for: colorScheme)
+    }
+
+    private func t(_ key: String) -> String {
+        viewModel.settingsStore.t(key)
     }
 
     @State private var selectedReferenceURL: URL?
@@ -80,13 +84,20 @@ struct EnterProofreadSheet: View {
 
     private var referenceHelperText: String? {
         if autoFilledReferenceFromHistory {
-            return "已根据校对历史自动关联原翻译稿，可点击右侧按钮更改。"
+            return t("enter_proofread.ref_auto_history")
         }
         if let ref = selectedReferenceURL,
            ref.standardizedFileURL == openDocumentURL?.standardizedFileURL {
-            return "已默认填入当前打开的翻译文件，可点击右侧按钮更改。"
+            return t("enter_proofread.ref_auto_current")
         }
         return nil
+    }
+
+    private var canUpgradeLegacyPairToV2: Bool {
+        canConfirm
+            && !proofreadIsProject
+            && selectedReferenceURL != nil
+            && selectedProofreadURL?.pathExtension.lowercased() == "txt"
     }
 
     // MARK: - Body
@@ -96,21 +107,21 @@ struct EnterProofreadSheet: View {
             ThemeSheetHeader(
                 icon: "doc.on.doc.fill",
                 tint: .accentColor,
-                title: "进入双文件审阅校对模式",
-                subtitle: "原翻译稿锁定为只读参照；也可以直接导入 .proofread.json 校对工程。"
+                title: t("enter_proofread.title"),
+                subtitle: t("enter_proofread.subtitle")
             )
 
             palette.horizontalHairline
 
             if openDocumentURL != nil {
                 HStack(spacing: 10) {
-                    Text("当前打开的文档是")
+                    Text(t("enter_proofread.current_role_label"))
                         .font(.caption)
                         .foregroundStyle(Color.secondary)
 
                     Picker("", selection: $currentFileRole) {
                         ForEach(CurrentFileRole.allCases) { role in
-                            Text(role.title).tag(role)
+                            Text(role.localizedTitle(for: viewModel.settingsStore.appLanguage)).tag(role)
                         }
                     }
                     .labelsHidden()
@@ -124,22 +135,22 @@ struct EnterProofreadSheet: View {
                     Spacer()
                 }
             } else if untitledDocumentCanProvideCopy {
-                Text("当前文档尚未保存；创建副本时会先选择保存位置。")
+                Text(t("enter_proofread.untitled_hint"))
                     .font(.caption)
                     .foregroundStyle(Color.secondary)
             }
 
             fileSelectionCard(
-                roleTitle: "翻译文件",
-                roleBadge: "只读参照",
+                roleTitle: t("enter_proofread.role.translation"),
+                roleBadge: t("enter_proofread.ref_badge"),
                 badgeColor: .blue,
                 icon: "doc.text",
-                placeholder: "请选择原翻译文件（.txt / .json）",
+                placeholder: t("enter_proofread.ref_placeholder"),
                 selectedURL: selectedReferenceURL,
                 helperText: referenceHelperText
             ) {
                 if let url = pickTranslationOrProofreadFile(
-                    title: "选择原翻译稿文件（只读参照）",
+                    title: t("enter_proofread.ref_placeholder"),
                     initialDirectory: selectedReferenceURL?.deletingLastPathComponent()
                         ?? selectedProofreadURL?.deletingLastPathComponent()
                         ?? openDocumentURL?.deletingLastPathComponent()
@@ -153,16 +164,16 @@ struct EnterProofreadSheet: View {
             }
 
             fileSelectionCard(
-                roleTitle: "校对文件",
-                roleBadge: "可编辑",
+                roleTitle: t("enter_proofread.role.proofread"),
+                roleBadge: t("enter_proofread.proof_badge"),
                 badgeColor: .purple,
                 icon: "doc.text.magnifyingglass",
-                placeholder: "选择校对文件（.txt），或导入 .proofread.json 工程",
+                placeholder: t("enter_proofread.proof_placeholder"),
                 selectedURL: selectedProofreadURL,
                 helperText: nil
             ) {
                 if let url = pickTranslationOrProofreadFile(
-                    title: "选择已有的校对稿文件（可编辑）",
+                    title: t("enter_proofread.proof_placeholder"),
                     initialDirectory: selectedProofreadURL?.deletingLastPathComponent()
                         ?? selectedReferenceURL?.deletingLastPathComponent()
                         ?? openDocumentURL?.deletingLastPathComponent()
@@ -188,17 +199,17 @@ struct EnterProofreadSheet: View {
                         inlineErrorMessage = nil
                     }
                 } label: {
-                    Label("导入校对工程…", systemImage: "doc.badge.gearshape")
+                    Label(t("enter_proofread.import_project"), systemImage: "doc.badge.gearshape")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
 
                 if selectedProofreadIsProject {
-                    Text("已识别为 v2 校对工程：JSON 为真源，保存时同时写回压平 LP。")
+                    Text(t("enter_proofread.v2_detected"))
                         .font(.caption2)
                         .foregroundStyle(Color.accentColor)
                 } else {
-                    Text("支持 .proofread.json（schema_version 2）")
+                    Text(t("enter_proofread.v2_support_hint"))
                         .font(.caption2)
                         .foregroundStyle(Color.secondary)
                 }
@@ -207,7 +218,7 @@ struct EnterProofreadSheet: View {
             .padding(.leading, 34)
 
             if isSameFileSelected {
-                Label("翻译文件与校对文件不能是同一个文件，请重新选择。", systemImage: "exclamationmark.triangle.fill")
+                Label(t("enter_proofread.error_same_file"), systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(Color.red)
             } else if let message = inlineErrorMessage, !message.isEmpty {
@@ -215,11 +226,11 @@ struct EnterProofreadSheet: View {
                     .font(.caption)
                     .foregroundStyle(Color.red)
             } else if selectedReferenceURL != nil && selectedProofreadURL == nil {
-                Text("还需要选择校对文件；没有校对文件时，可以先创建校对工程。")
+                Text(t("enter_proofread.need_proofread_hint"))
                     .font(.caption)
                     .foregroundStyle(Color.secondary)
             } else if selectedReferenceURL == nil && selectedProofreadURL != nil && !proofreadIsProject {
-                Text("还需要选择翻译文件；校对工程（.proofread.json）可以直接打开。")
+                Text(t("enter_proofread.need_ref_hint"))
                     .font(.caption)
                     .foregroundStyle(Color.secondary)
             }
@@ -227,12 +238,12 @@ struct EnterProofreadSheet: View {
             if canCreateCopy {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text("新建校对工程命名")
+                        Text(t("enter_proofread.new_naming_title"))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Color.secondary)
                         Spacer()
                         if viewModel.settingsStore.useExportNameTemplate {
-                            Button("套用导出命名模板") {
+                            Button(t("enter_proofread.apply_template")) {
                                 applyExportTemplateToCustomName()
                             }
                             .buttonStyle(.bordered)
@@ -241,11 +252,11 @@ struct EnterProofreadSheet: View {
                     }
 
                     HStack(spacing: 8) {
-                        Text("校对稿 (.txt)")
+                        Text(t("enter_proofread.proof_lp_label"))
                             .font(.caption)
                             .foregroundStyle(Color.secondary)
                             .frame(width: 96, alignment: .trailing)
-                        TextField("输入自定义校对稿文件名", text: $customProofreadStem)
+                        TextField(t("enter_proofread.proof_lp_placeholder"), text: $customProofreadStem)
                             .textFieldStyle(.roundedBorder)
                             .font(.caption)
                         Text(".txt")
@@ -253,17 +264,17 @@ struct EnterProofreadSheet: View {
                             .foregroundStyle(Color.secondary)
                     }
 
-                    Toggle("工程文件（.proofread.json）单独命名", isOn: $useIndependentProjectName)
+                    Toggle(t("enter_proofread.independent_project_toggle"), isOn: $useIndependentProjectName)
                         .font(.caption)
                         .padding(.leading, 104)
 
                     if useIndependentProjectName {
                         HStack(spacing: 8) {
-                            Text("工程文件")
+                            Text(t("enter_proofread.project_label"))
                                 .font(.caption)
                                 .foregroundStyle(Color.secondary)
                                 .frame(width: 96, alignment: .trailing)
-                            TextField("输入自定义工程文件名", text: $customProjectStem)
+                            TextField(t("enter_proofread.project_placeholder"), text: $customProjectStem)
                                 .textFieldStyle(.roundedBorder)
                                 .font(.caption)
                             Text(".proofread.json")
@@ -276,7 +287,7 @@ struct EnterProofreadSheet: View {
                         Button {
                             createProofreadCopy()
                         } label: {
-                            Label("创建校对工程并开始校对", systemImage: "doc.badge.plus")
+                            Label(t("enter_proofread.create_and_start"), systemImage: "doc.badge.plus")
                         }
                         .buttonStyle(.borderedProminent)
                         Spacer()
@@ -297,14 +308,21 @@ struct EnterProofreadSheet: View {
             Divider()
 
             HStack {
-                Button("取消") {
+                Button(t("common.cancel")) {
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
 
                 Spacer()
 
-                Button("开始校对") {
+                if canUpgradeLegacyPairToV2 {
+                    Button(t("proofread.upgrade.short")) {
+                        upgradeLegacyPairToV2()
+                    }
+                    .buttonStyle(.bordered)
+                }
+
+                Button(t("enter_proofread.start")) {
                     confirmSelection()
                 }
                 .buttonStyle(.borderedProminent)
@@ -380,6 +398,37 @@ struct EnterProofreadSheet: View {
                 selectedReferenceURL = savedRef
                 autoFilledReferenceFromHistory = true
             }
+        }
+    }
+
+    private func upgradeLegacyPairToV2() {
+        guard let ref = selectedReferenceURL,
+              let proof = selectedProofreadURL,
+              !proofreadIsProject else { return }
+        inlineErrorMessage = nil
+        let defaultName = "\(proof.deletingPathExtension().lastPathComponent).proofread.json"
+        let panel = NSSavePanel()
+        panel.title = t("proofread.upgrade.panel_title")
+        panel.message = t("proofread.upgrade.panel_message")
+        panel.nameFieldStringValue = defaultName
+        panel.directoryURL = proof.deletingLastPathComponent()
+        panel.allowedContentTypes = [.json]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let rawURL = panel.url else { return }
+
+        let projectURL = rawURL.lastPathComponent.lowercased().hasSuffix(".proofread.json")
+            ? rawURL
+            : rawURL.deletingPathExtension().appendingPathExtension("proofread.json")
+        let overwrite = FileManager.default.fileExists(atPath: projectURL.path)
+        if viewModel.upgradeLegacyDualFileToV2ProofreadProject(
+            referenceURL: ref,
+            proofreadURL: proof,
+            projectURL: projectURL,
+            overwrite: overwrite
+        ) {
+            dismiss()
+        } else if let message = viewModel.lastErrorMessage, !message.isEmpty {
+            inlineErrorMessage = message
         }
     }
 

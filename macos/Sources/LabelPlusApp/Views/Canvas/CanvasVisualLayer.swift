@@ -108,8 +108,11 @@ struct CanvasVisualLayer: View {
                             .frame(width: metrics.scaledSize.width, height: metrics.scaledSize.height)
                     }
 
-                    // Dual-File Proofread Mode ghost overlays (moved connectors & deleted reference pins)
-                    if showReviewOverlays && (!movedEntries.isEmpty || !deletedEntries.isEmpty) {
+                    // Avoid prematurely plotting pins/overlays on the 720x1000 fallback box while
+                    // an uncached page image is still decoding asynchronously.
+                    if cachedImage != nil || !isLoadingImage {
+                        // Dual-File Proofread Mode ghost overlays (moved connectors & deleted reference pins)
+                        if showReviewOverlays && (!movedEntries.isEmpty || !deletedEntries.isEmpty) {
                         Canvas { ctx, size in
                             let ghostRadius = max(effectivePinRadius * 0.85, 7.0)
                             for entry in movedEntries {
@@ -191,10 +194,11 @@ struct CanvasVisualLayer: View {
                             textOpaque: textOpaque,
                             selectedHighlightStyle: selectedHighlightStyle
                         )
-                        .position(
-                            x: CGFloat(label.x) * metrics.scaledSize.width,
-                            y: CGFloat(label.y) * metrics.scaledSize.height
-                        )
+                            .position(
+                                x: CGFloat(label.x) * metrics.scaledSize.width,
+                                y: CGFloat(label.y) * metrics.scaledSize.height
+                            )
+                        }
                     }
                 }
                 .frame(width: metrics.scaledSize.width, height: metrics.scaledSize.height)

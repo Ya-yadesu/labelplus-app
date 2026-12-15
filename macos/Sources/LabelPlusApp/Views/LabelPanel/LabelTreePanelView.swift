@@ -315,6 +315,9 @@ struct LabelTreePanelView: View {
                     }
                     if viewModel.capabilities.canExitProofreadMode {
                         Divider()
+                        Button(settingsStore.t("menu.review.upgrade_v2")) {
+                            viewModel.presentUpgradeLegacyDualFileToV2Panel()
+                        }
                         Button(settingsStore.t("menu.review.exit"), role: .destructive) {
                             viewModel.exitProofreadMode()
                         }

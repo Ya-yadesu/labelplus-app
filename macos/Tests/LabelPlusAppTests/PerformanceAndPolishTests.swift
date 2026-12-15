@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 @testable import LabelPlusApp
@@ -219,5 +220,196 @@ final class PerformanceAndPolishTests: XCTestCase {
             LigatureRuleItem(trigger: "star", replacement: "⭐"),
         ]
         XCTAssertEqual(LigatureEngine.detectDuplicateTriggers(in: dupRules), ["cc"])
+    }
+
+    // MARK: - Sub-State Isolation (SearchReplaceState & WorkspaceSheetRouter)
+
+    @MainActor
+    func testSearchStateAndSheetRouterChangesDoNotInvalidateWorkspaceViewModel() throws {
+        let (store, suiteName) = try makeIsolatedStore()
+        defer { cleanupDefaults(suiteName) }
+
+        let vm = WorkspaceViewModel(settingsStore: store)
+        vm.addPage(name: "01.jpg")
+        vm.addLabel(x: 0.2, y: 0.2, translation: "Hello world, hello!")
+
+        var vmChangeCount = 0
+        let cancellable = vm.objectWillChange.sink { _ in
+            vmChangeCount += 1
+        }
+        defer { cancellable.cancel() }
+
+        // Search state updates must NOT trigger WorkspaceViewModel.objectWillChange
+        vm.openSearchReplaceBar()
+        vm.searchQuery = "hello"
+        vm.replaceQuery = "hi"
+        vm.searchIgnoreCase = false
+        vm.searchUseRegex = true
+        vm.refreshSearchMatches(autoJumpToFirst: false)
+        XCTAssertEqual(vm.searchMatches.count, 1)
+
+        // Sheet router updates must NOT trigger WorkspaceViewModel.objectWillChange
+        vm.isShowingEnterProofreadSheet = true
+        vm.isShowingPictureRemapSheet = true
+        vm.isShowingMultiMergeSheet = true
+        vm.isShowingFormatChecker = true
+        vm.lastErrorMessage = "测试错误提示"
+        vm.lastErrorMessage = nil
+        vm.isShowingEnterProofreadSheet = false
+
+        XCTAssertEqual(
+            vmChangeCount,
+            0,
+            "Mutating SearchReplaceState or WorkspaceSheetRouter must not invalidate WorkspaceViewModel"
+        )
+    }
+
+    // MARK: - Sliding-Window Page Image Preloading & In-Flight Coalescing
+
+    @MainActor
+    func testPageImageLoaderNeighborIndicesPrefetchAndInFlightCoalescing() async throws {
+        // 1. Proximity-ordered neighbor indices (+1, -1, +2, -2, +3, -3)
+        XCTAssertEqual(
+            PageImageLoader.neighborIndices(around: 4, totalCount: 10, radius: 3),
+            [5, 3, 6, 2, 7, 1]
+        )
+        XCTAssertEqual(
+            PageImageLoader.neighborIndices(around: 0, totalCount: 5, radius: 3),
+            [1, 2, 3]
+        )
+        XCTAssertEqual(
+            PageImageLoader.neighborIndices(around: 4, totalCount: 5, radius: 3),
+            [3, 2, 1]
+        )
+        XCTAssertTrue(PageImageLoader.neighborIndices(around: 0, totalCount: 1, radius: 3).isEmpty)
+
+        // 2. Real temp files + instrumented decoder verifying prefetch caching & in-flight coalescing
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lp-prefetch-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        var urls: [URL] = []
+        for i in 1...6 {
+            let url = tempDir.appendingPathComponent("00\(i).jpg")
+            try Data("img-\(i)".utf8).write(to: url)
+            urls.append(url)
+        }
+
+        final class DecodeCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var counts: [String: Int] = [:]
+
+            func record(_ path: String) {
+                lock.lock()
+                counts[path, default: 0] += 1
+                lock.unlock()
+            }
+
+            func count(for path: String) -> Int {
+                lock.lock()
+                defer { lock.unlock() }
+                return counts[path, default: 0]
+            }
+        }
+
+        let counter = DecodeCounter()
+        let loader = PageImageLoader(maxConcurrentPrefetches: 2) { url in
+            counter.record(url.path)
+            Thread.sleep(forTimeInterval: 0.03)
+            let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: 8,
+                pixelsHigh: 8,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            )
+            guard let cg = rep?.cgImage else { return nil }
+            let size = CGSize(width: 8, height: 8)
+            return CachedPageImage(image: NSImage(cgImage: cg, size: size), cgImage: cg, pixelSize: size, byteCost: 256)
+        }
+
+        // Load page 0 and prefetch neighbors [1, 2, 3]
+        loader.load(url: urls[0])
+        loader.prefetch(urls: [urls[1], urls[2], urls[3]])
+
+        // Wait for background prefetches to complete
+        try await Task.sleep(nanoseconds: 250_000_000)
+        XCTAssertTrue(loader.isCached(url: urls[0]))
+        XCTAssertTrue(loader.isCached(url: urls[1]))
+        XCTAssertTrue(loader.isCached(url: urls[2]))
+        XCTAssertTrue(loader.isCached(url: urls[3]))
+
+        // Switching to prefetched page 1 must hit cache synchronously with zero loading state
+        loader.load(url: urls[1])
+        XCTAssertFalse(loader.isLoading)
+        XCTAssertNotNil(loader.loadedImage)
+        XCTAssertEqual(counter.count(for: urls[1].path), 1, "Prefetched image must not decode twice")
+
+        // In-flight coalescing: start prefetching page 4, then immediately load page 4 -> only 1 decode!
+        loader.prefetch(urls: [urls[4]])
+        try await Task.sleep(nanoseconds: 5_000_000)
+        loader.load(url: urls[4])
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertFalse(loader.isLoading)
+        XCTAssertNotNil(loader.loadedImage)
+        XCTAssertEqual(counter.count(for: urls[4].path), 1, "Foreground load must coalesce with in-flight prefetch")
+
+        // WorkspaceViewModel helper builds proximity-ordered neighbor URLs
+        let (store, suiteName) = try makeIsolatedStore()
+        defer { cleanupDefaults(suiteName) }
+        let vm = WorkspaceViewModel(settingsStore: store)
+        vm.createNewDocumentFromFolder(
+            directoryURL: tempDir,
+            selectedImageNames: (1...6).map { "00\($0).jpg" }
+        )
+        vm.selectPage(2) // 003.jpg
+        let neighborNames = vm.prefetchNeighborImageURLs(radius: 2).map(\.lastPathComponent)
+        XCTAssertEqual(neighborNames, ["004.jpg", "002.jpg", "005.jpg", "001.jpg"])
+
+        // 3. Synchronous cache-hit swap on WorkspaceViewModel.selectPage (no 1-frame 720x1000 flash!)
+        let pngDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lp-sync-swap-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: pngDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: pngDir) }
+
+        func writeTestPNG(to url: URL, width: Int, height: Int) throws {
+            let rep = try XCTUnwrap(NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: width,
+                pixelsHigh: height,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            ))
+            let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+            try data.write(to: url)
+        }
+
+        try writeTestPNG(to: pngDir.appendingPathComponent("p1.png"), width: 48, height: 64)
+        try writeTestPNG(to: pngDir.appendingPathComponent("p2.png"), width: 64, height: 96)
+
+        let vmSync = WorkspaceViewModel(settingsStore: store)
+        vmSync.createNewDocumentFromFolder(directoryURL: pngDir, selectedImageNames: ["p1.png", "p2.png"])
+        // Allow initial page 0 load + page 1 background prefetch to complete
+        try await Task.sleep(nanoseconds: 250_000_000)
+        XCTAssertTrue(vmSync.isCurrentPageImageReady)
+        XCTAssertEqual(vmSync.imageLoader.loadedImage?.pixelSize, CGSize(width: 48, height: 64))
+
+        // Switching to prefetched p2.png MUST populate imageLoader synchronously BEFORE returning
+        vmSync.selectPage(1)
+        XCTAssertTrue(vmSync.isCurrentPageImageReady, "Prefetched page must be ready synchronously on Frame 1")
+        XCTAssertFalse(vmSync.imageLoader.isLoading)
+        XCTAssertEqual(vmSync.imageLoader.currentURL?.lastPathComponent, "p2.png")
+        XCTAssertEqual(vmSync.imageLoader.loadedImage?.pixelSize, CGSize(width: 64, height: 96))
     }
 }

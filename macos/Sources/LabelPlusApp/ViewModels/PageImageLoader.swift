@@ -51,11 +51,15 @@ final class CachedPageImage: @unchecked Sendable {
     }
 }
 
-/// Asynchronous image decoder + bounded `NSCache` for manga/comic page images.
-/// Decodes via `ImageIO` off the main thread with immediate bitmap caching and
+/// Asynchronous image decoder + bounded `NSCache` with sliding-window prefetching for manga pages.
+/// Decodes via `ImageIO` off the main thread with immediate bitmap caching, in-flight task
+/// coalescing (foreground loads reuse active prefetches), bounded prefetch concurrency, and
 /// true pixel dimensions so high-DPI (e.g. 300 DPI) scans are not shrunk by `NSImage.size`.
 @MainActor
 final class PageImageLoader: ObservableObject {
+    nonisolated static let defaultPrefetchRadius: Int = 3
+    nonisolated static let defaultMaxConcurrentPrefetches: Int = 2
+
     @Published private(set) var currentURL: URL?
     @Published private(set) var loadedImage: CachedPageImage?
     @Published private(set) var isLoading: Bool = false
@@ -63,19 +67,84 @@ final class PageImageLoader: ObservableObject {
     private let cache: NSCache<NSString, CachedPageImage> = {
         let c = NSCache<NSString, CachedPageImage>()
         c.countLimit = 24
-        c.totalCostLimit = 256 * 1024 * 1024 // 256 MB decoded bitmap budget
+        c.totalCostLimit = 384 * 1024 * 1024 // 384 MB decoded bitmap budget (fits ±3 high-res pages)
         return c
     }()
 
-    private var inFlightTask: Task<Void, Never>?
+    private let maxConcurrentPrefetches: Int
+    private let decoder: @Sendable (URL) -> CachedPageImage?
+
+    private var currentLoadKey: String?
+    private var currentLoadTask: Task<Void, Never>?
+    private var inFlightDecodes: [String: Task<CachedPageImage?, Never>] = [:]
+    private var pendingPrefetchQueue: [(url: URL, key: String)] = []
+    private var desiredPrefetchKeys: Set<String> = []
+    private var activePrefetchWorkers: Int = 0
+    private var prefetchWorkerTasks: [UUID: Task<Void, Never>] = [:]
+
+    init(
+        maxConcurrentPrefetches: Int = PageImageLoader.defaultMaxConcurrentPrefetches,
+        decoder: @escaping @Sendable (URL) -> CachedPageImage? = { PageImageLoader.decodeImage(at: $0) }
+    ) {
+        self.maxConcurrentPrefetches = max(1, maxConcurrentPrefetches)
+        self.decoder = decoder
+    }
 
     deinit {
-        inFlightTask?.cancel()
+        currentLoadTask?.cancel()
+        for task in prefetchWorkerTasks.values {
+            task.cancel()
+        }
+        for task in inFlightDecodes.values {
+            task.cancel()
+        }
+    }
+
+    /// Computes proximity-ordered neighbor indices (`+1, -1, +2, -2, ...`) around `currentIndex`.
+    nonisolated static func neighborIndices(
+        around currentIndex: Int,
+        totalCount: Int,
+        radius: Int = defaultPrefetchRadius
+    ) -> [Int] {
+        guard totalCount > 1,
+              currentIndex >= 0,
+              currentIndex < totalCount,
+              radius > 0 else {
+            return []
+        }
+        var indices: [Int] = []
+        indices.reserveCapacity(min(totalCount - 1, radius * 2))
+        for distance in 1...radius {
+            let nextIdx = currentIndex + distance
+            if nextIdx < totalCount {
+                indices.append(nextIdx)
+            }
+            let prevIdx = currentIndex - distance
+            if prevIdx >= 0 {
+                indices.append(prevIdx)
+            }
+        }
+        return indices
+    }
+
+    func isCached(url: URL) -> Bool {
+        let key = cacheKey(for: url)
+        return cache.object(forKey: key as NSString) != nil
+    }
+
+    var inFlightDecodeCount: Int {
+        inFlightDecodes.count
     }
 
     func invalidateAll() {
-        inFlightTask?.cancel()
-        inFlightTask = nil
+        currentLoadTask?.cancel()
+        currentLoadTask = nil
+        currentLoadKey = nil
+        cancelAllPrefetches()
+        for task in inFlightDecodes.values {
+            task.cancel()
+        }
+        inFlightDecodes.removeAll()
         cache.removeAllObjects()
         currentURL = nil
         loadedImage = nil
@@ -84,8 +153,10 @@ final class PageImageLoader: ObservableObject {
 
     func load(url: URL?) {
         guard let url else {
-            inFlightTask?.cancel()
-            inFlightTask = nil
+            currentLoadTask?.cancel()
+            currentLoadTask = nil
+            currentLoadKey = nil
+            cancelAllPrefetches()
             currentURL = nil
             loadedImage = nil
             isLoading = false
@@ -93,36 +164,134 @@ final class PageImageLoader: ObservableObject {
         }
 
         let key = cacheKey(for: url)
-        if currentURL == url, loadedImage != nil {
+        if currentURL == url, currentLoadKey == key, (loadedImage != nil || isLoading) {
             return
         }
 
         if let cached = cache.object(forKey: key as NSString) {
-            inFlightTask?.cancel()
-            inFlightTask = nil
+            currentLoadTask?.cancel()
+            currentLoadTask = nil
+            currentLoadKey = key
             currentURL = url
             loadedImage = cached
             isLoading = false
             return
         }
 
-        inFlightTask?.cancel()
+        currentLoadTask?.cancel()
         currentURL = url
+        currentLoadKey = key
         loadedImage = nil
         isLoading = true
 
-        inFlightTask = Task { [weak self] in
-            let decoded = await Task.detached(priority: .userInitiated) {
-                Self.decodeImage(at: url)
-            }.value
-
-            guard !Task.isCancelled, let self, self.currentURL == url else { return }
-            if let decoded {
-                self.cache.setObject(decoded, forKey: key as NSString, cost: decoded.byteCost)
-            }
+        // Reuse an in-flight prefetch decode if one is already running for this exact key.
+        let decodeTask = startOrReuseDecode(url: url, key: key, priority: .userInitiated)
+        currentLoadTask = Task { [weak self] in
+            let decoded = await decodeTask.value
+            guard !Task.isCancelled, let self, self.currentURL == url, self.currentLoadKey == key else { return }
             self.loadedImage = decoded
             self.isLoading = false
+            self.currentLoadTask = nil
         }
+    }
+
+    /// Pre-decodes neighbor page images in proximity order using bounded background concurrency.
+    /// Automatically skips cached/in-flight images and cancels decodes that have scrolled outside
+    /// the current sliding window.
+    func prefetch(urls: [URL]) {
+        var desired: [(url: URL, key: String)] = []
+        var desiredKeys = Set<String>()
+        desired.reserveCapacity(urls.count)
+
+        for url in urls {
+            let key = cacheKey(for: url)
+            guard desiredKeys.insert(key).inserted else { continue }
+            if key == currentLoadKey { continue }
+            if cache.object(forKey: key as NSString) != nil { continue }
+            desired.append((url: url, key: key))
+        }
+
+        desiredPrefetchKeys = desiredKeys
+
+        // Cancel in-flight background decodes that are neither the current page nor in the new window.
+        for (key, task) in inFlightDecodes where key != currentLoadKey && !desiredKeys.contains(key) {
+            task.cancel()
+            inFlightDecodes.removeValue(forKey: key)
+        }
+
+        pendingPrefetchQueue = desired.filter { inFlightDecodes[$0.key] == nil }
+        spawnPrefetchWorkersIfNeeded()
+    }
+
+    private func cancelAllPrefetches() {
+        desiredPrefetchKeys.removeAll()
+        pendingPrefetchQueue.removeAll()
+        for task in prefetchWorkerTasks.values {
+            task.cancel()
+        }
+        prefetchWorkerTasks.removeAll()
+        activePrefetchWorkers = 0
+    }
+
+    private func spawnPrefetchWorkersIfNeeded() {
+        while activePrefetchWorkers < maxConcurrentPrefetches && !pendingPrefetchQueue.isEmpty {
+            let workerID = UUID()
+            activePrefetchWorkers += 1
+            let worker = Task<Void, Never> { [weak self] in
+                guard let self else { return }
+                await self.runPrefetchWorker(workerID: workerID)
+            }
+            prefetchWorkerTasks[workerID] = worker
+        }
+    }
+
+    private func runPrefetchWorker(workerID: UUID) async {
+        defer {
+            activePrefetchWorkers = max(0, activePrefetchWorkers - 1)
+            prefetchWorkerTasks.removeValue(forKey: workerID)
+        }
+
+        while !Task.isCancelled {
+            guard !pendingPrefetchQueue.isEmpty else { return }
+            let next = pendingPrefetchQueue.removeFirst()
+
+            guard desiredPrefetchKeys.contains(next.key),
+                  cache.object(forKey: next.key as NSString) == nil,
+                  inFlightDecodes[next.key] == nil else {
+                continue
+            }
+
+            let decodeTask = startOrReuseDecode(url: next.url, key: next.key, priority: .utility)
+            _ = await decodeTask.value
+        }
+    }
+
+    private func startOrReuseDecode(
+        url: URL,
+        key: String,
+        priority: TaskPriority
+    ) -> Task<CachedPageImage?, Never> {
+        if let existing = inFlightDecodes[key] {
+            return existing
+        }
+
+        let decodeClosure = decoder
+        let task = Task<CachedPageImage?, Never> { [weak self] in
+            let decoded = await Task.detached(priority: priority) {
+                decodeClosure(url)
+            }.value
+
+            guard let self else { return decoded }
+            if self.inFlightDecodes[key] != nil {
+                self.inFlightDecodes.removeValue(forKey: key)
+            }
+            if !Task.isCancelled, let decoded {
+                self.cache.setObject(decoded, forKey: key as NSString, cost: decoded.byteCost)
+            }
+            return decoded
+        }
+        inFlightDecodes[key] = task
+        return task
     }
 
     private func cacheKey(for url: URL) -> String {
@@ -132,7 +301,7 @@ final class PageImageLoader: ObservableObject {
         return "\(url.path)#\(size)#\(Int64(mtime * 1000))"
     }
 
-    private nonisolated static func decodeImage(at url: URL) -> CachedPageImage? {
+    nonisolated static func decodeImage(at url: URL) -> CachedPageImage? {
         let sourceOptions: [CFString: Any] = [
             kCGImageSourceShouldCache: false,
         ]

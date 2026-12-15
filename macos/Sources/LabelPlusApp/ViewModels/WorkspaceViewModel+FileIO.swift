@@ -108,6 +108,24 @@ extension WorkspaceViewModel {
         persistCurrentFileProgress()
         do {
             let isV2Project = isProofreadProjectFile(path: url.path)
+            if promptForBackup,
+               !isV2Project,
+               url.pathExtension.lowercased() == "txt",
+               let companionProject = Self.detectCompanionProofreadProject(forTextURL: url) {
+                if WorkspaceDialogService.confirmBinary(
+                    title: settingsStore.t("proofread.detect.title"),
+                    message: settingsStore.f(
+                        "proofread.detect.message",
+                        url.lastPathComponent,
+                        companionProject.lastPathComponent
+                    ),
+                    primaryTitle: settingsStore.t("proofread.detect.open_project"),
+                    secondaryTitle: settingsStore.t("proofread.detect.open_text")
+                ) {
+                    openFile(url: companionProject, skipUnsavedCheck: true, promptForBackup: promptForBackup)
+                    return
+                }
+            }
             var loaded: DocumentSession
             if isV2Project {
                 guard validateProjectName(url) else { return }
@@ -414,6 +432,218 @@ extension WorkspaceViewModel {
             } else {
                 statusMessage = "已创建校对工程「\(projectURL.lastPathComponent)」"
             }
+            return true
+        } catch {
+            reportError(error)
+            return false
+        }
+    }
+
+    /// Detects an associated `.proofread.json` project in the same directory when opening a `.txt` file.
+    /// Priority:
+    /// 1) A project whose portable `.meta.json` sidecar explicitly binds `companion_lp_path` to `txtURL`
+    ///    (never matching a project whose `reference_lp_path` is `txtURL`).
+    /// 2) A same-stem `<stem>.proofread.json` project that does not treat `txtURL` as its read-only reference
+    ///    or bind a different companion LP.
+    nonisolated static func detectCompanionProofreadProject(forTextURL txtURL: URL) -> URL? {
+        guard txtURL.pathExtension.lowercased() == "txt" else { return nil }
+        let targetResolved = txtURL.standardizedFileURL.resolvingSymlinksInPath()
+        let dir = txtURL.deletingLastPathComponent()
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return nil
+        }
+
+        struct PortableMetaPeek: Decodable {
+            let companion_lp_path: String?
+            let reference_lp_path: String?
+        }
+
+        func resolvePortable(_ raw: String?, baseDir: URL) -> URL? {
+            guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return nil
+            }
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let candidate = trimmed.hasPrefix("/")
+                ? URL(fileURLWithPath: trimmed)
+                : baseDir.appendingPathComponent(trimmed)
+            return candidate.standardizedFileURL.resolvingSymlinksInPath()
+        }
+
+        let proofreadProjects = entries
+            .filter { $0.lastPathComponent.lowercased().hasSuffix(".proofread.json") }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+
+        var sameStemCandidate: URL?
+        let expectedSameStemName = "\(txtURL.deletingPathExtension().lastPathComponent).proofread.json".lowercased()
+
+        for projURL in proofreadProjects {
+            guard isProofreadProjectFile(path: projURL.path) else { continue }
+            let metaURL = dir.appendingPathComponent(".\(projURL.lastPathComponent).meta.json")
+            var meta: PortableMetaPeek?
+            if let data = try? Data(contentsOf: metaURL) {
+                meta = try? JSONDecoder().decode(PortableMetaPeek.self, from: data)
+            }
+
+            let refResolved = resolvePortable(meta?.reference_lp_path, baseDir: dir)
+            if refResolved == targetResolved {
+                continue
+            }
+            let compResolved = resolvePortable(meta?.companion_lp_path, baseDir: dir)
+            if compResolved == targetResolved {
+                return projURL
+            }
+            if projURL.lastPathComponent.lowercased() == expectedSameStemName,
+               compResolved == nil {
+                sameStemCandidate = projURL
+            }
+        }
+        return sameStemCandidate
+    }
+
+    /// Presents a Save Panel to migrate the active legacy dual-file proofread session
+    /// (reference `.txt` + proofread `.txt` + `.review.json`) into a v2 `.proofread.json` project.
+    func presentUpgradeLegacyDualFileToV2Panel() {
+        guard reviewMode.isInProofreadSession,
+              !isProofreadSession,
+              let refURL = referenceTranslationURL,
+              let proofURL = currentFileURL else {
+            return
+        }
+        let defaultProjectName = "\(proofURL.deletingPathExtension().lastPathComponent).proofread.json"
+        let panel = NSSavePanel()
+        panel.title = settingsStore.t("proofread.upgrade.panel_title")
+        panel.message = settingsStore.t("proofread.upgrade.panel_message")
+        panel.nameFieldStringValue = defaultProjectName
+        panel.directoryURL = proofURL.deletingLastPathComponent()
+        panel.allowedContentTypes = [.json]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let rawURL = panel.url else { return }
+
+        let projectURL: URL
+        if rawURL.lastPathComponent.lowercased().hasSuffix(".proofread.json") {
+            projectURL = rawURL
+        } else {
+            let base = rawURL.deletingPathExtension()
+            projectURL = base.appendingPathExtension("proofread.json")
+        }
+
+        let overwrite = FileManager.default.fileExists(atPath: projectURL.path)
+        var inMemoryTargets: [ProofreadConfirmedTarget] = []
+        for page in snapshot.pages {
+            var activeIdx: UInt32 = 0
+            for label in page.labels where !label.isDeleted {
+                if completedReviewLabelIDs.contains(label.runtimeId) {
+                    inMemoryTargets.append(
+                        ProofreadConfirmedTarget(pageName: page.name, activeLabelIndex: activeIdx)
+                    )
+                }
+                activeIdx += 1
+            }
+        }
+        _ = upgradeLegacyDualFileToV2ProofreadProject(
+            referenceURL: refURL,
+            proofreadURL: proofURL,
+            projectURL: projectURL,
+            inMemoryCandidateLP: session.exportLpText(),
+            inMemoryConfirmedTargets: inMemoryTargets,
+            overwrite: overwrite
+        )
+    }
+
+    /// Migrates a legacy dual-file pair (`referenceURL` + `proofreadURL` + `.review.json`)
+    /// into a v2 `.proofread.json` project, preserving edits, deleted records, additions, and
+    /// confirmation checkmarks, then switches the workspace directly into the new v2 project.
+    @discardableResult
+    func upgradeLegacyDualFileToV2ProofreadProject(
+        referenceURL: URL,
+        proofreadURL: URL,
+        projectURL customProjectURL: URL? = nil,
+        inMemoryCandidateLP: String? = nil,
+        inMemoryConfirmedTargets: [ProofreadConfirmedTarget]? = nil,
+        overwrite: Bool = false
+    ) -> Bool {
+        lastErrorMessage = nil
+        let refResolved = referenceURL.standardizedFileURL.resolvingSymlinksInPath()
+        let proofResolved = proofreadURL.standardizedFileURL.resolvingSymlinksInPath()
+        guard proofreadURL.pathExtension.lowercased() == "txt",
+              refResolved != proofResolved else {
+            lastErrorMessage = "旧双文件升级需要独立的原翻译稿与 .txt 校对稿。"
+            return false
+        }
+        let projectURL = customProjectURL
+            ?? proofreadURL.deletingPathExtension().appendingPathExtension("proofread.json")
+        guard projectURL.lastPathComponent.lowercased().hasSuffix(".proofread.json") else {
+            lastErrorMessage = "校对工程文件名必须以 .proofread.json 结尾。"
+            return false
+        }
+        if !overwrite && FileManager.default.fileExists(atPath: projectURL.path) {
+            lastErrorMessage = "「\(projectURL.lastPathComponent)」已存在，请选择新名称或直接打开已有工程。"
+            return false
+        }
+
+        do {
+            let refSession = try DocumentSession.fromFile(path: referenceURL.path)
+            let refLP = refSession.exportLpText()
+
+            let candidateLP: String
+            let confirmedTargets: [ProofreadConfirmedTarget]
+            if let inMemoryCandidateLP, let inMemoryConfirmedTargets {
+                candidateLP = inMemoryCandidateLP
+                confirmedTargets = inMemoryConfirmedTargets
+            } else {
+                let candSession = try DocumentSession.fromFile(path: proofreadURL.path)
+                let candSnap = candSession.snapshot()
+                candidateLP = candSession.exportLpText()
+                let loadedProgress = ReviewProgressStore.loadCompletedRuntimeIDs(
+                    for: candSnap,
+                    proofreadFileURL: proofreadURL
+                )
+                var targets: [ProofreadConfirmedTarget] = []
+                for page in candSnap.pages {
+                    var activeIdx: UInt32 = 0
+                    for label in page.labels where !label.isDeleted {
+                        if loadedProgress.completedIDs.contains(label.runtimeId) {
+                            targets.append(
+                                ProofreadConfirmedTarget(pageName: page.name, activeLabelIndex: activeIdx)
+                            )
+                        }
+                        activeIdx += 1
+                    }
+                }
+                confirmedTargets = targets
+            }
+
+            persistCurrentFileProgress()
+            let migrated = try DocumentSession.migrateDualFileToProofreadProject(
+                referenceLp: refLP,
+                candidateLp: candidateLP,
+                confirmedTargets: confirmedTargets,
+                projectPath: projectURL.path,
+                proofreadPath: proofreadURL.path,
+                referencePath: referenceURL.path,
+                presets: settingsStore.engineColorMatchingPresets,
+                overwrite: overwrite
+            )
+            settingsStore.recordProofreadCompanionLP(projectURL: projectURL, lpURL: proofreadURL)
+            hudState.elapsedSeconds = 0
+            hudState.lastBackupDate = nil
+            replaceSession(migrated, fileURL: projectURL)
+            imagesDirectoryURL = proofreadURL.deletingLastPathComponent()
+            activateV2ProofreadReviewMode()
+            syncV2ProofreadMetadataAfterOpen(for: projectURL, fallbackReferenceURL: referenceURL)
+            settingsStore.recordRecentFile(
+                url: projectURL,
+                pageIndex: selectedPageIndex ?? 0,
+                labelIndex: selectedLabelIndex ?? -1
+            )
+            applyPageSwitchScaleStrategy()
+            requestAutoCenterOnCurrentLabel(animated: false)
+            statusMessage = settingsStore.f("proofread.upgrade.success", projectURL.lastPathComponent)
             return true
         } catch {
             reportError(error)

@@ -92,6 +92,12 @@ pub struct TranslationUpdate {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ProofreadConfirmedTarget {
+    pub page_name: String,
+    pub active_label_index: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct PageRenameEntry {
     pub page_index: u32,
     pub new_name: String,

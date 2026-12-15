@@ -144,7 +144,7 @@ extension WorkspaceViewModel {
             return
         }
 
-        let oldText = snapshot.pages[match.pageIndex].labels[match.labelIndex].translation
+        let oldText = snapshot.pages[match.pageIndex].labels[match.labelIndex].effectiveText
         guard let newText = SearchReplaceService.replaceSingleMatch(
             in: oldText,
             utf16Range: match.utf16Range,
@@ -190,7 +190,6 @@ extension WorkspaceViewModel {
     }
 
     func replaceAllSearchMatches() {
-        guard !isProofreadSession else { return }
         guard !searchQuery.isEmpty else { return }
         let plan = SearchReplaceService.buildReplaceAllUpdates(
             in: snapshot,
@@ -292,7 +291,6 @@ extension WorkspaceViewModel {
     }
 
     func fixAllFormatIssues() {
-        guard !isProofreadSession else { return }
         let updates = FormatCheckerService.buildBatchFixUpdates(
             snapshot: snapshot,
             pageIndex: formatCheckerPageIndexFilter
@@ -325,14 +323,14 @@ extension WorkspaceViewModel {
     // MARK: - Traditional <-> Simplified Batch Conversion
 
     func convertAllTranslations(direction: ScriptConversionDirection) async {
-        guard !isProofreadSession else { return }
         guard !isConvertingScript else { return }
         let startRevision = snapshot.revision
         var targets: [(pageIndex: Int, labelIndex: Int, text: String)] = []
         for (pIdx, page) in snapshot.pages.enumerated() {
-            for (lIdx, label) in page.labels.enumerated() {
-                if !label.translation.isEmpty {
-                    targets.append((pIdx, lIdx, label.translation))
+            for (lIdx, label) in page.labels.enumerated() where !label.isDeleted {
+                let text = label.effectiveText
+                if !text.isEmpty {
+                    targets.append((pIdx, lIdx, text))
                 }
             }
         }

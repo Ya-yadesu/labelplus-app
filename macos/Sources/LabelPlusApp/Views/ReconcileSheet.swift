@@ -17,6 +17,14 @@ struct ReconcileSheet: View {
         viewModel.settingsStore.uiTheme.palette(for: colorScheme)
     }
 
+    private func t(_ key: String) -> String {
+        viewModel.settingsStore.t(key)
+    }
+
+    private func f(_ key: String, _ args: CVarArg...) -> String {
+        String(format: viewModel.settingsStore.t(key), arguments: args)
+    }
+
     private var externalFileName: String {
         if let raw = report.externalLpPath, !raw.isEmpty {
             return URL(fileURLWithPath: raw).lastPathComponent
@@ -70,8 +78,8 @@ struct ReconcileSheet: View {
             ThemeSheetHeader(
                 icon: "exclamationmark.shield.fill",
                 tint: .orange,
-                title: "配套校对稿 (.txt) 可能已过期，已阻止自动回流",
-                subtitle: "为防止旧版「\(externalFileName)」覆盖校对工程中的最新修改，本次打开未执行自动同步。"
+                title: t("reconcile.stale.title"),
+                subtitle: f("reconcile.stale.subtitle", externalFileName)
             )
 
             palette.horizontalHairline
@@ -81,7 +89,7 @@ struct ReconcileSheet: View {
                     .font(.callout)
                     .foregroundStyle(Color.orange)
                     .padding(.top, 1)
-                Text(report.staleReason ?? "上次保存可能未能将配套 .txt 完整写盘，当前校对工程 JSON 含有更新内容。")
+                Text(report.staleReason ?? t("reconcile.stale.default_reason"))
                     .font(.callout)
                     .foregroundStyle(Color.primary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -97,7 +105,7 @@ struct ReconcileSheet: View {
                     .strokeBorder(Color.orange.opacity(0.35), lineWidth: 0.9)
             )
 
-            Text("推荐直接以当前校对工程为准并立即重建配套 .txt；若您确实在外部编辑过该 .txt，也可以手动查看差异后再逐条决定。")
+            Text(t("reconcile.stale.hint"))
                 .font(.caption)
                 .foregroundStyle(Color.secondary)
 
@@ -106,20 +114,20 @@ struct ReconcileSheet: View {
             palette.horizontalHairline
 
             HStack(spacing: 10) {
-                Button("查看旧版 LP 差异（手动核对）") {
+                Button(t("reconcile.stale.inspect")) {
                     viewModel.inspectStaleCompanionLPManually(from: report)
                 }
                 .buttonStyle(.bordered)
 
                 Spacer()
 
-                Button("稍后处理") {
+                Button(t("reconcile.stale.later")) {
                     viewModel.keepProofreadProjectIgnoringExternalLP()
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
 
-                Button("以工程为准并重建配套 LP（推荐）") {
+                Button(t("reconcile.stale.rebuild")) {
                     _ = viewModel.rebuildCompanionLPFromProject()
                     dismiss()
                 }
@@ -136,8 +144,8 @@ struct ReconcileSheet: View {
             ThemeSheetHeader(
                 icon: "exclamationmark.triangle.fill",
                 tint: .orange,
-                title: "检测到外部 LP 结构性变更，无法自动回流",
-                subtitle: "配套校对稿「\(externalFileName)」发生了页面骨架或分组集合变化。为避免破坏已冻结的原翻译基准，已拒绝自动回流。"
+                title: t("reconcile.struct.title"),
+                subtitle: f("reconcile.struct.subtitle", externalFileName)
             )
 
             palette.horizontalHairline
@@ -169,14 +177,14 @@ struct ReconcileSheet: View {
                 }
             }
 
-            Text("请选择处理方式：保留校对工程（忽略外部改动，下次保存将重导配套 LP），或改以普通纯文本方式打开外部 LP。")
+            Text(t("reconcile.struct.hint"))
                 .font(.caption)
                 .foregroundStyle(Color.secondary)
 
             palette.horizontalHairline
 
             HStack {
-                Button("按纯文本打开外部 LP") {
+                Button(t("reconcile.struct.open_plain")) {
                     viewModel.openExternalLPAsPlainText(from: report)
                     dismiss()
                 }
@@ -184,7 +192,7 @@ struct ReconcileSheet: View {
 
                 Spacer()
 
-                Button("以校对工程为准（忽略外部改动）") {
+                Button(t("reconcile.struct.keep_project")) {
                     viewModel.keepProofreadProjectIgnoringExternalLP()
                     dismiss()
                 }
@@ -201,37 +209,37 @@ struct ReconcileSheet: View {
             ThemeSheetHeader(
                 icon: "arrow.triangle.2.circlepath.doc.on.clipboard",
                 tint: .accentColor,
-                title: "同步外部改动（\(report.changes.count) 处）",
-                subtitle: "配套文件「\(externalFileName)」在外部被修改。勾选要回流到校对工程的改动；应用后合并为单步 ⌘Z 可撤销命令，且不自动写盘。"
+                title: f("reconcile.review.title", report.changes.count),
+                subtitle: f("reconcile.review.subtitle", externalFileName)
             )
 
             palette.horizontalHairline
 
             // Summary & quick selection bar
             HStack(spacing: 10) {
-                Text("已勾选 \(selectedIDs.count) / \(report.changes.count)")
+                Text(f("reconcile.review.selected_count", selectedIDs.count, report.changes.count))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Color.primary)
 
                 if ambiguousCount > 0 || structuralAddDeleteCount > 0 {
                     let parts = [
-                        ambiguousCount > 0 ? "\(ambiguousCount) 处模糊匹配" : nil,
-                        structuralAddDeleteCount > 0 ? "\(structuralAddDeleteCount) 处增删" : nil
-                    ].compactMap { $0 }.joined(separator: "、")
-                    Label("含 \(parts)（默认未勾选）", systemImage: "questionmark.circle.fill")
+                        ambiguousCount > 0 ? f("reconcile.review.ambiguous_count", ambiguousCount) : nil,
+                        structuralAddDeleteCount > 0 ? f("reconcile.review.add_del_count", structuralAddDeleteCount) : nil
+                    ].compactMap { $0 }.joined(separator: " · ")
+                    Label(f("reconcile.review.unchecked_hint", parts), systemImage: "questionmark.circle.fill")
                         .font(.caption)
                         .foregroundStyle(Color.orange)
                 }
 
                 Spacer()
 
-                Button("全选") {
+                Button(t("reconcile.review.select_all")) {
                     selectedIDs = Set(report.changes.map(\.id))
                 }
                 .controlSize(.small)
 
                 if ambiguousCount > 0 || structuralAddDeleteCount > 0 {
-                    Button("仅选明确修改") {
+                    Button(t("reconcile.review.select_clear_only")) {
                         selectedIDs = Set(
                             report.changes
                                 .filter { !$0.ambiguous && $0.kind != .added && $0.kind != .deleted }
@@ -241,7 +249,7 @@ struct ReconcileSheet: View {
                     .controlSize(.small)
                 }
 
-                Button("全不选") {
+                Button(t("reconcile.review.select_none")) {
                     selectedIDs.removeAll()
                 }
                 .controlSize(.small)
@@ -259,7 +267,7 @@ struct ReconcileSheet: View {
             palette.horizontalHairline
 
             HStack {
-                Button("全部忽略（以工程为准）") {
+                Button(t("reconcile.review.ignore_all")) {
                     viewModel.keepProofreadProjectIgnoringExternalLP()
                     dismiss()
                 }
@@ -267,7 +275,7 @@ struct ReconcileSheet: View {
 
                 Spacer()
 
-                Button("应用已勾选的 \(selectedIDs.count) 处改动") {
+                Button(f("reconcile.review.apply_count", selectedIDs.count)) {
                     let accepted = report.changes.filter { selectedIDs.contains($0.id) }
                     _ = viewModel.applyAcceptedReconcileChanges(
                         accepted,
@@ -308,12 +316,12 @@ struct ReconcileSheet: View {
                         .foregroundStyle(Color.primary)
 
                     if let num = item.existingDisplayNumber {
-                        Text("工程 #\(num)")
+                        Text(f("reconcile.row.project_num", Int(num)))
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(Color.secondary)
                     }
                     if let extNum = item.externalDisplayNumber {
-                        Text("外部 #\(extNum)")
+                        Text(f("reconcile.row.external_num", Int(extNum)))
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(Color.secondary)
                     }
@@ -326,7 +334,7 @@ struct ReconcileSheet: View {
                         .foregroundStyle(badge.color)
 
                     if let cost = item.matchCost, item.ambiguous {
-                        Text(String(format: "匹配代价 %.2f", cost))
+                        Text(f("reconcile.row.match_cost", cost))
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(Color.orange)
                     }
@@ -335,23 +343,23 @@ struct ReconcileSheet: View {
 
                 // Detail diff preview
                 if item.kind == .deleted {
-                    Text("将软删/移除：\(previewText(item.existingText))")
+                    Text(f("reconcile.row.will_delete", previewText(item.existingText)))
                         .font(.caption)
                         .foregroundStyle(Color.red)
                         .lineLimit(2)
                 } else if item.kind == .added {
-                    Text("将新增标号：\(previewText(item.externalText))")
+                    Text(f("reconcile.row.will_add", previewText(item.externalText)))
                         .font(.caption)
                         .foregroundStyle(Color.green)
                         .lineLimit(2)
                 } else {
                     if item.existingText != item.externalText {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("原工程：\(previewText(item.existingText))")
+                            Text(f("reconcile.row.origin_text", previewText(item.existingText)))
                                 .font(.caption)
                                 .foregroundStyle(Color.secondary)
                                 .lineLimit(2)
-                            Text("外部稿：\(previewText(item.externalText))")
+                            Text(f("reconcile.row.external_text", previewText(item.externalText)))
                                 .font(.caption)
                                 .foregroundStyle(Color.primary)
                                 .lineLimit(2)
@@ -361,12 +369,12 @@ struct ReconcileSheet: View {
                        let nx = item.externalX, let ny = item.externalY,
                        (Int(round(ox * 10_000)) != Int(round(nx * 10_000))
                         || Int(round(oy * 10_000)) != Int(round(ny * 10_000))) {
-                        Text(String(format: "坐标：(%.4f, %.4f) → (%.4f, %.4f)", ox, oy, nx, ny))
+                        Text(f("reconcile.row.coords", ox, oy, nx, ny))
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(Color.purple)
                     }
                     if let oc = item.existingCategoryName, let nc = item.externalCategoryName, oc != nc {
-                        Text("分组：\(oc) → \(nc)")
+                        Text(f("reconcile.row.category", oc, nc))
                             .font(.caption2)
                             .foregroundStyle(Color.blue)
                     }
@@ -389,18 +397,18 @@ struct ReconcileSheet: View {
 
     private func previewText(_ raw: String?) -> String {
         let s = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return s.isEmpty ? "（空白）" : s.replacingOccurrences(of: "\n", with: " ↵ ")
+        return s.isEmpty ? t("reconcile.row.blank") : s.replacingOccurrences(of: "\n", with: " ↵ ")
     }
 
     private func badgeInfo(for item: ReconcileChangeItem) -> (label: String, color: Color) {
         switch item.kind {
-        case .textModified: return ("文本变更", .blue)
-        case .moved: return ("坐标移动", .purple)
-        case .categoryChanged: return ("分组变更", .teal)
-        case .textAndMoved: return ("复合变更", .indigo)
-        case .deleted: return ("删除标号", .red)
-        case .added: return ("新增标号", .green)
-        case .ambiguous: return ("模糊匹配", .orange)
+        case .textModified: return (t("reconcile.badge.text"), .blue)
+        case .moved: return (t("reconcile.badge.moved"), .purple)
+        case .categoryChanged: return (t("reconcile.badge.category"), .teal)
+        case .textAndMoved: return (t("reconcile.badge.composite"), .indigo)
+        case .deleted: return (t("reconcile.badge.deleted"), .red)
+        case .added: return (t("reconcile.badge.added"), .green)
+        case .ambiguous: return (t("reconcile.badge.ambiguous"), .orange)
         }
     }
 }

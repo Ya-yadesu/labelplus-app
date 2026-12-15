@@ -233,11 +233,34 @@ extension WorkspaceViewModel {
             if cachedCurrentImageURL != nil {
                 cachedCurrentImageURL = nil
             }
+            imageLoader.load(url: nil)
             return
         }
         let resolved = imageURL(forPageName: page.name)
         if cachedCurrentImageURL != resolved {
             cachedCurrentImageURL = resolved
+        }
+        // Synchronously drive the image loader BEFORE SwiftUI evaluates the next frame so
+        // preloaded/cached pages swap in atomically on Frame 1 without a 1-frame 720x1000 flash.
+        imageLoader.load(url: resolved)
+        imageLoader.prefetch(urls: prefetchNeighborImageURLs())
+    }
+
+    /// Returns proximity-ordered image URLs (`+1, -1, +2, -2, +3, -3`) around the active page
+    /// for sliding-window background preloading in `PageImageLoader`.
+    func prefetchNeighborImageURLs(radius: Int = PageImageLoader.defaultPrefetchRadius) -> [URL] {
+        guard let currentIndex = selectedPageIndex,
+              imagesDirectoryURL != nil else {
+            return []
+        }
+        let pages = snapshot.pages
+        let neighborIndices = PageImageLoader.neighborIndices(
+            around: currentIndex,
+            totalCount: pages.count,
+            radius: radius
+        )
+        return neighborIndices.compactMap { idx in
+            imageURL(forPageName: pages[idx].name)
         }
     }
 

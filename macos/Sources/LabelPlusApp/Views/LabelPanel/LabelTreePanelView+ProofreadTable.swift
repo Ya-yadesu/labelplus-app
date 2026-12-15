@@ -58,7 +58,7 @@ extension LabelTreePanelView {
                         ScrollView {
                             LazyVStack(spacing: 0) {
                                 if rows.isEmpty {
-                                    Text("当前筛选条件下无标号")
+                                    Text(settingsStore.t("proofread.table.empty_filtered"))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                         .frame(maxWidth: .infinity, alignment: .center)
@@ -160,7 +160,7 @@ extension LabelTreePanelView {
                             .foregroundStyle(Color.primary)
                         Spacer()
                         if deletedCount > 0 {
-                            Text("\(activeCount) · \(deletedCount)删")
+                            Text(settingsStore.f("proofread.table.group_count_deleted", activeCount, deletedCount))
                                 .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                                 .foregroundStyle(Color.secondary)
                                 .padding(.horizontal, 6)
@@ -186,7 +186,7 @@ extension LabelTreePanelView {
 
                 if isExpanded {
                     if matching.isEmpty {
-                        Text("（无标号）")
+                        Text(settingsStore.t("proofread.table.group_empty"))
                             .font(.caption)
                             .foregroundStyle(.tertiary)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -346,7 +346,7 @@ extension LabelTreePanelView {
                             .fill(row.isDeleted ? Color.red.opacity(0.12) : p.controlTrayFill)
                     )
 
-                Text(previewText.isEmpty ? "（空文本）" : Self.singleLinePreview(previewText))
+                Text(previewText.isEmpty ? settingsStore.t("proofread.table.empty_text") : Self.singleLinePreview(previewText))
                     .font(previewText.isEmpty ? .system(size: 12).italic() : .system(size: 12.5))
                     .strikethrough(row.isDeleted, color: Color.red.opacity(0.85))
                     .foregroundStyle(
@@ -381,7 +381,7 @@ extension LabelTreePanelView {
             HStack(spacing: 4) {
                 Spacer(minLength: 0)
                 if isHovered || isSelected {
-                    Button("恢复") {
+                    Button(settingsStore.t("proofread.table.restore_short")) {
                         viewModel.restoreProofreadRow(row)
                     }
                     .buttonStyle(.bordered)
@@ -404,7 +404,7 @@ extension LabelTreePanelView {
                         .foregroundStyle(row.isConfirmed ? Color.green : Color.secondary.opacity(0.7))
                 }
                 .buttonStyle(.plain)
-                .help(row.isConfirmed ? "取消校对完成" : "标记为校对完成 ✓")
+                .help(row.isConfirmed ? settingsStore.t("proofread.menu.untoggle_done") : settingsStore.t("proofread.menu.toggle_done"))
 
                 Text("\(displayNum)")
                     .font(.system(size: 10.5, weight: .bold).monospacedDigit())
@@ -420,10 +420,10 @@ extension LabelTreePanelView {
                     Image(systemName: "bookmark.fill")
                         .font(.system(size: 9.5))
                         .foregroundStyle(Color.orange)
-                        .help("已标记标号")
+                        .help(settingsStore.t("proofread.table.marked_help"))
                 }
 
-                Text(previewText.isEmpty ? "（空文本）" : Self.singleLinePreview(previewText))
+                Text(previewText.isEmpty ? settingsStore.t("proofread.table.empty_text") : Self.singleLinePreview(previewText))
                     .font(previewText.isEmpty ? .system(size: 12).italic() : .system(size: 12.5))
                     .foregroundStyle(previewText.isEmpty ? Color.secondary.opacity(0.55) : Color.primary)
                     .lineLimit(1)
@@ -448,14 +448,16 @@ extension LabelTreePanelView {
         case .unchanged, .deleted:
             EmptyView()
         case .added:
-            Text("新增")
+            Text(settingsStore.t("proofread.table.badge_added"))
                 .font(.system(size: 9.5, weight: .semibold))
                 .foregroundStyle(.teal)
                 .padding(.horizontal, 4)
                 .padding(.vertical, 1)
                 .background(Capsule().fill(Color.teal.opacity(0.14)))
         case .modified(let textChanged, let positionChanged, _):
-            let label = textChanged ? "修改" : (positionChanged ? "移动" : "分组")
+            let label = textChanged
+                ? settingsStore.t("proofread.table.badge_modified")
+                : (positionChanged ? settingsStore.t("proofread.table.badge_moved") : settingsStore.t("proofread.table.badge_category"))
             let tint: Color = textChanged ? .orange : (positionChanged ? .purple : .blue)
             Text(label)
                 .font(.system(size: 9.5, weight: .semibold))
@@ -474,7 +476,7 @@ extension LabelTreePanelView {
             }
             if let origText = row.translationText {
                 Divider()
-                Button("复制原翻译文本") {
+                Button(settingsStore.t("proofread.menu.copy_original")) {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(origText, forType: .string)
                 }
@@ -486,16 +488,16 @@ extension LabelTreePanelView {
                   page.labels.indices.contains(rawIdx) {
             let label = page.labels[rawIdx]
 
-            Button(row.isConfirmed ? "取消校对完成" : "标记为校对完成 ✓") {
+            Button(row.isConfirmed ? settingsStore.t("proofread.menu.untoggle_done") : settingsStore.t("proofread.menu.toggle_done")) {
                 viewModel.toggleReviewCompleted(runtimeID: runtimeId)
             }
-            Button(row.isMarked ? "取消标记" : "标记标号") {
+            Button(row.isMarked ? settingsStore.t("proofread.menu.unmark") : settingsStore.t("proofread.menu.mark")) {
                 viewModel.toggleMark(label: label, displayNumber: displayNum)
             }
 
             Divider()
 
-            Menu("移动分组") {
+            Menu(settingsStore.t("proofread.menu.move_group")) {
                 ForEach(viewModel.snapshot.categories, id: \.index) { cat in
                     Button {
                         viewModel.updateLabelCategory(labelIndex: rawIdx, categoryIndex: cat.index)
@@ -510,12 +512,12 @@ extension LabelTreePanelView {
             }
 
             if viewModel.adjacentActiveLabelIndex(from: rawIdx, delta: -1) != nil {
-                Button("上移序号 (#\(displayNum) → #\(displayNum - 1))") {
+                Button(settingsStore.f("proofread.menu.move_up", displayNum, displayNum - 1)) {
                     viewModel.moveLabelByActiveStep(from: rawIdx, delta: -1)
                 }
             }
             if viewModel.adjacentActiveLabelIndex(from: rawIdx, delta: 1) != nil {
-                Button("下移序号 (#\(displayNum) → #\(displayNum + 1))") {
+                Button(settingsStore.f("proofread.menu.move_down", displayNum, displayNum + 1)) {
                     viewModel.moveLabelByActiveStep(from: rawIdx, delta: 1)
                 }
             }
@@ -524,19 +526,19 @@ extension LabelTreePanelView {
                case .modified(let textChanged, _, _) = row.kind,
                textChanged {
                 Divider()
-                Button("还原为原翻译稿文本") {
+                Button(settingsStore.t("proofread.menu.revert_original")) {
                     viewModel.revertLabelToReference(at: rawIdx)
                 }
             }
 
             Divider()
 
-            Button("复制校对文本") {
+            Button(settingsStore.t("proofread.menu.copy_proofread")) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(label.effectiveText, forType: .string)
             }
             if let origText = row.translationText {
-                Button("复制原翻译文本") {
+                Button(settingsStore.t("proofread.menu.copy_original")) {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(origText, forType: .string)
                 }
@@ -544,7 +546,7 @@ extension LabelTreePanelView {
 
             Divider()
 
-            Button("删除标号", role: .destructive) {
+            Button(settingsStore.t("proofread.menu.delete"), role: .destructive) {
                 viewModel.removeLabel(at: rawIdx)
             }
         }
