@@ -3,21 +3,23 @@ import LabelPlusEngine
 import SwiftUI
 
 /// Compact read-only reference pane showing the frozen original translation text with inline
-/// character-level red/green diff highlights during Dual-File Proofread Mode.
+/// character-level red/green diff highlights during Dual-File Proofread Mode (§3.3, §6.3).
 struct ReviewReferenceDiffPane: View {
     let entry: LabelDiffEntry?
-    var palette: ThemePalette? = nil
+    var editorFontSize: Double = DS.ContentTypography.defaultEditorFontSize
     let onRevertToReference: () -> Void
 
+    @Environment(\.dsAppearance) private var ds
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: DS.Spacing.xs + 2) {
+            HStack(spacing: DS.Spacing.xs + 2) {
                 Image(systemName: "lock.doc")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(DS.Colors.textSecondary)
                 Text("原翻译稿（只读）")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .font(DS.Typography.captionMedium)
+                    .foregroundStyle(DS.Colors.textSecondary)
 
                 if let entry {
                     diffBadges(for: entry)
@@ -41,85 +43,76 @@ struct ReviewReferenceDiffPane: View {
                         switch entry.status {
                         case .added:
                             Text("（校对稿新增标号，原翻译稿中无对应项）")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(DS.Typography.caption)
+                                .foregroundStyle(DS.Colors.textSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         case .unchanged:
                             Text(entry.referenceText.isEmpty ? "（空文本）" : entry.referenceText)
-                                .font(.system(size: 13))
-                                .foregroundStyle(.secondary)
+                                .font(DS.ContentTypography.referenceFont(editorFontSize: editorFontSize))
+                                .lineSpacing(DS.ContentTypography.referenceLineSpacing)
+                                .foregroundStyle(DS.Colors.textPrimary.opacity(0.88))
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         case .modified, .deleted:
                             if entry.textChanged && !entry.textDiff.isEmpty {
                                 Text(Self.attributedDiff(from: entry.textDiff))
-                                    .font(.system(size: 13))
+                                    .font(DS.ContentTypography.referenceFont(editorFontSize: editorFontSize))
+                                    .lineSpacing(DS.ContentTypography.referenceLineSpacing)
                                     .textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             } else {
                                 Text(entry.referenceText.isEmpty ? "（空文本）" : entry.referenceText)
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(.secondary)
+                                    .font(DS.ContentTypography.referenceFont(editorFontSize: editorFontSize))
+                                    .lineSpacing(DS.ContentTypography.referenceLineSpacing)
+                                    .foregroundStyle(DS.Colors.textPrimary.opacity(0.88))
                                     .textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
                     } else {
                         Text("（未匹配到原翻译稿条目）")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(DS.Typography.caption)
+                            .foregroundStyle(DS.Colors.textSecondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
+                .padding(.horizontal, DS.Spacing.sm)
+                .padding(.vertical, DS.Spacing.xs + 2)
             }
-            .frame(minHeight: 36, maxHeight: 84)
+            .frame(minHeight: 38, maxHeight: 88)
             .background(
-                RoundedRectangle(cornerRadius: palette?.rowCornerRadius ?? 6, style: .continuous)
-                    .fill(palette?.cardBackground ?? Color(nsColor: .textBackgroundColor))
+                RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                    .fill(ds.textBackground)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: palette?.rowCornerRadius ?? 6, style: .continuous)
-                    .strokeBorder(palette?.hairline ?? Color.secondary.opacity(0.18), lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                    .strokeBorder(ds.subtleSeparator, lineWidth: 0.75)
             )
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(palette?.subHeaderFill ?? Color(nsColor: .controlBackgroundColor).opacity(0.85))
+        .padding(.horizontal, DS.Spacing.md)
+        .padding(.vertical, DS.Spacing.sm)
+        .background(ds.referenceColumnTint)
     }
 
     @ViewBuilder
     private func diffBadges(for entry: LabelDiffEntry) -> some View {
         if entry.status == .added {
-            pill("新增", color: .teal)
+            DSStatusIndicator(title: "新增", systemImage: "plus", tint: DS.Colors.diffAdded)
         } else if entry.status == .deleted {
-            pill("已删除", color: .red)
+            DSStatusIndicator(title: "已删除", systemImage: "trash", tint: DS.Colors.destructive)
         } else if entry.status == .modified {
             if entry.textChanged {
-                pill("文本修改", color: .orange)
+                DSStatusIndicator(title: "文本修改", systemImage: "pencil", tint: DS.Colors.diffModified)
             }
             if entry.positionChanged {
-                pill("位置移动", color: .purple)
+                DSStatusIndicator(title: "位置移动", systemImage: "arrow.up.and.down.and.arrow.left.and.right", tint: DS.Colors.diffMeta)
             }
             if entry.categoryChanged {
-                pill("分组变更", color: .blue)
+                DSStatusIndicator(title: "分组变更", systemImage: "folder", tint: DS.Colors.diffMeta)
             }
         } else {
-            pill("无改动", color: .secondary)
+            DSStatusIndicator(title: "无改动", tint: DS.Colors.textSecondary)
         }
-    }
-
-    private func pill(_ title: String, color: Color) -> some View {
-        Text(title)
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(color)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1)
-            .background(
-                Capsule()
-                    .fill(color.opacity(0.14))
-            )
     }
 
     static func attributedDiff(from segments: [DiffSegment]) -> AttributedString {

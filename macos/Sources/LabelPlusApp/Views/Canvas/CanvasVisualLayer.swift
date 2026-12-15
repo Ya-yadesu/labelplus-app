@@ -11,7 +11,7 @@ struct CanvasVisualLayer: View {
     let usesTiledImageLayer: Bool
     let isLoadingImage: Bool
     let language: AppLanguage
-    let palette: ThemePalette
+    let appearance: DSAppearance
     let metrics: CanvasLayoutMetrics
     let workMode: WorkMode
     let selectedLabelIndex: Int?
@@ -204,13 +204,13 @@ struct CanvasVisualLayer: View {
                 .frame(width: metrics.scaledSize.width, height: metrics.scaledSize.height)
                 .overlay(
                     Rectangle()
-                        .strokeBorder(palette.pageBorderColor, lineWidth: 1)
+                        .strokeBorder(appearance.pageBorderColor, lineWidth: 0.5)
                         .allowsHitTesting(false)
                 )
                 .shadow(
-                    color: usesTiledImageLayer ? .clear : .black.opacity(palette.pageShadowOpacity),
-                    radius: usesTiledImageLayer ? 0 : 12,
-                    y: usesTiledImageLayer ? 0 : 4
+                    color: usesTiledImageLayer ? .clear : .black.opacity(appearance.pageShadowOpacity),
+                    radius: usesTiledImageLayer ? 0 : (appearance.isDarkCanvasStage ? 14 : 10),
+                    y: usesTiledImageLayer ? 0 : (appearance.isDarkCanvasStage ? 4 : 3)
                 )
                 .offset(x: metrics.imageOrigin.x, y: metrics.imageOrigin.y)
             }

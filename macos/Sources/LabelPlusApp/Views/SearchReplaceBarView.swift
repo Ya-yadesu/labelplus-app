@@ -1,17 +1,17 @@
 import SwiftUI
 
 /// Non-blocking inline Search & Replace bar docked at the top of the workspace (`⌘F`).
-/// Allows inspecting the comic canvas and live editor highlights without modal occlusion.
+/// Redesigned with Design System tokens and frameless macOS controls.
 struct SearchReplaceBarView: View {
     @ObservedObject var viewModel: WorkspaceViewModel
     @ObservedObject var searchState: SearchReplaceState
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dsAppearance) private var ds
     @State private var showMatchList: Bool = false
     @State private var hoveredMatchIndex: Int?
     @FocusState private var isSearchFieldFocused: Bool
 
-    private var palette: ThemePalette {
-        viewModel.settingsStore.uiTheme.palette(for: colorScheme)
+    private var settingsStore: AppSettingsStore {
+        viewModel.settingsStore
     }
 
     private var counterText: String {
@@ -23,7 +23,7 @@ struct SearchReplaceBarView: View {
         }
         let total = searchState.matches.count
         if total == 0 {
-            return viewModel.settingsStore.t("snr.no_match")
+            return settingsStore.t("snr.no_match")
         }
         if let current = searchState.currentMatchIndex, current < total {
             return "\(current + 1) / \(total)"
@@ -32,18 +32,17 @@ struct SearchReplaceBarView: View {
     }
 
     var body: some View {
-        let p = palette
         VStack(spacing: 0) {
-            VStack(spacing: 6) {
+            VStack(spacing: DS.Spacing.xs + 2) {
                 // Row 1: Find field + Options + Navigation + Close
-                HStack(spacing: 8) {
+                HStack(spacing: DS.Spacing.sm) {
                     Image(systemName: "magnifyingglass")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(DS.Colors.textSecondary)
 
-                    TextField(viewModel.settingsStore.t("snr.find_placeholder"), text: $searchState.searchQuery)
+                    TextField(settingsStore.t("snr.find_placeholder"), text: $searchState.searchQuery)
                         .textFieldStyle(.roundedBorder)
-                        .frame(minWidth: 200, maxWidth: 280)
+                        .frame(minWidth: 180, maxWidth: 260)
                         .focused($isSearchFieldFocused)
                         .onSubmit {
                             viewModel.findNextSearchMatch()
@@ -51,54 +50,48 @@ struct SearchReplaceBarView: View {
 
                     if !counterText.isEmpty {
                         Text(counterText)
-                            .font(.system(size: 11, weight: .medium).monospacedDigit())
-                            .foregroundStyle(searchState.regexError != nil ? Color.red : Color.secondary)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
+                            .font(DS.Typography.captionMediumDigits)
+                            .foregroundStyle(searchState.regexError != nil ? DS.Colors.destructive : DS.Colors.textSecondary)
+                            .padding(.horizontal, DS.Metrics.badgeHorizontalInset + 1)
+                            .padding(.vertical, DS.Metrics.badgeVerticalInset)
                             .background(
                                 Capsule()
-                                    .fill(searchState.regexError != nil ? Color.red.opacity(0.12) : p.controlTrayFill)
+                                    .fill(searchState.regexError != nil ? DS.Colors.destructive.opacity(0.12) : ds.controlSubtleFill)
                             )
                             .lineLimit(1)
                     }
 
-                    ThemeControlTray(palette: p) {
-                        Button {
+                    HStack(spacing: DS.Spacing.xxs) {
+                        DSIconButton(
+                            systemImage: "chevron.up",
+                            accessibilityLabel: settingsStore.t("snr.find_prev"),
+                            size: 22,
+                            iconSize: 10.5,
+                            isDisabled: searchState.matches.isEmpty
+                        ) {
                             viewModel.findPreviousSearchMatch()
-                        } label: {
-                            Image(systemName: "chevron.up")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .frame(width: 18, height: 16)
                         }
-                        .buttonStyle(.borderless)
-                        .disabled(searchState.matches.isEmpty)
-                        .help(viewModel.settingsStore.t("snr.find_prev"))
 
-                        Rectangle()
-                            .fill(p.hairline)
-                            .frame(width: 1, height: 12)
-
-                        Button {
+                        DSIconButton(
+                            systemImage: "chevron.down",
+                            accessibilityLabel: settingsStore.t("snr.find_next"),
+                            size: 22,
+                            iconSize: 10.5,
+                            isDisabled: searchState.matches.isEmpty
+                        ) {
                             viewModel.findNextSearchMatch()
-                        } label: {
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .frame(width: 18, height: 16)
                         }
-                        .buttonStyle(.borderless)
-                        .disabled(searchState.matches.isEmpty)
-                        .help(viewModel.settingsStore.t("snr.find_next"))
                     }
 
-                    Toggle(viewModel.settingsStore.t("snr.ignore_case"), isOn: $searchState.ignoreCase)
+                    Toggle(settingsStore.t("snr.ignore_case"), isOn: $searchState.ignoreCase)
                         .toggleStyle(.checkbox)
                         .controlSize(.small)
 
-                    Toggle(viewModel.settingsStore.t("snr.wrap_find"), isOn: $searchState.wrapAround)
+                    Toggle(settingsStore.t("snr.wrap_find"), isOn: $searchState.wrapAround)
                         .toggleStyle(.checkbox)
                         .controlSize(.small)
 
-                    Toggle(viewModel.settingsStore.t("snr.use_regex"), isOn: $searchState.useRegex)
+                    Toggle(settingsStore.t("snr.use_regex"), isOn: $searchState.useRegex)
                         .toggleStyle(.checkbox)
                         .controlSize(.small)
 
@@ -106,7 +99,7 @@ struct SearchReplaceBarView: View {
 
                     if !searchState.matches.isEmpty {
                         Button {
-                            withAnimation(.easeInOut(duration: 0.15)) {
+                            withAnimation(ds.standardAnimation) {
                                 showMatchList.toggle()
                             }
                         } label: {
@@ -114,46 +107,45 @@ struct SearchReplaceBarView: View {
                                 showMatchList ? "收起结果" : "结果列表",
                                 systemImage: showMatchList ? "list.bullet.indent" : "list.bullet"
                             )
-                            .font(.caption)
+                            .font(DS.Typography.caption)
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                     }
 
-                    Button {
+                    DSIconButton(
+                        systemImage: "xmark",
+                        accessibilityLabel: "关闭查找与替换",
+                        helpText: "关闭查找与替换 (Esc)",
+                        size: 22,
+                        iconSize: 10.5
+                    ) {
                         viewModel.closeSearchReplaceBar()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.secondary)
-                            .frame(width: 20, height: 20)
                     }
-                    .buttonStyle(.borderless)
                     .keyboardShortcut(.cancelAction)
-                    .help("关闭查找与替换 (Esc)")
                 }
 
-                // Row 2: Replace field + Replace / Replace All buttons
-                HStack(spacing: 8) {
+                // Row 2: Replace field + Replace / Replace All
+                HStack(spacing: DS.Spacing.sm) {
                     Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(DS.Colors.textSecondary)
 
-                    TextField(viewModel.settingsStore.t("snr.replace_placeholder"), text: $searchState.replaceQuery)
+                    TextField(settingsStore.t("snr.replace_placeholder"), text: $searchState.replaceQuery)
                         .textFieldStyle(.roundedBorder)
-                        .frame(minWidth: 200, maxWidth: 280)
+                        .frame(minWidth: 180, maxWidth: 260)
                         .onSubmit {
                             viewModel.replaceCurrentSearchMatch()
                         }
 
-                    Button(viewModel.settingsStore.t("snr.replace")) {
+                    Button(settingsStore.t("snr.replace")) {
                         viewModel.replaceCurrentSearchMatch()
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .disabled(searchState.matches.isEmpty)
 
-                    Button(viewModel.settingsStore.t("snr.replace_all")) {
+                    Button(settingsStore.t("snr.replace_all")) {
                         viewModel.replaceAllSearchMatches()
                     }
                     .buttonStyle(.borderedProminent)
@@ -163,38 +155,34 @@ struct SearchReplaceBarView: View {
                     Spacer()
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(p.toolbarSurface)
+            .padding(.horizontal, DS.Spacing.md)
+            .padding(.vertical, DS.Spacing.sm)
+            .background(ds.subHeaderFill)
 
             if showMatchList && !searchState.matches.isEmpty {
-                p.horizontalHairline
+                DSSeparator(.horizontal, weight: .subtle)
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
+                    LazyVStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                         ForEach(Array(searchState.matches.enumerated()), id: \.element.id) { idx, match in
                             let isCurrent = searchState.currentMatchIndex == idx
                             let isHovered = hoveredMatchIndex == idx
-                            HStack(spacing: 8) {
+                            HStack(spacing: DS.Spacing.sm) {
                                 Text("\(match.pageName) · #\(match.labelIndex + 1)")
-                                    .font(.caption.weight(.semibold).monospacedDigit())
-                                    .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
+                                    .font(DS.Typography.captionMediumDigits)
+                                    .foregroundStyle(isCurrent ? DS.Colors.accent : DS.Colors.textPrimary)
                                     .frame(width: 140, alignment: .leading)
                                     .lineLimit(1)
                                 Text(match.previewSnippet)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .font(DS.Typography.caption)
+                                    .foregroundStyle(DS.Colors.textSecondary)
                                     .lineLimit(1)
                                 Spacer()
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
+                            .padding(.horizontal, DS.Spacing.sm + 2)
+                            .padding(.vertical, DS.Spacing.xs + 1)
                             .background(
-                                RoundedRectangle(cornerRadius: p.rowCornerRadius, style: .continuous)
-                                    .fill(isCurrent ? p.rowSelectedFill : (isHovered ? p.rowHoverFill : Color.clear))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: p.rowCornerRadius, style: .continuous)
-                                    .strokeBorder(isCurrent ? p.rowSelectedStroke : Color.clear, lineWidth: 0.8)
+                                RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                                    .fill(isCurrent ? ds.selectionFill : (isHovered ? ds.hoverFill : Color.clear))
                             )
                             .contentShape(Rectangle())
                             .onHover { hovering in
@@ -205,11 +193,11 @@ struct SearchReplaceBarView: View {
                             }
                         }
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
+                    .padding(.horizontal, DS.Spacing.sm)
+                    .padding(.vertical, DS.Spacing.xs + 1)
                 }
                 .frame(maxHeight: 148)
-                .background(p.panelBackground)
+                .background(ds.panelBackground)
             }
         }
         .onAppear {

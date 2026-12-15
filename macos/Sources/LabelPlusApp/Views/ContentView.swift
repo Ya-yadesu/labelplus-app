@@ -3,98 +3,104 @@ import LabelPlusEngine
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Classic LabelPlusFX 2-column HSplitView layout:
-/// - Top (optional): Non-blocking inline Search & Replace bar (`⌘F`)
-/// - Left: GroupBar + LabelPane Canvas + Scale/Page bar
-/// - Right: VSplitView (Label TreeView + Collapsible Translation Editor)
-/// - Bottom: Optional StatsBar
+/// Main macOS native workspace window (D3, D4):
+/// - Top: Unified macOS Window Toolbar (filename leading next to traffic lights, all global tools in titlebar)
+/// - Optional safety banner (ambiguous companion .txt conflict — never truncated/hidden)
+/// - Optional inline non-blocking Search & Replace bar (`⌘F`)
+/// - Main Split: [Collapsible Page Thumbnail Sidebar (default hidden)] | [Edge-to-Edge Canvas] | [Collapsible Right Panel + Right Footer StatsBar]
 struct ContentView: View {
     @ObservedObject var viewModel: WorkspaceViewModel
+    @ObservedObject var layoutState: WorkspaceLayoutState
     @Binding var isEditingComment: Bool
     var onWorkspaceWindowAttached: (@MainActor (NSWindow) -> Void)? = nil
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dsAppearance) private var ds
     @State private var isDropTargeted: Bool = false
+    @State private var isShowingProofreadTargetsPopover: Bool = false
 
-    private var palette: ThemePalette {
-        viewModel.settingsStore.uiTheme.palette(for: colorScheme)
+    private var windowSubtitle: String {
+        let totalPages = viewModel.snapshot.pages.count
+        guard totalPages > 0 else { return "" }
+        let current = (viewModel.selectedPageIndex ?? 0) + 1
+        var parts = ["\(current) / \(totalPages)"]
+        if let page = viewModel.currentPage {
+            parts.append(page.name)
+        }
+        if viewModel.isProofreadSession {
+            parts.append(viewModel.settingsStore.t("canvas.blank.recent.proofread_badge"))
+        }
+        return parts.joined(separator: " · ")
     }
 
     var body: some View {
-        let p = palette
         VStack(spacing: 0) {
+            if let pending = viewModel.pendingAmbiguousCompanion {
+                ambiguousCompanionBanner(pending)
+                DSSeparator(.horizontal, weight: .subtle)
+            }
+
             SearchReplaceBarHost(
                 viewModel: viewModel,
-                searchState: viewModel.searchState,
-                palette: p
+                searchState: viewModel.searchState
             )
 
-            if let pending = viewModel.pendingAmbiguousCompanion {
-                HStack(spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(Color.orange)
-                    Text(
-                        pending.matchesReferenceBaseline
-                            ? "检测到同名「\(pending.candidateLPURL.lastPathComponent)」内容与原翻译稿一致，已阻止自动绑定与覆盖。请指定独立的配套校对稿 (.txt) 路径。"
-                            : "缺少可移植配套记录且目录中已存在同名「\(pending.candidateLPURL.lastPathComponent)」，保存前请先确认或指定配套校对稿 (.txt) 路径。"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(Color.primary)
-                    .lineLimit(2)
-                    Spacer()
-                    if !pending.matchesReferenceBaseline {
-                        Button("确认使用该同名 .txt") {
-                            _ = viewModel.confirmAmbiguousCompanionLP()
-                        }
-                        .controlSize(.small)
-                    }
-                    Button("指定配套校对稿路径…") {
-                        viewModel.presentRetargetProofreadCompanionLPPanel()
-                    }
-                    .controlSize(.small)
-                    .buttonStyle(.borderedProminent)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(Color.orange.opacity(0.12))
-                p.horizontalHairline
-            }
-
             HSplitView {
-                CanvasWorkspaceView(viewModel: viewModel)
-                    .frame(minWidth: 140, idealWidth: 740, maxWidth: .infinity, maxHeight: .infinity)
-                    .background(SplitViewAutosaveAnchor(autosaveName: "LabelPlusMainHSplit"))
+                if layoutState.isThumbnailSidebarVisible {
+                    PageThumbnailSidebarView(
+                        viewModel: viewModel,
+                        layoutState: layoutState
+                    )
+                    .frame(
+                        minWidth: DS.Metrics.sidebarMinWidth,
+                        idealWidth: DS.Metrics.sidebarIdealWidth,
+                        maxWidth: DS.Metrics.sidebarMaxWidth,
+                        maxHeight: .infinity
+                    )
+                }
 
-                LabelTreePanelView(viewModel: viewModel)
-                    .frame(minWidth: 160, idealWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
+                CanvasWorkspaceView(
+                    viewModel: viewModel,
+                    layoutState: layoutState
+                )
+                .frame(minWidth: 260, idealWidth: 780, maxWidth: .infinity, maxHeight: .infinity)
+                .background(SplitViewAutosaveAnchor(autosaveName: "LabelPlusMainHSplit"))
+
+                if layoutState.isRightPanelVisible {
+                    LabelTreePanelView(viewModel: viewModel)
+                        .frame(
+                            minWidth: DS.Metrics.rightPanelMinWidth,
+                            idealWidth: viewModel.reviewMode == .proofreadDual
+                                ? DS.Metrics.rightPanelIdealProofreadWidth
+                                : DS.Metrics.rightPanelIdealTranslationWidth,
+                            maxWidth: .infinity,
+                            maxHeight: .infinity
+                        )
+                }
             }
+            .id(layoutState.layoutResetToken)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            if viewModel.settingsStore.showStatsBar {
-                p.horizontalHairline
-                StatsBarView(viewModel: viewModel, hudState: viewModel.hudState)
-            }
         }
         .overlay {
             if isDropTargeted {
                 ZStack {
-                    Color.accentColor.opacity(0.12)
-                    VStack(spacing: 8) {
-                        Image(systemName: "arrow.down.doc.fill")
-                            .font(.system(size: 36))
-                            .foregroundStyle(Color.accentColor)
-                        Text("松开以打开翻译文件、图片文件夹或添加图片")
-                            .font(.headline)
-                            .foregroundStyle(.primary)
-                        Text("支持 .txt / .json / .bak、图片文件夹以及常见图片格式")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    DS.Colors.accent.opacity(0.10)
+                    DSFloatingSurface(cornerRadius: DS.Radius.lg) {
+                        VStack(spacing: DS.Spacing.sm) {
+                            Image(systemName: "arrow.down.doc.fill")
+                                .font(.system(size: 34, weight: .light))
+                                .foregroundStyle(DS.Colors.accent)
+                            Text("松开以打开翻译文件、图片文件夹或添加图片")
+                                .font(DS.Typography.sheetTitle)
+                                .foregroundStyle(DS.Colors.textPrimary)
+                            Text("支持 .txt / .json / .bak、图片文件夹以及常见图片格式")
+                                .font(DS.Typography.caption)
+                                .foregroundStyle(DS.Colors.textSecondary)
+                        }
+                        .padding(.horizontal, DS.Spacing.xxl)
+                        .padding(.vertical, DS.Spacing.xl)
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 18)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12)
-                            .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                        RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
+                            .strokeBorder(DS.Colors.accent, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
                     )
                 }
                 .allowsHitTesting(false)
@@ -118,6 +124,14 @@ struct ContentView: View {
             }
         )
         .navigationTitle(viewModel.windowTitle)
+        .navigationSubtitle(windowSubtitle)
+        .toolbar {
+            WorkspaceToolbarContent(
+                viewModel: viewModel,
+                layoutState: layoutState,
+                isShowingProofreadTargetsPopover: $isShowingProofreadTargetsPopover
+            )
+        }
         .sheet(isPresented: $isEditingComment) {
             CommentEditorSheet(
                 initialComment: viewModel.snapshot.comment,
@@ -135,6 +149,36 @@ struct ContentView: View {
         .onAppear {
             viewModel.performStartupTasksIfNeeded()
         }
+    }
+
+    private func ambiguousCompanionBanner(_ pending: AmbiguousProofreadCompanion) -> some View {
+        HStack(spacing: DS.Spacing.sm + 2) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(DS.Colors.warning)
+            Text(
+                pending.matchesReferenceBaseline
+                    ? "检测到同名「\(pending.candidateLPURL.lastPathComponent)」内容与原翻译稿一致，已阻止自动绑定与覆盖。请指定独立的配套校对稿 (.txt) 路径。"
+                    : "缺少可移植配套记录且目录中已存在同名「\(pending.candidateLPURL.lastPathComponent)」，保存前请先确认或指定配套校对稿 (.txt) 路径。"
+            )
+            .font(DS.Typography.caption)
+            .foregroundStyle(DS.Colors.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: DS.Spacing.sm)
+            if !pending.matchesReferenceBaseline {
+                Button("确认使用该同名 .txt") {
+                    _ = viewModel.confirmAmbiguousCompanionLP()
+                }
+                .controlSize(.small)
+            }
+            Button("指定配套校对稿路径…") {
+                viewModel.presentRetargetProofreadCompanionLPPanel()
+            }
+            .controlSize(.small)
+            .buttonStyle(.borderedProminent)
+        }
+        .padding(.horizontal, DS.Spacing.md)
+        .padding(.vertical, DS.Spacing.sm)
+        .background(DS.Colors.warning.opacity(ds.isDark ? 0.16 : 0.11))
     }
 
     private func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
@@ -182,12 +226,11 @@ struct ContentView: View {
 private struct SearchReplaceBarHost: View {
     let viewModel: WorkspaceViewModel
     @ObservedObject var searchState: SearchReplaceState
-    let palette: ThemePalette
 
     var body: some View {
         if searchState.isShowing {
             SearchReplaceBarView(viewModel: viewModel, searchState: searchState)
-            palette.horizontalHairline
+            DSSeparator(.horizontal, weight: .subtle)
         }
     }
 }
@@ -272,7 +315,7 @@ private struct CommentEditorSheet: View {
     @ObservedObject var settingsStore: AppSettingsStore
     let onSave: (String) -> Void
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dsAppearance) private var ds
 
     init(
         initialComment: String,
@@ -285,54 +328,44 @@ private struct CommentEditorSheet: View {
     }
 
     var body: some View {
-        let p = settingsStore.uiTheme.palette(for: colorScheme)
-        VStack(alignment: .leading, spacing: 14) {
-            ThemeSheetHeader(
-                icon: "text.alignleft",
-                tint: .accentColor,
-                title: "编辑项目注释",
-                subtitle: "支持 \\ 转义、右键快捷输入与 ⌘ + 滚轮缩放字号"
-            )
-
-            p.horizontalHairline
-
+        DSSheetLayout(
+            title: "编辑项目注释",
+            subtitle: "支持 \\ 转义、右键快捷输入与 ⌘ + 滚轮缩放字号",
+            widthTier: .medium
+        ) {
             MacTextEditor(
                 text: $comment,
                 targetID: "project-comment-editor",
                 fontSize: settingsStore.editorFontSize,
-                backgroundColor: p.editorBackgroundNSColor,
-                textColor: p.editorTextNSColor,
-                textInset: p.editorInset,
-                lineSpacing: p.editorLineSpacing,
+                backgroundColor: ds.editorBackgroundNSColor,
+                textColor: ds.editorTextNSColor,
+                textInset: DS.Metrics.editorInset,
+                lineSpacing: DS.ContentTypography.editorLineSpacing(for: settingsStore.editorFontSize),
                 ligatureRules: settingsStore.ligatureRules,
                 quickInputItems: settingsStore.quickInputItems,
                 onAdjustFontSize: { delta in
                     settingsStore.adjustEditorFontSize(delta: delta)
                 }
             )
-            .frame(width: 460, height: 170)
-            .clipShape(RoundedRectangle(cornerRadius: p.rowCornerRadius, style: .continuous))
+            .frame(height: 180)
+            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: p.rowCornerRadius, style: .continuous)
-                    .strokeBorder(p.hairline, lineWidth: 1)
+                RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                    .strokeBorder(ds.subtleSeparator, lineWidth: 0.75)
             )
-
-            HStack {
-                Spacer()
-                Button("取消") {
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-                Button("保存") {
-                    onSave(comment)
-                    dismiss()
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
+        } footer: {
+            Spacer()
+            Button("取消") {
+                dismiss()
             }
+            .keyboardShortcut(.cancelAction)
+            Button("保存") {
+                onSave(comment)
+                dismiss()
+            }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
         }
-        .padding(20)
-        .background(p.panelBackground)
     }
 }
 

@@ -8,13 +8,13 @@ import SwiftUI
 struct InteractiveCanvasRepresentable: NSViewRepresentable {
     @ObservedObject var viewModel: WorkspaceViewModel
     @ObservedObject var settingsStore: AppSettingsStore
-    let palette: ThemePalette
+    let appearance: DSAppearance
     let cachedImage: CachedPageImage?
     let isLoadingImage: Bool
     let baseSize: CGSize
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(viewModel: viewModel, settingsStore: settingsStore, palette: palette)
+        Coordinator(viewModel: viewModel, settingsStore: settingsStore, appearance: appearance)
     }
 
     func makeNSView(context: Context) -> InteractiveCanvasScrollView {
@@ -24,7 +24,7 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
         scrollView.coordinator = coordinator
 
         scrollView.drawsBackground = true
-        scrollView.backgroundColor = palette.canvasStageNSColor
+        scrollView.backgroundColor = appearance.canvasStageNSColor
         scrollView.hasHorizontalScroller = true
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
@@ -33,7 +33,7 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
 
         let clipView = FlippedClipView()
         clipView.drawsBackground = true
-        clipView.backgroundColor = palette.canvasStageNSColor
+        clipView.backgroundColor = appearance.canvasStageNSColor
         scrollView.contentView = clipView
 
         let docView = CanvasDocumentNSView()
@@ -44,7 +44,7 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
         coordinator.syncFromSwiftUI(
             viewModel: viewModel,
             settingsStore: settingsStore,
-            palette: palette,
+            appearance: appearance,
             cachedImage: cachedImage,
             isLoadingImage: isLoadingImage,
             baseSize: baseSize
@@ -53,14 +53,14 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: InteractiveCanvasScrollView, context: Context) {
-        if nsView.backgroundColor != palette.canvasStageNSColor {
-            nsView.backgroundColor = palette.canvasStageNSColor
-            nsView.contentView.backgroundColor = palette.canvasStageNSColor
+        if nsView.backgroundColor != appearance.canvasStageNSColor {
+            nsView.backgroundColor = appearance.canvasStageNSColor
+            nsView.contentView.backgroundColor = appearance.canvasStageNSColor
         }
         context.coordinator.syncFromSwiftUI(
             viewModel: viewModel,
             settingsStore: settingsStore,
-            palette: palette,
+            appearance: appearance,
             cachedImage: cachedImage,
             isLoadingImage: isLoadingImage,
             baseSize: baseSize
@@ -74,7 +74,7 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
 
         var viewModel: WorkspaceViewModel
         var settingsStore: AppSettingsStore
-        var palette: ThemePalette
+        var appearance: DSAppearance
         var cachedImage: CachedPageImage?
         var isLoadingImage: Bool = false
         var baseSize: CGSize = CGSize(width: 720, height: 1000)
@@ -92,10 +92,10 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
         var pendingContextMenuLabelIndex: Int?
         var pendingRestoreDeletedEntry: LabelDiffEntry?
 
-        init(viewModel: WorkspaceViewModel, settingsStore: AppSettingsStore, palette: ThemePalette) {
+        init(viewModel: WorkspaceViewModel, settingsStore: AppSettingsStore, appearance: DSAppearance) {
             self.viewModel = viewModel
             self.settingsStore = settingsStore
-            self.palette = palette
+            self.appearance = appearance
             self.currentScale = viewModel.canvasScale
         }
 
@@ -132,14 +132,14 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
         func syncFromSwiftUI(
             viewModel: WorkspaceViewModel,
             settingsStore: AppSettingsStore,
-            palette: ThemePalette,
+            appearance: DSAppearance,
             cachedImage: CachedPageImage?,
             isLoadingImage: Bool,
             baseSize: CGSize
         ) {
             self.viewModel = viewModel
             self.settingsStore = settingsStore
-            self.palette = palette
+            self.appearance = appearance
             self.cachedImage = cachedImage
             self.isLoadingImage = isLoadingImage
 
@@ -265,7 +265,7 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
             } ?? false
 
             let dimOpacity = AppSettingsStore.effectiveCanvasDimOpacity(
-                isDarkMode: palette.isDark,
+                isDarkMode: appearance.isDark,
                 isEnabled: settingsStore.darkModeCanvasDimEnabled,
                 intensity: settingsStore.darkModeCanvasDimOpacity
             )
@@ -276,7 +276,7 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
                 usesTiledImageLayer: usesTiled,
                 isLoadingImage: isLoadingImage,
                 language: settingsStore.appLanguage,
-                palette: palette,
+                appearance: appearance,
                 metrics: metrics,
                 workMode: viewModel.workMode,
                 selectedLabelIndex: viewModel.selectedLabelIndex,

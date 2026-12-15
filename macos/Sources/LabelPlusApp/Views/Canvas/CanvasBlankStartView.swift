@@ -15,13 +15,12 @@ enum CanvasBlankStartHelper {
     }
 }
 
-/// Interactive startup launchpad rendered over the empty canvas when no document pages are open.
-/// Provides one-click access to New Translation, Open File, Start Proofreading, and Recent Files
-/// while keeping full-window drag-and-drop active.
+/// Interactive startup launchpad rendered over the empty canvas stage when no document pages are open.
+/// Strictly aligned with LabelPlus macOS Design System tokens (`DS.Typography`, `DS.Spacing`, `DS.Radius`).
 struct CanvasBlankStartView: View {
     @ObservedObject var viewModel: WorkspaceViewModel
     @ObservedObject var settingsStore: AppSettingsStore
-    let palette: ThemePalette
+    @Environment(\.dsAppearance) private var ds
 
     @State private var hoveredActionID: String?
     @State private var hoveredRecentPath: String?
@@ -31,23 +30,29 @@ struct CanvasBlankStartView: View {
     }
 
     private var isDarkStage: Bool {
-        palette.isDark || palette.theme == .darkroomFocus
+        ds.isDarkCanvasStage
     }
 
     private var fgPrimary: Color {
-        isDarkStage ? Color.white : Color.primary
+        isDarkStage ? Color.white : DS.Colors.textPrimary
     }
 
     private var cardSurface: Color {
-        isDarkStage ? Color.white.opacity(0.065) : palette.cardBackground.opacity(0.88)
+        if ds.reduceTransparency {
+            return isDarkStage ? Color(white: 0.16) : DS.Colors.controlBackground
+        }
+        return isDarkStage ? Color.white.opacity(0.065) : Color.white.opacity(0.76)
     }
 
     private var cardHoverSurface: Color {
-        isDarkStage ? Color.white.opacity(0.115) : palette.rowHoverFill
+        isDarkStage ? Color.white.opacity(0.11) : Color.white.opacity(0.95)
     }
 
     private var cardStroke: Color {
-        fgPrimary.opacity(isDarkStage ? 0.14 : 0.11)
+        if ds.increaseContrast {
+            return fgPrimary.opacity(isDarkStage ? 0.28 : 0.24)
+        }
+        return fgPrimary.opacity(isDarkStage ? 0.12 : 0.09)
     }
 
     private var recentEntries: [RecentFileEntry] {
@@ -57,9 +62,9 @@ struct CanvasBlankStartView: View {
     var body: some View {
         GeometryReader { geo in
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 20) {
+                VStack(spacing: DS.Spacing.xxl) {
                     // Brand header
-                    VStack(spacing: 6) {
+                    VStack(spacing: DS.Spacing.sm) {
                         if let logoURL = Bundle.module.url(forResource: "AppLogo", withExtension: "png"),
                            let logoImage = NSImage(contentsOf: logoURL) {
                             Image(nsImage: logoImage)
@@ -67,29 +72,29 @@ struct CanvasBlankStartView: View {
                                 .resizable()
                                 .scaledToFit()
                                 .frame(width: 44, height: 44)
-                                .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.42 : 0.30))
+                                .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.44 : 0.34))
                         } else {
                             Image(systemName: "text.bubble.fill")
                                 .font(.system(size: 38, weight: .light))
-                                .foregroundStyle(fgPrimary.opacity(0.32))
+                                .foregroundStyle(fgPrimary.opacity(0.36))
                         }
 
                         Text("LabelPlus")
-                            .font(.system(size: 24, weight: .semibold, design: .rounded))
-                            .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.78 : 0.65))
+                            .font(DS.Typography.display)
+                            .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.90 : 0.82))
 
                         Text(L10n.t("canvas.blank.subtitle", language: language))
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.56 : 0.60))
+                            .font(DS.Typography.callout)
+                            .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.58 : 0.62))
                             .multilineTextAlignment(.center)
                     }
 
                     // Primary quick-start actions
-                    HStack(spacing: 10) {
+                    HStack(spacing: DS.Spacing.md) {
                         quickActionCard(
                             id: "new",
                             icon: "folder.badge.plus",
-                            tint: Color.accentColor,
+                            tint: DS.Colors.accent,
                             title: L10n.t("menu.new", language: language),
                             subtitle: L10n.t("canvas.blank.action.new_desc", language: language),
                             shortcut: "⌘N"
@@ -100,7 +105,7 @@ struct CanvasBlankStartView: View {
                         quickActionCard(
                             id: "open",
                             icon: "doc.text.fill",
-                            tint: Color.blue,
+                            tint: DS.Colors.accent,
                             title: L10n.t("menu.open", language: language),
                             subtitle: L10n.t("canvas.blank.action.open_desc", language: language),
                             shortcut: "⌘O"
@@ -111,7 +116,7 @@ struct CanvasBlankStartView: View {
                         quickActionCard(
                             id: "proofread",
                             icon: "doc.on.doc.fill",
-                            tint: Color.purple,
+                            tint: DS.Colors.proofread,
                             title: L10n.t("canvas.blank.action.proofread", language: language),
                             subtitle: L10n.t("canvas.blank.action.proofread_desc", language: language),
                             shortcut: nil
@@ -119,24 +124,24 @@ struct CanvasBlankStartView: View {
                             viewModel.isShowingEnterProofreadSheet = true
                         }
                     }
-                    .frame(maxWidth: 540)
+                    .frame(maxWidth: 560)
 
                     // Recent files box (up to 10 entries)
                     recentFilesCard
-                        .frame(maxWidth: 540)
+                        .frame(maxWidth: 560)
 
                     // Subtle workflow tips
-                    VStack(spacing: 4) {
+                    VStack(spacing: DS.Spacing.xs) {
                         Text(L10n.t("canvas.blank.tip1", language: language))
                         Text(L10n.t("canvas.blank.tip2", language: language))
                     }
-                    .font(.caption)
-                    .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.44 : 0.50))
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.44 : 0.52))
                     .multilineTextAlignment(.center)
-                    .frame(maxWidth: 500)
+                    .frame(maxWidth: 520)
                 }
-                .padding(.horizontal, 28)
-                .padding(.vertical, 28)
+                .padding(.horizontal, DS.Spacing.xxl)
+                .padding(.vertical, DS.Spacing.xxl)
                 .frame(maxWidth: .infinity, minHeight: geo.size.height)
             }
         }
@@ -153,79 +158,81 @@ struct CanvasBlankStartView: View {
     ) -> some View {
         let isHovered = hoveredActionID == id
         return Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: DS.Spacing.sm) {
                 HStack(alignment: .center) {
                     Image(systemName: icon)
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.system(size: 16, weight: .medium))
                         .foregroundStyle(tint)
                         .frame(width: 28, height: 28)
                         .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(tint.opacity(isDarkStage ? 0.22 : 0.13))
+                            RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                                .fill(tint.opacity(isDarkStage ? 0.20 : 0.12))
                         )
 
-                    Spacer(minLength: 4)
+                    Spacer(minLength: DS.Spacing.xs)
 
                     if let shortcut {
                         Text(shortcut)
-                            .font(.system(size: 10.5, weight: .medium).monospaced())
-                            .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.62 : 0.55))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
+                            .font(DS.Typography.keycap)
+                            .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.65 : 0.58))
+                            .padding(.horizontal, DS.Metrics.badgeHorizontalInset)
+                            .padding(.vertical, DS.Metrics.badgeVerticalInset)
                             .background(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
                                     .fill(fgPrimary.opacity(isDarkStage ? 0.10 : 0.06))
                             )
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                     Text(title)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(DS.Typography.sectionTitle)
                         .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.94 : 0.90))
                         .lineLimit(1)
 
                     Text(subtitle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.56 : 0.58))
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.58 : 0.60))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
             }
-            .padding(12)
+            .padding(DS.Spacing.md)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: palette.cardCornerRadius + 2, style: .continuous)
+                RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
                     .fill(isHovered ? cardHoverSurface : cardSurface)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: palette.cardCornerRadius + 2, style: .continuous)
-                    .strokeBorder(isHovered ? tint.opacity(0.55) : cardStroke, lineWidth: isHovered ? 1.1 : 1)
+                RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
+                    .strokeBorder(isHovered ? tint.opacity(0.45) : cardStroke, lineWidth: isHovered ? 1 : 0.75)
             )
-            .contentShape(RoundedRectangle(cornerRadius: palette.cardCornerRadius + 2, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovering in
-            hoveredActionID = hovering ? id : (hoveredActionID == id ? nil : hoveredActionID)
+            withAnimation(ds.fastAnimation) {
+                hoveredActionID = hovering ? id : (hoveredActionID == id ? nil : hoveredActionID)
+            }
         }
     }
 
     private var recentFilesCard: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
+            HStack(spacing: DS.Spacing.sm) {
                 Image(systemName: "clock.arrow.circlepath")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(fgPrimary.opacity(0.58))
                 Text(L10n.t("canvas.blank.recent.title", language: language))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.80 : 0.76))
+                    .font(DS.Typography.calloutMedium)
+                    .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.84 : 0.80))
 
                 if !recentEntries.isEmpty {
                     Text("\(recentEntries.count)")
-                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(fgPrimary.opacity(0.55))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
+                        .font(DS.Typography.microDigits)
+                        .foregroundStyle(fgPrimary.opacity(0.58))
+                        .padding(.horizontal, DS.Metrics.badgeHorizontalInset)
+                        .padding(.vertical, DS.Metrics.badgeVerticalInset)
                         .background(Capsule().fill(fgPrimary.opacity(isDarkStage ? 0.10 : 0.07)))
                 }
 
@@ -236,45 +243,45 @@ struct CanvasBlankStartView: View {
                         settingsStore.clearRecentFiles()
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 11))
-                    .foregroundStyle(fgPrimary.opacity(0.52))
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(fgPrimary.opacity(0.54))
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.horizontal, DS.Spacing.md)
+            .padding(.vertical, DS.Spacing.sm + 2)
 
             Rectangle()
                 .fill(cardStroke)
-                .frame(height: 0.8)
+                .frame(height: 0.75)
 
             if recentEntries.isEmpty {
                 HStack {
                     Spacer()
                     Text(L10n.t("canvas.blank.recent.empty", language: language))
-                        .font(.system(size: 12))
-                        .foregroundStyle(fgPrimary.opacity(0.45))
+                        .font(DS.Typography.callout)
+                        .foregroundStyle(fgPrimary.opacity(0.46))
                     Spacer()
                 }
-                .padding(.vertical, 20)
+                .padding(.vertical, DS.Spacing.xl)
             } else {
                 ScrollView(.vertical, showsIndicators: true) {
-                    LazyVStack(spacing: 2) {
+                    LazyVStack(spacing: DS.Spacing.xxs) {
                         ForEach(recentEntries) { entry in
                             recentFileRow(entry)
                         }
                     }
-                    .padding(6)
+                    .padding(DS.Spacing.xs)
                 }
                 .frame(maxHeight: 248)
             }
         }
         .background(
-            RoundedRectangle(cornerRadius: palette.cardCornerRadius + 2, style: .continuous)
+            RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
                 .fill(cardSurface)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: palette.cardCornerRadius + 2, style: .continuous)
-                .strokeBorder(cardStroke, lineWidth: 1)
+            RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
+                .strokeBorder(cardStroke, lineWidth: 0.75)
                 .allowsHitTesting(false)
         )
     }
@@ -287,57 +294,54 @@ struct CanvasBlankStartView: View {
         return Button {
             viewModel.openRecentFile(entry)
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: DS.Spacing.sm) {
                 Image(systemName: isProofread ? "doc.on.doc.fill" : "doc.text")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(isProofread ? Color.purple : Color.accentColor)
-                    .frame(width: 18)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(isProofread ? DS.Colors.proofread : DS.Colors.accent)
+                    .frame(width: 20)
 
-                VStack(alignment: .leading, spacing: 1.5) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                    HStack(spacing: DS.Spacing.xs) {
                         Text(entry.displayName)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.92 : 0.88))
+                            .font(DS.Typography.bodyMedium)
+                            .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.94 : 0.90))
                             .lineLimit(1)
                             .truncationMode(.middle)
 
                         if isProofread {
-                            Text(L10n.t("canvas.blank.recent.proofread_badge", language: language))
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(Color.purple)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(
-                                    Capsule()
-                                        .fill(Color.purple.opacity(isDarkStage ? 0.24 : 0.14))
-                                )
+                            DSStatusIndicator(
+                                title: L10n.t("canvas.blank.recent.proofread_badge", language: language),
+                                tint: DS.Colors.proofread
+                            )
                         }
                     }
 
                     Text(parentDir)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.48 : 0.50))
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.50 : 0.54))
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
 
-                Spacer(minLength: 8)
+                Spacer(minLength: DS.Spacing.sm)
 
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(fgPrimary.opacity(isHovered ? 0.65 : 0.22))
+                    .foregroundStyle(fgPrimary.opacity(isHovered ? 0.65 : 0.24))
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6.5)
+            .padding(.horizontal, DS.Spacing.sm)
+            .padding(.vertical, DS.Spacing.xs + 2)
             .background(
-                RoundedRectangle(cornerRadius: palette.rowCornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
                     .fill(isHovered ? cardHoverSurface : Color.clear)
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering in
-            hoveredRecentPath = hovering ? entry.path : (hoveredRecentPath == entry.path ? nil : hoveredRecentPath)
+            withAnimation(ds.fastAnimation) {
+                hoveredRecentPath = hovering ? entry.path : (hoveredRecentPath == entry.path ? nil : hoveredRecentPath)
+            }
         }
         .help(entry.path)
     }
