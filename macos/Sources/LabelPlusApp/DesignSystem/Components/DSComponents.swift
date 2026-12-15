@@ -335,3 +335,93 @@ struct DSSheetLayout<Content: View, Footer: View>: View {
         .background(ds.panelBackground)
     }
 }
+
+// MARK: - DSCollapsibleContainer (Smooth Frame-by-Frame Sheet/Section Height Animation)
+
+private struct DSMeasuredHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        let next = nextValue()
+        if next > 0 {
+            value = next
+        }
+    }
+}
+
+/// Smoothly expands and collapses dynamic form sections by animating their measured natural height
+/// frame-by-frame (`AnimatableModifier`), allowing macOS `.sheet` windows to resize smoothly in sync
+/// without snapping or squishing child text. Honors Reduce Motion automatically.
+struct DSCollapsibleContainer<Content: View>: View {
+    let isExpanded: Bool
+    var topSpacing: CGFloat = 0
+    @ViewBuilder let content: () -> Content
+
+    @Environment(\.dsAppearance) private var ds
+    @State private var measuredHeight: CGFloat = 0
+
+    private var animation: Animation? {
+        ds.reduceMotion ? nil : .easeInOut(duration: 0.22)
+    }
+
+    var body: some View {
+        Color.clear
+            .frame(maxWidth: .infinity)
+            .modifier(
+                DSCollapsibleHeightModifier(
+                    progress: isExpanded ? 1 : 0,
+                    measuredHeight: measuredHeight,
+                    topSpacing: topSpacing
+                ) {
+                    VStack(spacing: 0) {
+                        if topSpacing > 0 {
+                            Color.clear.frame(height: topSpacing)
+                        }
+                        content()
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear.preference(key: DSMeasuredHeightKey.self, value: geo.size.height)
+                        }
+                    )
+                }
+            )
+            .onPreferenceChange(DSMeasuredHeightKey.self) { newHeight in
+                if abs(newHeight - measuredHeight) > 0.5 {
+                    measuredHeight = newHeight
+                }
+            }
+            .animation(animation, value: isExpanded)
+    }
+}
+
+private struct DSCollapsibleHeightModifier<Inner: View>: AnimatableModifier {
+    var progress: CGFloat
+    let measuredHeight: CGFloat
+    let topSpacing: CGFloat
+    @ViewBuilder let inner: () -> Inner
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let clamped = min(max(progress, 0), 1)
+        let effectiveHeight: CGFloat? = measuredHeight > 0
+            ? measuredHeight * clamped
+            : (clamped > 0 ? nil : 0)
+
+        return ZStack(alignment: .topLeading) {
+            if clamped > 0.001 || measuredHeight == 0 {
+                inner()
+                    .opacity(Double(clamped))
+                    .allowsHitTesting(clamped > 0.5)
+                    .accessibilityHidden(clamped <= 0.5)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: effectiveHeight, alignment: .top)
+        .clipped()
+    }
+}

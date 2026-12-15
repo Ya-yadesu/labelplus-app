@@ -96,6 +96,26 @@ struct EnterProofreadSheet: View {
             && selectedProofreadURL?.pathExtension.lowercased() == "txt"
     }
 
+    private var stateAnimation: Animation? {
+        ds.reduceMotion ? nil : .easeInOut(duration: 0.22)
+    }
+
+    private var validationMessage: (text: String, isError: Bool)? {
+        if isSameFileSelected {
+            return (t("enter_proofread.error_same_file"), true)
+        }
+        if let message = inlineErrorMessage, !message.isEmpty {
+            return (message, true)
+        }
+        if selectedReferenceURL != nil && selectedProofreadURL == nil {
+            return (t("enter_proofread.need_proofread_hint"), false)
+        }
+        if selectedReferenceURL == nil && selectedProofreadURL != nil && !proofreadIsProject {
+            return (t("enter_proofread.need_ref_hint"), false)
+        }
+        return nil
+    }
+
     // MARK: - Body
 
     var body: some View {
@@ -104,7 +124,7 @@ struct EnterProofreadSheet: View {
             subtitle: t("enter_proofread.subtitle"),
             widthTier: .medium
         ) {
-            VStack(alignment: .leading, spacing: DS.Spacing.md) {
+            VStack(alignment: .leading, spacing: 0) {
                 // Grouped native macOS form card: Role + Reference + Proofread slots
                 VStack(spacing: 0) {
                     if openDocumentURL != nil {
@@ -124,8 +144,10 @@ struct EnterProofreadSheet: View {
                             .pickerStyle(.segmented)
                             .frame(width: 210)
                             .onChange(of: currentFileRole) { _ in
-                                applyCurrentFileRole()
-                                inlineErrorMessage = nil
+                                withAnimation(stateAnimation) {
+                                    applyCurrentFileRole()
+                                    inlineErrorMessage = nil
+                                }
                             }
                         }
                         .padding(.horizontal, DS.Spacing.md)
@@ -167,10 +189,12 @@ struct EnterProofreadSheet: View {
                                 ?? openDocumentURL?.deletingLastPathComponent()
                                 ?? viewModel.imagesDirectoryURL
                         ) {
-                            selectedReferenceURL = url
-                            autoFilledReferenceFromHistory = false
-                            inlineErrorMessage = nil
-                            refreshDefaultCustomNames()
+                            withAnimation(stateAnimation) {
+                                selectedReferenceURL = url
+                                autoFilledReferenceFromHistory = false
+                                inlineErrorMessage = nil
+                                refreshDefaultCustomNames()
+                            }
                         }
                     }
 
@@ -189,10 +213,12 @@ struct EnterProofreadSheet: View {
                             title: t("enter_proofread.import_project"),
                             action: {
                                 if let url = pickProofreadProjectFile() {
-                                    selectedProofreadURL = url
-                                    selectedProofreadIsProject = true
-                                    autoFilledReferenceFromHistory = false
-                                    inlineErrorMessage = nil
+                                    withAnimation(stateAnimation) {
+                                        selectedProofreadURL = url
+                                        selectedProofreadIsProject = true
+                                        autoFilledReferenceFromHistory = false
+                                        inlineErrorMessage = nil
+                                    }
                                 }
                             }
                         )
@@ -204,13 +230,15 @@ struct EnterProofreadSheet: View {
                                 ?? openDocumentURL?.deletingLastPathComponent()
                                 ?? viewModel.imagesDirectoryURL
                         ) {
-                            selectedProofreadURL = url
-                            selectedProofreadIsProject = isProofreadProjectFile(path: url.path)
-                            inlineErrorMessage = nil
-                            if selectedReferenceURL == nil,
-                               let savedRef = ReviewProgressStore.peekSavedReferenceURL(for: url) {
-                                selectedReferenceURL = savedRef
-                                autoFilledReferenceFromHistory = true
+                            withAnimation(stateAnimation) {
+                                selectedProofreadURL = url
+                                selectedProofreadIsProject = isProofreadProjectFile(path: url.path)
+                                inlineErrorMessage = nil
+                                if selectedReferenceURL == nil,
+                                   let savedRef = ReviewProgressStore.peekSavedReferenceURL(for: url) {
+                                    selectedReferenceURL = savedRef
+                                    autoFilledReferenceFromHistory = true
+                                }
                             }
                         }
                     }
@@ -224,27 +252,25 @@ struct EnterProofreadSheet: View {
                         .strokeBorder(ds.subtleSeparator, lineWidth: 0.75)
                 )
 
-                // Validation / contextual guidance line
-                if isSameFileSelected {
-                    Label(t("enter_proofread.error_same_file"), systemImage: "exclamationmark.triangle.fill")
-                        .font(DS.Typography.caption)
-                        .foregroundStyle(DS.Colors.destructive)
-                } else if let message = inlineErrorMessage, !message.isEmpty {
-                    Label(message, systemImage: "exclamationmark.triangle.fill")
-                        .font(DS.Typography.caption)
-                        .foregroundStyle(DS.Colors.destructive)
-                } else if selectedReferenceURL != nil && selectedProofreadURL == nil {
-                    Text(t("enter_proofread.need_proofread_hint"))
-                        .font(DS.Typography.caption)
-                        .foregroundStyle(DS.Colors.textSecondary)
-                } else if selectedReferenceURL == nil && selectedProofreadURL != nil && !proofreadIsProject {
-                    Text(t("enter_proofread.need_ref_hint"))
-                        .font(DS.Typography.caption)
-                        .foregroundStyle(DS.Colors.textSecondary)
+                // Smoothly collapsible validation / contextual guidance line
+                DSCollapsibleContainer(isExpanded: validationMessage != nil, topSpacing: DS.Spacing.md) {
+                    if let notice = validationMessage {
+                        if notice.isError {
+                            Label(notice.text, systemImage: "exclamationmark.triangle.fill")
+                                .font(DS.Typography.caption)
+                                .foregroundStyle(DS.Colors.destructive)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            Text(notice.text)
+                                .font(DS.Typography.caption)
+                                .foregroundStyle(DS.Colors.textSecondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
                 }
 
-                // Clean grouped naming section when creating a new v2 proofread project
-                if canCreateCopy {
+                // Smoothly collapsible grouped naming section when creating a new v2 proofread project
+                DSCollapsibleContainer(isExpanded: canCreateCopy, topSpacing: DS.Spacing.md) {
                     VStack(alignment: .leading, spacing: 0) {
                         HStack {
                             Text(t("enter_proofread.new_naming_title"))
@@ -265,7 +291,7 @@ struct EnterProofreadSheet: View {
                         DSSeparator(.horizontal, weight: .subtle)
                             .padding(.leading, DS.Spacing.md)
 
-                        VStack(alignment: .leading, spacing: DS.Spacing.sm + 2) {
+                        VStack(alignment: .leading, spacing: 0) {
                             HStack(spacing: DS.Spacing.sm) {
                                 Text(t("enter_proofread.proof_lp_label"))
                                     .font(DS.Typography.callout)
@@ -281,8 +307,9 @@ struct EnterProofreadSheet: View {
                             Toggle(t("enter_proofread.independent_project_toggle"), isOn: $useIndependentProjectName)
                                 .font(DS.Typography.callout)
                                 .padding(.leading, 100)
+                                .padding(.top, DS.Spacing.sm + 2)
 
-                            if useIndependentProjectName {
+                            DSCollapsibleContainer(isExpanded: useIndependentProjectName, topSpacing: DS.Spacing.sm + 2) {
                                 HStack(spacing: DS.Spacing.sm) {
                                     Text(t("enter_proofread.project_label"))
                                         .font(DS.Typography.callout)
@@ -321,6 +348,7 @@ struct EnterProofreadSheet: View {
                     upgradeLegacyPairToV2()
                 }
                 .buttonStyle(.bordered)
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
 
             if canCreateCopy {
@@ -329,6 +357,7 @@ struct EnterProofreadSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
+                .transition(.opacity)
             } else {
                 Button(t("enter_proofread.start")) {
                     confirmSelection()
@@ -336,8 +365,11 @@ struct EnterProofreadSheet: View {
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!canConfirm)
+                .transition(.opacity)
             }
         }
+        .animation(stateAnimation, value: canUpgradeLegacyPairToV2)
+        .animation(stateAnimation, value: canCreateCopy)
         .onAppear {
             prepareInitialState()
         }
@@ -642,14 +674,18 @@ struct EnterProofreadSheet: View {
                 }
             }
 
-            if let helperText, !helperText.isEmpty {
-                Text(helperText)
-                    .font(DS.Typography.caption)
-                    .foregroundStyle(DS.Colors.accent)
-                    .padding(.leading, 32)
+            DSCollapsibleContainer(isExpanded: helperText != nil && !(helperText?.isEmpty ?? true), topSpacing: DS.Spacing.xs) {
+                if let helperText, !helperText.isEmpty {
+                    Text(helperText)
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Colors.accent)
+                        .padding(.leading, 32)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
         .padding(.horizontal, DS.Spacing.md)
         .padding(.vertical, DS.Spacing.sm + 2)
+        .animation(stateAnimation, value: selectedURL?.path)
     }
 }

@@ -153,7 +153,7 @@ struct CanvasCornerHUDLayer: View {
             }
             .opacity(chromeOpacity)
 
-            // Crisp readout unified with the bottom-right filename pill (zero blurry shadow halo)
+            // Crisp zoom percentage unified identically with bottom-right filename (plain text at full opacity)
             Button {
                 viewModel.canvasScale = 1.0
             } label: {
@@ -163,12 +163,14 @@ struct CanvasCornerHUDLayer: View {
                     .frame(minWidth: 38)
                     .padding(.horizontal, DS.Spacing.xs + 2)
                     .padding(.vertical, 3)
-                    .background {
-                        unifiedReadoutBacking(
-                            isHovered: isHoveringZoomHUD,
-                            isAccentHighlighted: isAt100 && isHoveringZoomHUD
-                        )
-                    }
+                    .background(
+                        Capsule()
+                            .fill(
+                                isAt100 && isHoveringZoomHUD
+                                    ? DS.Colors.accent.opacity(ds.isDark ? 0.22 : 0.14)
+                                    : Color.clear
+                            )
+                    )
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
@@ -263,9 +265,6 @@ struct CanvasCornerHUDLayer: View {
                 .frame(maxWidth: viewportWidth >= 560 ? 168 : 124)
                 .padding(.horizontal, DS.Spacing.xs + 2)
                 .padding(.vertical, 3)
-                .background {
-                    unifiedReadoutBacking(isHovered: isHoveringPageHUD, isAccentHighlighted: false)
-                }
                 .contentShape(Capsule())
             }
             .menuStyle(.borderlessButton)
@@ -300,31 +299,7 @@ struct CanvasCornerHUDLayer: View {
         }
     }
 
-    // MARK: - Unified Surfaces
-
-    /// Shared crisp frosted backing applied identically to the zoom percentage and filename
-    /// readouts when idle so both stay sharply legible over pure white and pure black manga art.
-    @ViewBuilder
-    private func unifiedReadoutBacking(isHovered: Bool, isAccentHighlighted: Bool) -> some View {
-        if isAccentHighlighted {
-            Capsule()
-                .fill(DS.Colors.accent.opacity(ds.isDark ? 0.22 : 0.14))
-        } else if !isHovered {
-            Group {
-                if ds.reduceTransparency {
-                    Capsule().fill(ds.elevatedBackground.opacity(0.92))
-                } else {
-                    Capsule().fill(.regularMaterial)
-                }
-            }
-            .overlay(
-                Capsule()
-                    .strokeBorder(ds.floatingHUDBorder.opacity(0.7), lineWidth: 0.5)
-            )
-        } else {
-            Color.clear
-        }
-    }
+    // MARK: - Idle-Aware Capsule Surface
 
     private func idleAwareCapsuleBackground(isHovered: Bool) -> some View {
         let surfaceOpacity = isHovered ? 1.0 : Self.idleChromeOpacity
