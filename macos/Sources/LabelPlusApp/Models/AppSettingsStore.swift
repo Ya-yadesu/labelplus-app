@@ -143,6 +143,10 @@ struct RecentFileProgress: Codable, Equatable {
 private struct PersistedSettingsPayload: Codable {
     var appLanguage: AppLanguage
     var uiTheme: AppUITheme
+    var appAppearancePreference: DSAppAppearancePreference
+    var canvasStageStyle: DSCanvasStageStyle
+    var warmPaperEditorEnabled: Bool
+    var listDensity: DSListDensity
     var darkModeCanvasDimEnabled: Bool
     var darkModeCanvasDimOpacity: Double
     var autoCheckUpdate: Bool
@@ -176,6 +180,10 @@ private struct PersistedSettingsPayload: Codable {
     init(
         appLanguage: AppLanguage = .system,
         uiTheme: AppUITheme = .nativeStudio,
+        appAppearancePreference: DSAppAppearancePreference = .system,
+        canvasStageStyle: DSCanvasStageStyle = .default,
+        warmPaperEditorEnabled: Bool = false,
+        listDensity: DSListDensity = .standard,
         darkModeCanvasDimEnabled: Bool = true,
         darkModeCanvasDimOpacity: Double = AppSettingsStore.defaultDarkModeCanvasDimOpacity,
         autoCheckUpdate: Bool = true,
@@ -208,6 +216,10 @@ private struct PersistedSettingsPayload: Codable {
     ) {
         self.appLanguage = appLanguage
         self.uiTheme = uiTheme
+        self.appAppearancePreference = appAppearancePreference
+        self.canvasStageStyle = canvasStageStyle
+        self.warmPaperEditorEnabled = warmPaperEditorEnabled
+        self.listDensity = listDensity
         self.darkModeCanvasDimEnabled = darkModeCanvasDimEnabled
         self.darkModeCanvasDimOpacity = darkModeCanvasDimOpacity.clamped(to: AppSettingsStore.darkModeCanvasDimOpacityRange)
         self.autoCheckUpdate = autoCheckUpdate
@@ -250,6 +262,19 @@ private struct PersistedSettingsPayload: Codable {
         let defaults = PersistedSettingsPayload()
         self.appLanguage = try c.decodeIfPresent(AppLanguage.self, forKey: .appLanguage) ?? defaults.appLanguage
         self.uiTheme = try c.decodeIfPresent(AppUITheme.self, forKey: .uiTheme) ?? defaults.uiTheme
+        self.appAppearancePreference = try c.decodeIfPresent(DSAppAppearancePreference.self, forKey: .appAppearancePreference)
+            ?? defaults.appAppearancePreference
+        // One-way migration from legacy `uiTheme` ONLY when `canvasStageStyle` is absent (§2.5).
+        // Preserves `uiTheme` untouched for downgrade safety without two-way syncing.
+        if let decodedStage = try c.decodeIfPresent(DSCanvasStageStyle.self, forKey: .canvasStageStyle) {
+            self.canvasStageStyle = decodedStage
+        } else {
+            self.canvasStageStyle = DSCanvasStageStyle(migratingLegacyTheme: self.uiTheme)
+        }
+        self.warmPaperEditorEnabled = try c.decodeIfPresent(Bool.self, forKey: .warmPaperEditorEnabled)
+            ?? defaults.warmPaperEditorEnabled
+        self.listDensity = try c.decodeIfPresent(DSListDensity.self, forKey: .listDensity)
+            ?? defaults.listDensity
         self.darkModeCanvasDimEnabled = try c.decodeIfPresent(Bool.self, forKey: .darkModeCanvasDimEnabled) ?? defaults.darkModeCanvasDimEnabled
         self.darkModeCanvasDimOpacity = (
             try c.decodeIfPresent(Double.self, forKey: .darkModeCanvasDimOpacity)
@@ -322,6 +347,10 @@ final class AppSettingsStore: ObservableObject {
         }
     }
     @Published var uiTheme: AppUITheme { didSet { persistIfReady() } }
+    @Published var appAppearancePreference: DSAppAppearancePreference { didSet { persistIfReady() } }
+    @Published var canvasStageStyle: DSCanvasStageStyle { didSet { persistIfReady() } }
+    @Published var warmPaperEditorEnabled: Bool { didSet { persistIfReady() } }
+    @Published var listDensity: DSListDensity { didSet { persistIfReady() } }
     @Published var darkModeCanvasDimEnabled: Bool { didSet { persistIfReady() } }
     @Published var darkModeCanvasDimOpacity: Double {
         didSet {
@@ -436,6 +465,10 @@ final class AppSettingsStore: ObservableObject {
 
         self.appLanguage = payload.appLanguage
         self.uiTheme = payload.uiTheme
+        self.appAppearancePreference = payload.appAppearancePreference
+        self.canvasStageStyle = payload.canvasStageStyle
+        self.warmPaperEditorEnabled = payload.warmPaperEditorEnabled
+        self.listDensity = payload.listDensity
         self.darkModeCanvasDimEnabled = payload.darkModeCanvasDimEnabled
         self.darkModeCanvasDimOpacity = payload.darkModeCanvasDimOpacity
         self.autoCheckUpdate = payload.autoCheckUpdate
@@ -811,6 +844,10 @@ final class AppSettingsStore: ObservableObject {
         let payload = PersistedSettingsPayload(
             appLanguage: appLanguage,
             uiTheme: uiTheme,
+            appAppearancePreference: appAppearancePreference,
+            canvasStageStyle: canvasStageStyle,
+            warmPaperEditorEnabled: warmPaperEditorEnabled,
+            listDensity: listDensity,
             darkModeCanvasDimEnabled: darkModeCanvasDimEnabled,
             darkModeCanvasDimOpacity: darkModeCanvasDimOpacity,
             autoCheckUpdate: autoCheckUpdate,

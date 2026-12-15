@@ -551,5 +551,20 @@ extension L10n {
         "enter_proofread.project_placeholder": "Enter custom project filename",
         "enter_proofread.create_and_start": "Create Proofread Project & Start",
         "enter_proofread.start": "Start Proofreading",
+
+        // Design System (D1–D4 appearance, stage, density)
+        "ds.appearance.system": "Match System",
+        "ds.appearance.light": "Light",
+        "ds.appearance.dark": "Dark",
+        "ds.stage.default.name": "System Default",
+        "ds.stage.default.desc": "Neutral canvas stage adapting to macOS Light and Dark Mode",
+        "ds.stage.darkroom.name": "Darkroom",
+        "ds.stage.darkroom.desc": "Charcoal light-table stage that keeps manga pages crisp even in Light Mode",
+        "ds.stage.warm_paper.name": "Warm Paper",
+        "ds.stage.warm_paper.desc": "Low-glare warm canvas stage with optional warm translation editor surface",
+        "ds.stage.warm_editor_toggle": "Also tint translation editor warm",
+        "ds.density.label": "List Density",
+        "ds.density.standard": "Standard",
+        "ds.density.compact": "Compact",
     ]
 }

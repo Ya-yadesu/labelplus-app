@@ -551,5 +551,20 @@ extension L10n {
         "enter_proofread.project_placeholder": "输入自定义工程文件名",
         "enter_proofread.create_and_start": "创建校对工程并开始校对",
         "enter_proofread.start": "开始校对",
+
+        // Design System (D1–D4 appearance, stage, density)
+        "ds.appearance.system": "跟随系统",
+        "ds.appearance.light": "浅色",
+        "ds.appearance.dark": "深色",
+        "ds.stage.default.name": "系统默认",
+        "ds.stage.default.desc": "跟随系统浅/深色模式的柔和中性舞台灰",
+        "ds.stage.darkroom.name": "暗房模式",
+        "ds.stage.darkroom.desc": "深炭画布舞台，浅色模式下也让漫画页如灯箱般凸显",
+        "ds.stage.warm_paper.name": "暖纸模式",
+        "ds.stage.warm_paper.desc": "柔和低蓝光暖灰舞台，可选同时启用暖色编辑区",
+        "ds.stage.warm_editor_toggle": "同时使用暖色编辑区",
+        "ds.density.label": "列表密度",
+        "ds.density.standard": "标准舒适",
+        "ds.density.compact": "紧凑高效",
     ]
 }

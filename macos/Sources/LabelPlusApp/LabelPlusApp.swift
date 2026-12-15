@@ -274,7 +274,13 @@ struct LabelPlusApp: App {
                     appDelegate.registerWorkspaceWindow(window)
                 }
             )
-                .frame(minWidth: 880, minHeight: 580)
+                .frame(minWidth: DS.Metrics.windowMinWidth, minHeight: DS.Metrics.windowMinHeight)
+                .dsAppearanceProvider(
+                    appearancePreference: settingsStore.appAppearancePreference,
+                    stageStyle: settingsStore.canvasStageStyle,
+                    warmPaperEditorEnabled: settingsStore.warmPaperEditorEnabled,
+                    listDensity: settingsStore.listDensity
+                )
                 .onAppear {
                     appDelegate.bind(to: viewModel)
                 }
@@ -282,7 +288,7 @@ struct LabelPlusApp: App {
                     appDelegate.scheduleMenuLocalization()
                 }
         }
-        .defaultSize(width: 1180, height: 760)
+        .defaultSize(width: DS.Metrics.windowDefaultWidth, height: DS.Metrics.windowDefaultHeight)
         .commands {
             // 应用菜单「检查更新…」
             CommandGroup(after: .appInfo) {
@@ -659,6 +665,12 @@ struct LabelPlusApp: App {
                 onSettingsWindowAttached: { window in
                     appDelegate.registerSettingsWindow(window)
                 }
+            )
+            .dsAppearanceProvider(
+                appearancePreference: settingsStore.appAppearancePreference,
+                stageStyle: settingsStore.canvasStageStyle,
+                warmPaperEditorEnabled: settingsStore.warmPaperEditorEnabled,
+                listDensity: settingsStore.listDensity
             )
         }
     }
