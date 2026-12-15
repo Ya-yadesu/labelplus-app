@@ -5,7 +5,7 @@ struct FormatCheckerSheet: View {
     @ObservedObject var sheetRouter: WorkspaceSheetRouter
     @State private var selectedIssueID: String?
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dsAppearance) private var ds
 
     private var selectedIssue: FormatIssue? {
         if let id = selectedIssueID {
@@ -16,34 +16,32 @@ struct FormatCheckerSheet: View {
 
     var body: some View {
         let store = viewModel.settingsStore
-        let p = store.uiTheme.palette(for: colorScheme)
         let issues = sheetRouter.formatCheckerIssues
-        return VStack(alignment: .leading, spacing: 14) {
-            ThemeSheetHeader(
-                icon: issues.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
-                tint: issues.isEmpty ? .green : .orange,
-                title: store.t("format.title"),
-                subtitle: issues.isEmpty
-                    ? store.t("format.subtitle_clean")
-                    : store.f("format.subtitle_count", issues.count)
-            )
 
-            p.horizontalHairline
-
+        DSSheetLayout(
+            title: store.t("format.title"),
+            subtitle: issues.isEmpty
+                ? store.t("format.subtitle_clean")
+                : store.f("format.subtitle_count", issues.count),
+            widthTier: .medium
+        ) {
             if issues.isEmpty {
-                Spacer()
-                HStack {
+                VStack(spacing: DS.Spacing.sm) {
                     Spacer()
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 32))
+                        .foregroundStyle(DS.Colors.confirmed)
                     Text(store.t("format.empty"))
-                        .foregroundStyle(.secondary)
+                        .font(DS.Typography.callout)
+                        .foregroundStyle(DS.Colors.textSecondary)
                     Spacer()
                 }
-                Spacer()
+                .frame(maxWidth: .infinity, minHeight: 220)
             } else {
                 List(issues, selection: $selectedIssueID) { issue in
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
+                    HStack(spacing: DS.Spacing.sm + 2) {
+                        VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+                            HStack(spacing: DS.Spacing.xs + 2) {
                                 let issuePage = issue.pageIndex < viewModel.snapshot.pages.count
                                     ? viewModel.snapshot.pages[issue.pageIndex]
                                     : nil
@@ -52,19 +50,16 @@ struct FormatCheckerSheet: View {
                                     in: issuePage
                                 ) ?? (issue.labelIndex + 1)
                                 Text("\(issue.pageName) · #\(displayNum)")
-                                    .font(.system(size: 12, weight: .semibold))
-                                Text(issue.kind.localizedName(for: store.appLanguage))
-                                    .font(.caption)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 1)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 4)
-                                            .fill(Color.orange.opacity(0.18))
-                                    )
+                                    .font(DS.Typography.calloutDigits)
+                                DSStatusIndicator(
+                                    title: issue.kind.localizedName(for: store.appLanguage),
+                                    systemImage: "exclamationmark.triangle.fill",
+                                    tint: DS.Colors.warning
+                                )
                             }
                             Text(issue.previewSnippet)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(DS.Typography.caption)
+                                .foregroundStyle(DS.Colors.textSecondary)
                                 .lineLimit(1)
                         }
                         Spacer()
@@ -73,11 +68,16 @@ struct FormatCheckerSheet: View {
                         }
                         .controlSize(.small)
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, DS.Spacing.xxs)
                     .tag(issue.id)
                 }
                 .listStyle(.inset)
-                .frame(minHeight: 220)
+                .frame(minHeight: 220, maxHeight: 260)
+                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                        .strokeBorder(ds.subtleSeparator, lineWidth: 0.75)
+                )
                 .onChange(of: selectedIssueID) { newID in
                     if let newID,
                        let issue = sheetRouter.formatCheckerIssues.first(where: { $0.id == newID }) {
@@ -85,42 +85,40 @@ struct FormatCheckerSheet: View {
                     }
                 }
             }
-
-            HStack(spacing: 10) {
-                if !sheetRouter.formatCheckerIssues.isEmpty {
-                    Button(store.t("format.fix_all")) {
-                        viewModel.fixAllFormatIssues()
-                    }
-                    .disabled(!viewModel.capabilities.canRunBatchFormatFix)
-                    .help(store.t("format.fix_all_help"))
+        } footer: {
+            if !sheetRouter.formatCheckerIssues.isEmpty {
+                Button(store.t("format.fix_all")) {
+                    viewModel.fixAllFormatIssues()
                 }
+                .disabled(!viewModel.capabilities.canRunBatchFormatFix)
+                .help(store.t("format.fix_all_help"))
+            }
 
-                Spacer()
+            Spacer()
 
-                if viewModel.hasPendingSaveAfterFormatCheck {
-                    Button(store.t("common.cancel")) {
-                        viewModel.cancelPendingFormatCheckSave()
-                        dismiss()
-                    }
-                    Button(viewModel.formatCheckerIssues.isEmpty ? store.t("common.save") : store.t("format.ignore_and_save")) {
-                        viewModel.continuePendingSaveAfterFormatCheck()
-                        dismiss()
-                    }
-                    .keyboardShortcut(.defaultAction)
-                } else {
-                    Button(store.t("format.rescan")) {
-                        viewModel.refreshFormatCheckerIssues()
-                    }
-                    Button(store.t("common.done")) {
-                        dismiss()
-                    }
-                    .keyboardShortcut(.defaultAction)
+            if viewModel.hasPendingSaveAfterFormatCheck {
+                Button(store.t("common.cancel")) {
+                    viewModel.cancelPendingFormatCheckSave()
+                    dismiss()
                 }
+                .keyboardShortcut(.cancelAction)
+                Button(viewModel.formatCheckerIssues.isEmpty ? store.t("common.save") : store.t("format.ignore_and_save")) {
+                    viewModel.continuePendingSaveAfterFormatCheck()
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            } else {
+                Button(store.t("format.rescan")) {
+                    viewModel.refreshFormatCheckerIssues()
+                }
+                Button(store.t("common.done")) {
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20)
-        .frame(width: 550, height: 390)
-        .background(p.panelBackground)
         .onAppear {
             if let first = viewModel.formatCheckerIssues.first {
                 selectedIssueID = first.id

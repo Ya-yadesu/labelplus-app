@@ -26,11 +26,7 @@ struct EnterProofreadSheet: View {
 
     @ObservedObject var viewModel: WorkspaceViewModel
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
-
-    private var palette: ThemePalette {
-        viewModel.settingsStore.uiTheme.palette(for: colorScheme)
-    }
+    @Environment(\.dsAppearance) private var ds
 
     private func t(_ key: String) -> String {
         viewModel.settingsStore.t(key)
@@ -103,236 +99,226 @@ struct EnterProofreadSheet: View {
     // MARK: - Body
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            ThemeSheetHeader(
-                icon: "doc.on.doc.fill",
-                tint: .accentColor,
-                title: t("enter_proofread.title"),
-                subtitle: t("enter_proofread.subtitle")
-            )
+        DSSheetLayout(
+            title: t("enter_proofread.title"),
+            subtitle: t("enter_proofread.subtitle"),
+            widthTier: .custom(560)
+        ) {
+            VStack(alignment: .leading, spacing: DS.Spacing.md) {
+                if openDocumentURL != nil {
+                    HStack(spacing: DS.Spacing.sm + 2) {
+                        Text(t("enter_proofread.current_role_label"))
+                            .font(DS.Typography.caption)
+                            .foregroundStyle(DS.Colors.textSecondary)
 
-            palette.horizontalHairline
-
-            if openDocumentURL != nil {
-                HStack(spacing: 10) {
-                    Text(t("enter_proofread.current_role_label"))
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
-
-                    Picker("", selection: $currentFileRole) {
-                        ForEach(CurrentFileRole.allCases) { role in
-                            Text(role.localizedTitle(for: viewModel.settingsStore.appLanguage)).tag(role)
+                        Picker("", selection: $currentFileRole) {
+                            ForEach(CurrentFileRole.allCases) { role in
+                                Text(role.localizedTitle(for: viewModel.settingsStore.appLanguage)).tag(role)
+                            }
                         }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(width: 220)
-                    .onChange(of: currentFileRole) { _ in
-                        applyCurrentFileRole()
-                        inlineErrorMessage = nil
-                    }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .frame(width: 220)
+                        .onChange(of: currentFileRole) { _ in
+                            applyCurrentFileRole()
+                            inlineErrorMessage = nil
+                        }
 
-                    Spacer()
+                        Spacer()
+                    }
+                } else if untitledDocumentCanProvideCopy {
+                    Text(t("enter_proofread.untitled_hint"))
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Colors.textSecondary)
                 }
-            } else if untitledDocumentCanProvideCopy {
-                Text(t("enter_proofread.untitled_hint"))
-                    .font(.caption)
-                    .foregroundStyle(Color.secondary)
-            }
 
-            fileSelectionCard(
-                roleTitle: t("enter_proofread.role.translation"),
-                roleBadge: t("enter_proofread.ref_badge"),
-                badgeColor: .blue,
-                icon: "doc.text",
-                placeholder: t("enter_proofread.ref_placeholder"),
-                selectedURL: selectedReferenceURL,
-                helperText: referenceHelperText
-            ) {
-                if let url = pickTranslationOrProofreadFile(
-                    title: t("enter_proofread.ref_placeholder"),
-                    initialDirectory: selectedReferenceURL?.deletingLastPathComponent()
-                        ?? selectedProofreadURL?.deletingLastPathComponent()
-                        ?? openDocumentURL?.deletingLastPathComponent()
-                        ?? viewModel.imagesDirectoryURL
+                fileSelectionCard(
+                    roleTitle: t("enter_proofread.role.translation"),
+                    roleBadge: t("enter_proofread.ref_badge"),
+                    badgeColor: DS.Colors.accent,
+                    icon: "doc.text",
+                    placeholder: t("enter_proofread.ref_placeholder"),
+                    selectedURL: selectedReferenceURL,
+                    helperText: referenceHelperText
                 ) {
-                    selectedReferenceURL = url
-                    autoFilledReferenceFromHistory = false
-                    inlineErrorMessage = nil
-                    refreshDefaultCustomNames()
-                }
-            }
-
-            fileSelectionCard(
-                roleTitle: t("enter_proofread.role.proofread"),
-                roleBadge: t("enter_proofread.proof_badge"),
-                badgeColor: .purple,
-                icon: "doc.text.magnifyingglass",
-                placeholder: t("enter_proofread.proof_placeholder"),
-                selectedURL: selectedProofreadURL,
-                helperText: nil
-            ) {
-                if let url = pickTranslationOrProofreadFile(
-                    title: t("enter_proofread.proof_placeholder"),
-                    initialDirectory: selectedProofreadURL?.deletingLastPathComponent()
-                        ?? selectedReferenceURL?.deletingLastPathComponent()
-                        ?? openDocumentURL?.deletingLastPathComponent()
-                        ?? viewModel.imagesDirectoryURL
-                ) {
-                    selectedProofreadURL = url
-                    selectedProofreadIsProject = isProofreadProjectFile(path: url.path)
-                    inlineErrorMessage = nil
-                    if selectedReferenceURL == nil,
-                       let savedRef = ReviewProgressStore.peekSavedReferenceURL(for: url) {
-                        selectedReferenceURL = savedRef
-                        autoFilledReferenceFromHistory = true
-                    }
-                }
-            }
-
-            HStack(spacing: 8) {
-                Button {
-                    if let url = pickProofreadProjectFile() {
-                        selectedProofreadURL = url
-                        selectedProofreadIsProject = true
+                    if let url = pickTranslationOrProofreadFile(
+                        title: t("enter_proofread.ref_placeholder"),
+                        initialDirectory: selectedReferenceURL?.deletingLastPathComponent()
+                            ?? selectedProofreadURL?.deletingLastPathComponent()
+                            ?? openDocumentURL?.deletingLastPathComponent()
+                            ?? viewModel.imagesDirectoryURL
+                    ) {
+                        selectedReferenceURL = url
                         autoFilledReferenceFromHistory = false
                         inlineErrorMessage = nil
+                        refreshDefaultCustomNames()
                     }
-                } label: {
-                    Label(t("enter_proofread.import_project"), systemImage: "doc.badge.gearshape")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
 
-                if selectedProofreadIsProject {
-                    Text(t("enter_proofread.v2_detected"))
-                        .font(.caption2)
-                        .foregroundStyle(Color.accentColor)
-                } else {
-                    Text(t("enter_proofread.v2_support_hint"))
-                        .font(.caption2)
-                        .foregroundStyle(Color.secondary)
-                }
-                Spacer()
-            }
-            .padding(.leading, 34)
-
-            if isSameFileSelected {
-                Label(t("enter_proofread.error_same_file"), systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(Color.red)
-            } else if let message = inlineErrorMessage, !message.isEmpty {
-                Label(message, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(Color.red)
-            } else if selectedReferenceURL != nil && selectedProofreadURL == nil {
-                Text(t("enter_proofread.need_proofread_hint"))
-                    .font(.caption)
-                    .foregroundStyle(Color.secondary)
-            } else if selectedReferenceURL == nil && selectedProofreadURL != nil && !proofreadIsProject {
-                Text(t("enter_proofread.need_ref_hint"))
-                    .font(.caption)
-                    .foregroundStyle(Color.secondary)
-            }
-
-            if canCreateCopy {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text(t("enter_proofread.new_naming_title"))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.secondary)
-                        Spacer()
-                        if viewModel.settingsStore.useExportNameTemplate {
-                            Button(t("enter_proofread.apply_template")) {
-                                applyExportTemplateToCustomName()
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
+                fileSelectionCard(
+                    roleTitle: t("enter_proofread.role.proofread"),
+                    roleBadge: t("enter_proofread.proof_badge"),
+                    badgeColor: DS.Colors.proofread,
+                    icon: "doc.text.magnifyingglass",
+                    placeholder: t("enter_proofread.proof_placeholder"),
+                    selectedURL: selectedProofreadURL,
+                    helperText: nil
+                ) {
+                    if let url = pickTranslationOrProofreadFile(
+                        title: t("enter_proofread.proof_placeholder"),
+                        initialDirectory: selectedProofreadURL?.deletingLastPathComponent()
+                            ?? selectedReferenceURL?.deletingLastPathComponent()
+                            ?? openDocumentURL?.deletingLastPathComponent()
+                            ?? viewModel.imagesDirectoryURL
+                    ) {
+                        selectedProofreadURL = url
+                        selectedProofreadIsProject = isProofreadProjectFile(path: url.path)
+                        inlineErrorMessage = nil
+                        if selectedReferenceURL == nil,
+                           let savedRef = ReviewProgressStore.peekSavedReferenceURL(for: url) {
+                            selectedReferenceURL = savedRef
+                            autoFilledReferenceFromHistory = true
                         }
                     }
-
-                    HStack(spacing: 8) {
-                        Text(t("enter_proofread.proof_lp_label"))
-                            .font(.caption)
-                            .foregroundStyle(Color.secondary)
-                            .frame(width: 96, alignment: .trailing)
-                        TextField(t("enter_proofread.proof_lp_placeholder"), text: $customProofreadStem)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.caption)
-                        Text(".txt")
-                            .font(.caption.monospaced())
-                            .foregroundStyle(Color.secondary)
-                    }
-
-                    Toggle(t("enter_proofread.independent_project_toggle"), isOn: $useIndependentProjectName)
-                        .font(.caption)
-                        .padding(.leading, 104)
-
-                    if useIndependentProjectName {
-                        HStack(spacing: 8) {
-                            Text(t("enter_proofread.project_label"))
-                                .font(.caption)
-                                .foregroundStyle(Color.secondary)
-                                .frame(width: 96, alignment: .trailing)
-                            TextField(t("enter_proofread.project_placeholder"), text: $customProjectStem)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.caption)
-                            Text(".proofread.json")
-                                .font(.caption.monospaced())
-                                .foregroundStyle(Color.secondary)
-                        }
-                    }
-
-                    HStack {
-                        Button {
-                            createProofreadCopy()
-                        } label: {
-                            Label(t("enter_proofread.create_and_start"), systemImage: "doc.badge.plus")
-                        }
-                        .buttonStyle(.borderedProminent)
-                        Spacer()
-                    }
-                    .padding(.top, 2)
                 }
-                .padding(12)
-                .background(
-                    RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous)
-                        .fill(palette.cardBackground)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous)
-                        .strokeBorder(palette.hairline, lineWidth: 0.8)
-                )
-            }
 
-            Divider()
-
-            HStack {
-                Button(t("common.cancel")) {
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-
-                Spacer()
-
-                if canUpgradeLegacyPairToV2 {
-                    Button(t("proofread.upgrade.short")) {
-                        upgradeLegacyPairToV2()
+                HStack(spacing: DS.Spacing.sm) {
+                    Button {
+                        if let url = pickProofreadProjectFile() {
+                            selectedProofreadURL = url
+                            selectedProofreadIsProject = true
+                            autoFilledReferenceFromHistory = false
+                            inlineErrorMessage = nil
+                        }
+                    } label: {
+                        Label(t("enter_proofread.import_project"), systemImage: "doc.badge.gearshape")
                     }
                     .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    if selectedProofreadIsProject {
+                        Text(t("enter_proofread.v2_detected"))
+                            .font(DS.Typography.caption)
+                            .foregroundStyle(DS.Colors.accent)
+                    } else {
+                        Text(t("enter_proofread.v2_support_hint"))
+                            .font(DS.Typography.caption)
+                            .foregroundStyle(DS.Colors.textSecondary)
+                    }
+                    Spacer()
+                }
+                .padding(.leading, 34)
+
+                if isSameFileSelected {
+                    Label(t("enter_proofread.error_same_file"), systemImage: "exclamationmark.triangle.fill")
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Colors.destructive)
+                } else if let message = inlineErrorMessage, !message.isEmpty {
+                    Label(message, systemImage: "exclamationmark.triangle.fill")
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Colors.destructive)
+                } else if selectedReferenceURL != nil && selectedProofreadURL == nil {
+                    Text(t("enter_proofread.need_proofread_hint"))
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Colors.textSecondary)
+                } else if selectedReferenceURL == nil && selectedProofreadURL != nil && !proofreadIsProject {
+                    Text(t("enter_proofread.need_ref_hint"))
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Colors.textSecondary)
                 }
 
-                Button(t("enter_proofread.start")) {
-                    confirmSelection()
+                if canCreateCopy {
+                    VStack(alignment: .leading, spacing: DS.Spacing.sm + 2) {
+                        HStack {
+                            Text(t("enter_proofread.new_naming_title"))
+                                .font(DS.Typography.captionMedium)
+                                .foregroundStyle(DS.Colors.textSecondary)
+                            Spacer()
+                            if viewModel.settingsStore.useExportNameTemplate {
+                                Button(t("enter_proofread.apply_template")) {
+                                    applyExportTemplateToCustomName()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+                        }
+
+                        HStack(spacing: DS.Spacing.sm) {
+                            Text(t("enter_proofread.proof_lp_label"))
+                                .font(DS.Typography.caption)
+                                .foregroundStyle(DS.Colors.textSecondary)
+                                .frame(width: 96, alignment: .trailing)
+                            TextField(t("enter_proofread.proof_lp_placeholder"), text: $customProofreadStem)
+                                .textFieldStyle(.roundedBorder)
+                                .font(DS.Typography.caption)
+                            Text(".txt")
+                                .font(DS.Typography.codeCaption)
+                                .foregroundStyle(DS.Colors.textSecondary)
+                        }
+
+                        Toggle(t("enter_proofread.independent_project_toggle"), isOn: $useIndependentProjectName)
+                            .font(DS.Typography.caption)
+                            .padding(.leading, 104)
+
+                        if useIndependentProjectName {
+                            HStack(spacing: DS.Spacing.sm) {
+                                Text(t("enter_proofread.project_label"))
+                                    .font(DS.Typography.caption)
+                                    .foregroundStyle(DS.Colors.textSecondary)
+                                    .frame(width: 96, alignment: .trailing)
+                                TextField(t("enter_proofread.project_placeholder"), text: $customProjectStem)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(DS.Typography.caption)
+                                Text(".proofread.json")
+                                    .font(DS.Typography.codeCaption)
+                                    .foregroundStyle(DS.Colors.textSecondary)
+                            }
+                        }
+
+                        HStack {
+                            Button {
+                                createProofreadCopy()
+                            } label: {
+                                Label(t("enter_proofread.create_and_start"), systemImage: "doc.badge.plus")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            Spacer()
+                        }
+                        .padding(.top, DS.Spacing.xxs)
+                    }
+                    .padding(DS.Spacing.md)
+                    .background(
+                        RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
+                            .fill(ds.elevatedBackground)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
+                            .strokeBorder(ds.subtleSeparator, lineWidth: 0.75)
+                    )
                 }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(!canConfirm)
             }
+        } footer: {
+            Button(t("common.cancel")) {
+                dismiss()
+            }
+            .keyboardShortcut(.cancelAction)
+
+            Spacer()
+
+            if canUpgradeLegacyPairToV2 {
+                Button(t("proofread.upgrade.short")) {
+                    upgradeLegacyPairToV2()
+                }
+                .buttonStyle(.bordered)
+            }
+
+            Button(t("enter_proofread.start")) {
+                confirmSelection()
+            }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
+            .disabled(!canConfirm)
         }
-        .padding(20)
-        .frame(width: 560)
-        .background(palette.panelBackground)
         .onAppear {
             prepareInitialState()
         }
@@ -639,16 +625,16 @@ struct EnterProofreadSheet: View {
                     .padding(.leading, 34)
             }
         }
-        .padding(12)
+        .padding(DS.Spacing.md)
         .background(
-            RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous)
-                .fill(palette.cardBackground)
+            RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
+                .fill(ds.elevatedBackground)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
                 .strokeBorder(
-                    selectedURL != nil ? badgeColor.opacity(0.45) : palette.hairline,
-                    lineWidth: selectedURL != nil ? 1.1 : 0.8
+                    selectedURL != nil ? badgeColor.opacity(0.45) : ds.subtleSeparator,
+                    lineWidth: selectedURL != nil ? 1.1 : 0.75
                 )
         )
     }

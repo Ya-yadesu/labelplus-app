@@ -252,8 +252,7 @@ private struct WorkspaceSheetsHostModifier: ViewModifier {
             .sheet(item: $sheetRouter.activeImageConflict) { conflict in
                 ImageConflictResolutionSheet(
                     conflict: conflict,
-                    remainingCount: viewModel.pendingImageConflictCount,
-                    uiTheme: viewModel.settingsStore.uiTheme
+                    remainingCount: viewModel.pendingImageConflictCount
                 ) { choice in
                     viewModel.resolveActiveImageConflict(choice)
                 }
@@ -435,41 +434,6 @@ private struct WindowCloseGuard: NSViewRepresentable {
                 return original
             }
             return super.forwardingTarget(for: aSelector)
-        }
-    }
-}
-
-/// Attaches a native AppKit `NSSplitView.autosaveName` to the nearest enclosing `NSSplitView`
-/// so horizontal and vertical divider ratios persist cleanly across launches.
-struct SplitViewAutosaveAnchor: NSViewRepresentable {
-    let autosaveName: String
-
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async {
-            attach(from: view)
-        }
-        return view
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        DispatchQueue.main.async {
-            attach(from: nsView)
-        }
-    }
-
-    @MainActor
-    private func attach(from view: NSView) {
-        var cursor: NSView? = view.superview
-        while let current = cursor {
-            if let splitView = current as? NSSplitView {
-                let targetName = NSSplitView.AutosaveName(autosaveName)
-                if splitView.autosaveName != targetName {
-                    splitView.autosaveName = targetName
-                }
-                return
-            }
-            cursor = current.superview
         }
     }
 }

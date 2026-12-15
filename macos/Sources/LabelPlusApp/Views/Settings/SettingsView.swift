@@ -1,59 +1,110 @@
 import AppKit
 import SwiftUI
 
+enum SettingsSectionID: String, CaseIterable, Identifiable {
+    case general
+    case group
+    case labelAppearance
+    case ligature
+    case quickInput
+    case shortcut
+    case export
+    case mode
+    case tool
+
+    var id: String { rawValue }
+
+    var systemImage: String {
+        switch self {
+        case .general: return "gearshape"
+        case .group: return "paintpalette"
+        case .labelAppearance: return "mappin.and.ellipse"
+        case .ligature: return "character.textbox"
+        case .quickInput: return "text.append"
+        case .shortcut: return "keyboard"
+        case .export: return "square.and.arrow.up"
+        case .mode: return "slider.horizontal.below.rectangle"
+        case .tool: return "wrench.and.screwdriver"
+        }
+    }
+
+    @MainActor
+    func title(using store: AppSettingsStore) -> String {
+        switch self {
+        case .general: return store.t("tab.general")
+        case .group: return store.t("tab.group")
+        case .labelAppearance: return store.t("tab.label")
+        case .ligature: return store.t("tab.ligature")
+        case .quickInput: return store.t("tab.quick_input")
+        case .shortcut: return store.t("tab.shortcut")
+        case .export: return store.t("tab.export")
+        case .mode: return store.t("tab.mode")
+        case .tool: return store.t("tab.tool")
+        }
+    }
+}
+
+/// Modern macOS System-Settings-style preferences window with native `.sidebar` navigation
+/// replacing the crowded legacy 9-tab horizontal bar (§6.4).
 struct SettingsView: View {
     @ObservedObject var settingsStore: AppSettingsStore
     @ObservedObject var viewModel: WorkspaceViewModel
     var onSettingsWindowAttached: (@MainActor (NSWindow) -> Void)? = nil
 
+    @Environment(\.dsAppearance) private var ds
+    @State private var selectedSection: SettingsSectionID = .general
+    @State private var hoveredSection: SettingsSectionID?
+
     var body: some View {
-        TabView {
-            GeneralSettingsTab(settingsStore: settingsStore, viewModel: viewModel)
-                .tabItem {
-                    Label(settingsStore.t("tab.general"), systemImage: "gearshape")
+        HStack(spacing: 0) {
+            // Left native .sidebar navigation rail
+            ScrollView {
+                VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                    ForEach(SettingsSectionID.allCases) { section in
+                        sidebarRow(for: section)
+                    }
                 }
+                .padding(.horizontal, DS.Spacing.sm)
+                .padding(.vertical, DS.Spacing.md)
+            }
+            .frame(width: 186)
+            .background {
+                if ds.reduceTransparency {
+                    ds.panelBackground
+                } else {
+                    SidebarMaterialBackground(reduceTransparency: ds.reduceTransparency)
+                }
+            }
 
-            GroupSettingsTab(settingsStore: settingsStore, viewModel: viewModel)
-                .tabItem {
-                    Label(settingsStore.t("tab.group"), systemImage: "paintpalette")
-                }
+            DSSeparator(.vertical, weight: .panel)
 
-            LigatureSettingsTab(settingsStore: settingsStore)
-                .tabItem {
-                    Label(settingsStore.t("tab.ligature"), systemImage: "character.textbox")
+            // Right detail pane
+            Group {
+                switch selectedSection {
+                case .general:
+                    GeneralSettingsTab(settingsStore: settingsStore, viewModel: viewModel)
+                case .group:
+                    GroupSettingsTab(settingsStore: settingsStore, viewModel: viewModel)
+                case .labelAppearance:
+                    LabelAppearanceSettingsTab(settingsStore: settingsStore)
+                case .ligature:
+                    LigatureSettingsTab(settingsStore: settingsStore)
+                case .quickInput:
+                    QuickInputSettingsTab(settingsStore: settingsStore)
+                case .shortcut:
+                    ShortcutSettingsTab(settingsStore: settingsStore)
+                case .export:
+                    ExportSettingsTab(settingsStore: settingsStore, viewModel: viewModel)
+                case .mode:
+                    ModeSettingsTab(settingsStore: settingsStore)
+                case .tool:
+                    ToolSettingsTab(settingsStore: settingsStore)
                 }
-
-            QuickInputSettingsTab(settingsStore: settingsStore)
-                .tabItem {
-                    Label(settingsStore.t("tab.quick_input"), systemImage: "text.append")
-                }
-
-            ShortcutSettingsTab(settingsStore: settingsStore)
-                .tabItem {
-                    Label(settingsStore.t("tab.shortcut"), systemImage: "keyboard")
-                }
-
-            ExportSettingsTab(settingsStore: settingsStore, viewModel: viewModel)
-                .tabItem {
-                    Label(settingsStore.t("tab.export"), systemImage: "square.and.arrow.up")
-                }
-
-            ModeSettingsTab(settingsStore: settingsStore)
-                .tabItem {
-                    Label(settingsStore.t("tab.mode"), systemImage: "slider.horizontal.below.rectangle")
-                }
-
-            LabelAppearanceSettingsTab(settingsStore: settingsStore)
-                .tabItem {
-                    Label(settingsStore.t("tab.label"), systemImage: "mappin.and.ellipse")
-                }
-
-            ToolSettingsTab(settingsStore: settingsStore)
-                .tabItem {
-                    Label(settingsStore.t("tab.tool"), systemImage: "wrench.and.screwdriver")
-                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ds.panelBackground)
         }
-        .frame(width: 700, height: 500)
+        .frame(minWidth: 760, idealWidth: 800, minHeight: 520, idealHeight: 560)
         .background(
             SettingsWindowAttachmentAnchor { window in
                 onSettingsWindowAttached?(window)
@@ -61,6 +112,46 @@ struct SettingsView: View {
         )
         .onDisappear {
             settingsStore.flushPendingPersistence()
+        }
+    }
+
+    private func sidebarRow(for section: SettingsSectionID) -> some View {
+        let isSelected = selectedSection == section
+        let isHovered = hoveredSection == section
+
+        return Button {
+            selectedSection = section
+        } label: {
+            HStack(spacing: DS.Spacing.sm) {
+                Image(systemName: section.systemImage)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(isSelected ? DS.Colors.accent : DS.Colors.textSecondary)
+                    .frame(width: 18, alignment: .center)
+
+                Text(section.title(using: settingsStore))
+                    .font(isSelected ? DS.Typography.bodyMedium : DS.Typography.body)
+                    .foregroundStyle(DS.Colors.textPrimary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, DS.Spacing.sm + 2)
+            .padding(.vertical, DS.Spacing.xs + 2)
+            .background(
+                RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                    .fill(isSelected ? ds.selectionFill : (isHovered ? ds.hoverFill : Color.clear))
+            )
+            .overlay {
+                if isSelected, let border = ds.selectionBorder {
+                    RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                        .strokeBorder(border, lineWidth: 1)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            hoveredSection = hovering ? section : (hoveredSection == section ? nil : hoveredSection)
         }
     }
 }
@@ -86,6 +177,3 @@ private struct SettingsWindowAttachmentAnchor: NSViewRepresentable {
         }
     }
 }
-
-// MARK: - 1. General Tab
-

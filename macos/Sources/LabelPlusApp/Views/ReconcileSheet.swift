@@ -9,13 +9,9 @@ struct ReconcileSheet: View {
     let report: ReconcileReport
     @ObservedObject var viewModel: WorkspaceViewModel
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dsAppearance) private var ds
 
     @State private var selectedIDs: Set<UInt32> = []
-
-    private var palette: ThemePalette {
-        viewModel.settingsStore.uiTheme.palette(for: colorScheme)
-    }
 
     private func t(_ key: String) -> String {
         viewModel.settingsStore.t(key)
@@ -58,9 +54,9 @@ struct ReconcileSheet: View {
                 manualReviewBody
             }
         }
-        .padding(20)
-        .frame(width: 680, height: sheetHeight)
-        .background(palette.panelBackground)
+        .padding(DS.Spacing.xl)
+        .frame(width: DS.Metrics.SheetWidth.wide, height: sheetHeight)
+        .background(ds.panelBackground)
         .onAppear {
             // Default to selecting clear non-ambiguous in-place edits; leave ambiguous & add/delete unchecked for explicit confirmation.
             selectedIDs = Set(
@@ -74,44 +70,46 @@ struct ReconcileSheet: View {
     // MARK: - Stale Companion LP Body (R2)
 
     private var staleCompanionLPBody: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            ThemeSheetHeader(
-                icon: "exclamationmark.shield.fill",
-                tint: .orange,
-                title: t("reconcile.stale.title"),
-                subtitle: f("reconcile.stale.subtitle", externalFileName)
-            )
-
-            palette.horizontalHairline
-
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "info.circle.fill")
-                    .font(.callout)
-                    .foregroundStyle(Color.orange)
-                    .padding(.top, 1)
-                Text(report.staleReason ?? t("reconcile.stale.default_reason"))
-                    .font(.callout)
-                    .foregroundStyle(Color.primary)
+        VStack(alignment: .leading, spacing: DS.Spacing.md) {
+            VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+                Text(t("reconcile.stale.title"))
+                    .font(DS.Typography.sheetTitle)
+                Text(f("reconcile.stale.subtitle", externalFileName))
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(12)
+
+            DSSeparator(.horizontal, weight: .subtle)
+
+            HStack(alignment: .top, spacing: DS.Spacing.sm + 2) {
+                Image(systemName: "info.circle.fill")
+                    .font(DS.Typography.callout)
+                    .foregroundStyle(DS.Colors.warning)
+                    .padding(.top, 1)
+                Text(report.staleReason ?? t("reconcile.stale.default_reason"))
+                    .font(DS.Typography.callout)
+                    .foregroundStyle(DS.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(DS.Spacing.md)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: palette.rowCornerRadius, style: .continuous)
-                    .fill(palette.cardBackground)
+                RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                    .fill(ds.elevatedBackground)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: palette.rowCornerRadius, style: .continuous)
-                    .strokeBorder(Color.orange.opacity(0.35), lineWidth: 0.9)
+                RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                    .strokeBorder(DS.Colors.warning.opacity(0.35), lineWidth: 0.75)
             )
 
             Text(t("reconcile.stale.hint"))
-                .font(.caption)
-                .foregroundStyle(Color.secondary)
+                .font(DS.Typography.caption)
+                .foregroundStyle(DS.Colors.textSecondary)
 
             Spacer(minLength: 0)
 
-            palette.horizontalHairline
+            DSSeparator(.horizontal, weight: .subtle)
 
             HStack(spacing: 10) {
                 Button(t("reconcile.stale.inspect")) {
@@ -140,48 +138,50 @@ struct ReconcileSheet: View {
     // MARK: - Structural Conflict Body
 
     private var structuralConflictBody: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            ThemeSheetHeader(
-                icon: "exclamationmark.triangle.fill",
-                tint: .orange,
-                title: t("reconcile.struct.title"),
-                subtitle: f("reconcile.struct.subtitle", externalFileName)
-            )
+        VStack(alignment: .leading, spacing: DS.Spacing.md) {
+            VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+                Text(t("reconcile.struct.title"))
+                    .font(DS.Typography.sheetTitle)
+                Text(f("reconcile.struct.subtitle", externalFileName))
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
-            palette.horizontalHairline
+            DSSeparator(.horizontal, weight: .subtle)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: DS.Spacing.sm) {
                     ForEach(Array(report.structuralReasons.enumerated()), id: \.offset) { _, reason in
-                        HStack(alignment: .top, spacing: 8) {
+                        HStack(alignment: .top, spacing: DS.Spacing.sm) {
                             Image(systemName: "xmark.octagon.fill")
-                                .font(.caption)
-                                .foregroundStyle(Color.orange)
+                                .font(DS.Typography.caption)
+                                .foregroundStyle(DS.Colors.warning)
                                 .padding(.top, 2)
                             Text(reason)
-                                .font(.callout)
-                                .foregroundStyle(Color.primary)
+                                .font(DS.Typography.callout)
+                                .foregroundStyle(DS.Colors.textPrimary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        .padding(10)
+                        .padding(DS.Spacing.sm + 2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
-                            RoundedRectangle(cornerRadius: palette.rowCornerRadius, style: .continuous)
-                                .fill(palette.cardBackground)
+                            RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                                .fill(ds.elevatedBackground)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: palette.rowCornerRadius, style: .continuous)
-                                .strokeBorder(Color.orange.opacity(0.3), lineWidth: 0.8)
+                            RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                                .strokeBorder(DS.Colors.warning.opacity(0.30), lineWidth: 0.75)
                         )
                     }
                 }
             }
 
             Text(t("reconcile.struct.hint"))
-                .font(.caption)
-                .foregroundStyle(Color.secondary)
+                .font(DS.Typography.caption)
+                .foregroundStyle(DS.Colors.textSecondary)
 
-            palette.horizontalHairline
+            DSSeparator(.horizontal, weight: .subtle)
 
             HStack {
                 Button(t("reconcile.struct.open_plain")) {
@@ -205,15 +205,17 @@ struct ReconcileSheet: View {
     // MARK: - Manual Tag-Level Review Body
 
     private var manualReviewBody: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ThemeSheetHeader(
-                icon: "arrow.triangle.2.circlepath.doc.on.clipboard",
-                tint: .accentColor,
-                title: f("reconcile.review.title", report.changes.count),
-                subtitle: f("reconcile.review.subtitle", externalFileName)
-            )
+        VStack(alignment: .leading, spacing: DS.Spacing.md) {
+            VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+                Text(f("reconcile.review.title", report.changes.count))
+                    .font(DS.Typography.sheetTitle)
+                Text(f("reconcile.review.subtitle", externalFileName))
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
-            palette.horizontalHairline
+            DSSeparator(.horizontal, weight: .subtle)
 
             // Summary & quick selection bar
             HStack(spacing: 10) {
@@ -264,7 +266,7 @@ struct ReconcileSheet: View {
                 .padding(.vertical, 2)
             }
 
-            palette.horizontalHairline
+            DSSeparator(.horizontal, weight: .subtle)
 
             HStack {
                 Button(t("reconcile.review.ignore_all")) {
@@ -381,16 +383,16 @@ struct ReconcileSheet: View {
                 }
             }
         }
-        .padding(10)
+        .padding(DS.Spacing.sm + 2)
         .background(
-            RoundedRectangle(cornerRadius: palette.rowCornerRadius, style: .continuous)
-                .fill(isSelected ? palette.rowSelectedFill.opacity(0.6) : palette.cardBackground)
+            RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                .fill(isSelected ? ds.selectionFill : ds.elevatedBackground)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: palette.rowCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
                 .strokeBorder(
-                    item.ambiguous ? Color.orange.opacity(0.45) : (isSelected ? palette.rowSelectedStroke : palette.hairline),
-                    lineWidth: 0.8
+                    item.ambiguous ? DS.Colors.warning.opacity(0.45) : ds.subtleSeparator,
+                    lineWidth: 0.75
                 )
         )
     }

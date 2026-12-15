@@ -28,7 +28,7 @@ struct MultiTranslationMergeSheet: View {
     let initialFiles: [URL]
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dsAppearance) private var ds
 
     @State private var imagesDirectory: URL?
     @State private var sources: [LoadedTranslationSource] = []
@@ -37,10 +37,6 @@ struct MultiTranslationMergeSheet: View {
     @State private var includeExtraNonDiskPages: Bool = false
     @State private var filter: SlotFilter = .all
     @State private var inlineError: String?
-
-    private var palette: ThemePalette {
-        viewModel.settingsStore.uiTheme.palette(for: colorScheme)
-    }
 
     private func t(_ key: String) -> String {
         viewModel.settingsStore.t(key)
@@ -76,33 +72,35 @@ struct MultiTranslationMergeSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            ThemeSheetHeader(
-                icon: "doc.on.doc.fill",
-                tint: .accentColor,
-                title: t("merge.title"),
-                subtitle: t("merge.subtitle")
-            )
+        VStack(alignment: .leading, spacing: DS.Spacing.md) {
+            VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+                Text(t("merge.title"))
+                    .font(DS.Typography.sheetTitle)
+                Text(t("merge.subtitle"))
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
-            palette.horizontalHairline
+            DSSeparator(.horizontal, weight: .subtle)
 
             // Step 1: Project image directory picker
-            HStack(spacing: 10) {
+            HStack(spacing: DS.Spacing.sm + 2) {
                 Image(systemName: "folder.fill")
-                    .foregroundStyle(Color.accentColor)
-                VStack(alignment: .leading, spacing: 2) {
+                    .foregroundStyle(DS.Colors.accent)
+                VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                     Text(t("merge.step1.title"))
-                        .font(.caption.weight(.semibold))
+                        .font(DS.Typography.captionMedium)
                     if let dir = imagesDirectory {
                         Text(dir.path)
-                            .font(.caption2)
-                            .foregroundStyle(Color.secondary)
+                            .font(DS.Typography.caption)
+                            .foregroundStyle(DS.Colors.textSecondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     } else {
                         Text(t("merge.step1.unselected"))
-                            .font(.caption2)
-                            .foregroundStyle(Color.orange)
+                            .font(DS.Typography.caption)
+                            .foregroundStyle(DS.Colors.warning)
                     }
                 }
                 Spacer()
@@ -112,14 +110,14 @@ struct MultiTranslationMergeSheet: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
             }
-            .padding(10)
+            .padding(DS.Spacing.sm + 2)
             .background(
-                RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous)
-                    .fill(palette.cardBackground)
+                RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
+                    .fill(ds.elevatedBackground)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous)
-                    .strokeBorder(palette.hairline, lineWidth: 0.8)
+                RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
+                    .strokeBorder(ds.subtleSeparator, lineWidth: 0.75)
             )
 
             // Step 2: Loaded translation source files
@@ -165,29 +163,25 @@ struct MultiTranslationMergeSheet: View {
                                     }
                                     .buttonStyle(.plain)
                                 }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
+                                .padding(.horizontal, DS.Spacing.sm)
+                                .padding(.vertical, DS.Spacing.xs)
                                 .background(
                                     Capsule()
-                                        .fill(palette.controlTrayFill)
-                                )
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(palette.controlTrayStroke, lineWidth: 0.75)
+                                        .fill(ds.controlSubtleFill)
                                 )
                             }
                         }
                     }
                 }
             }
-            .padding(10)
+            .padding(DS.Spacing.sm + 2)
             .background(
-                RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous)
-                    .fill(palette.cardBackground)
+                RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
+                    .fill(ds.elevatedBackground)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous)
-                    .strokeBorder(palette.hairline, lineWidth: 0.8)
+                RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
+                    .strokeBorder(ds.subtleSeparator, lineWidth: 0.75)
             )
 
             if let inlineError, !inlineError.isEmpty {
@@ -266,7 +260,7 @@ struct MultiTranslationMergeSheet: View {
             Toggle(t("merge.keep_unmatched_toggle"), isOn: $includeUnmatchedDiskImages)
                 .font(.caption)
 
-            palette.horizontalHairline
+            DSSeparator(.horizontal, weight: .subtle)
 
             HStack {
                 Button(t("common.cancel")) {
@@ -290,9 +284,9 @@ struct MultiTranslationMergeSheet: View {
                 .disabled(!canMerge)
             }
         }
-        .padding(20)
+        .padding(DS.Spacing.xl)
         .frame(width: 740, height: 600)
-        .background(palette.panelBackground)
+        .background(ds.panelBackground)
         .onAppear {
             initializeFromInputs()
         }
@@ -370,16 +364,16 @@ struct MultiTranslationMergeSheet: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, DS.Spacing.sm + 2)
+        .padding(.vertical, DS.Spacing.xs + 2)
         .background(
-            RoundedRectangle(cornerRadius: palette.rowCornerRadius, style: .continuous)
-                .fill(palette.cardBackground)
+            RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                .fill(ds.elevatedBackground)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: palette.rowCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
                 .strokeBorder(
-                    slot.hasConflict ? Color.orange.opacity(0.45) : palette.hairline,
+                    slot.hasConflict ? DS.Colors.warning.opacity(0.45) : ds.subtleSeparator,
                     lineWidth: 0.75
                 )
         )

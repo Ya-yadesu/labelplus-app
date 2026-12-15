@@ -140,10 +140,20 @@ final class LocalizationAndContractTests: XCTestCase {
         for theme in AppUITheme.allCases {
             XCTAssertFalse(theme.localizedName(for: .english).hasPrefix("theme."))
             XCTAssertFalse(theme.localizedSubtitle(for: .english).hasPrefix("theme."))
-            let lightPalette = theme.palette(for: .light)
-            let darkPalette = theme.palette(for: .dark)
-            XCTAssertFalse(lightPalette.isDark)
-            XCTAssertTrue(darkPalette.isDark)
+        }
+        for stage in DSCanvasStageStyle.allCases {
+            XCTAssertFalse(stage.localizedName(for: .english).hasPrefix("ds."))
+            XCTAssertFalse(stage.localizedSubtitle(for: .english).hasPrefix("ds."))
+            let lightDS = DSAppearance(colorScheme: .light, stageStyle: stage)
+            let darkDS = DSAppearance(colorScheme: .dark, stageStyle: stage)
+            XCTAssertFalse(lightDS.isDark)
+            XCTAssertTrue(darkDS.isDark)
+        }
+        for pref in DSAppAppearancePreference.allCases {
+            XCTAssertFalse(pref.localizedName(for: .english).hasPrefix("ds."))
+        }
+        for density in DSListDensity.allCases {
+            XCTAssertFalse(density.localizedName(for: .english).hasPrefix("ds."))
         }
     }
 
