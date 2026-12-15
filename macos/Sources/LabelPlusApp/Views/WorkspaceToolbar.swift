@@ -2,8 +2,10 @@ import AppKit
 import LabelPlusEngine
 import SwiftUI
 
-/// Native macOS Unified Toolbar hosting all workspace-level mode, proofread, view, search,
-/// and panel visibility controls—eliminating the legacy per-column JavaFX control bars.
+/// Native macOS Unified Toolbar with all global actions right-aligned:
+/// - Leading (system): traffic lights + clean document filename & concise subtitle
+/// - Center: spacious breathing room (WorkMode moved to canvas top-right HUD; ViewMode moved to right panel)
+/// - Trailing (flush right): Proofread controls (+ targets & filter when active), Search, Right Panel toggle
 struct WorkspaceToolbarContent: ToolbarContent {
     @ObservedObject var viewModel: WorkspaceViewModel
     @ObservedObject var layoutState: WorkspaceLayoutState
@@ -14,73 +16,30 @@ struct WorkspaceToolbarContent: ToolbarContent {
     }
 
     var body: some ToolbarContent {
-        // Global work mode switch: Label vs Input (native macOS Segmented Control)
-        ToolbarItem(placement: .principal) {
-            Picker(
-                "",
-                selection: Binding(
-                    get: { viewModel.workMode },
-                    set: { newMode in
-                        if viewModel.workMode != newMode {
-                            viewModel.toggleWorkMode()
-                        }
-                    }
-                )
-            ) {
-                Label(
-                    WorkMode.label.localizedName(for: settingsStore.appLanguage),
-                    systemImage: "mappin.circle"
-                )
-                .tag(WorkMode.label)
-
-                Label(
-                    WorkMode.input.localizedName(for: settingsStore.appLanguage),
-                    systemImage: "keyboard"
-                )
-                .tag(WorkMode.input)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .help(
-                settingsStore.f(
-                    "panel.toggle_work_mode_help",
-                    settingsStore.binding(for: .modeToggle).displayString
-                )
-            )
+        // Flexible space pushes all workspace controls flush to the right edge of the titlebar.
+        ToolbarItem(placement: .automatic) {
+            Spacer()
         }
 
-        // Trailing workspace controls: Proofread, Filter, ViewMode, Search, Right Panel toggle
         ToolbarItemGroup(placement: .primaryAction) {
-            proofreadToolbarControls
+            if viewModel.reviewMode.isInProofreadSession && viewModel.isProofreadSession {
+                Button {
+                    isShowingProofreadTargetsPopover.toggle()
+                } label: {
+                    Image(systemName: "doc.badge.gearshape")
+                        .foregroundStyle(DS.Colors.proofread)
+                }
+                .help(settingsStore.t("toolbar.targets.help"))
+                .popover(isPresented: $isShowingProofreadTargetsPopover, arrowEdge: .bottom) {
+                    ProofreadTargetsPopoverView(viewModel: viewModel)
+                }
+            }
+
+            proofreadToolbarControl
 
             if viewModel.reviewMode == .proofreadDual {
                 proofreadFilterMenu
             }
-
-            // Index / Group view mode segmented toggle
-            Picker(
-                "",
-                selection: Binding(
-                    get: { viewModel.viewMode },
-                    set: { newMode in
-                        if viewModel.viewMode != newMode {
-                            viewModel.toggleViewMode()
-                        }
-                    }
-                )
-            ) {
-                Image(systemName: "list.number")
-                    .help(ViewMode.index.localizedName(for: settingsStore.appLanguage))
-                    .tag(ViewMode.index)
-
-                Image(systemName: "folder")
-                    .help(ViewMode.group.localizedName(for: settingsStore.appLanguage))
-                    .tag(ViewMode.group)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 64)
-            .help(settingsStore.t("panel.toggle_view_mode_help"))
 
             Button {
                 if viewModel.searchState.isShowing {
@@ -105,7 +64,7 @@ struct WorkspaceToolbarContent: ToolbarContent {
     }
 
     @ViewBuilder
-    private var proofreadToolbarControls: some View {
+    private var proofreadToolbarControl: some View {
         switch viewModel.reviewMode {
         case .translation:
             Button {
@@ -117,21 +76,6 @@ struct WorkspaceToolbarContent: ToolbarContent {
 
         case .proofreadDual, .proofreadSingleHidden:
             let isDual = viewModel.reviewMode == .proofreadDual
-
-            // Inspectable dual output targets popover (§2.4)
-            if viewModel.isProofreadSession {
-                Button {
-                    isShowingProofreadTargetsPopover.toggle()
-                } label: {
-                    Image(systemName: "doc.badge.gearshape")
-                        .foregroundStyle(DS.Colors.proofread)
-                }
-                .help(settingsStore.t("toolbar.targets.help"))
-                .popover(isPresented: $isShowingProofreadTargetsPopover, arrowEdge: .bottom) {
-                    ProofreadTargetsPopoverView(viewModel: viewModel)
-                }
-            }
-
             Menu {
                 if isDual {
                     Button(settingsStore.t("menu.review.hide_ref")) {

@@ -226,48 +226,16 @@ extension LabelTreePanelView {
     }
 
     private func selectedLabelCategoryMenu(label: LabelSnapshot) -> some View {
-        let hex = categoryHexString(forIndex: label.categoryIndex)
-        let resolved = ds.categoryStyle(hex: hex, isSelected: false)
-        let name = viewModel.categoryName(forIndex: label.categoryIndex)
-
-        return Menu {
-            ForEach(viewModel.snapshot.categories, id: \.index) { cat in
-                Button {
-                    viewModel.updateSelectedCategory(cat.index)
-                } label: {
-                    if cat.index == label.categoryIndex {
-                        Label(cat.name, systemImage: "checkmark")
-                    } else {
-                        Text(cat.name)
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: DS.Spacing.xs) {
-                Circle()
-                    .fill(resolved.dotColor)
-                    .frame(width: 7, height: 7)
-                Text(name)
-                    .font(DS.Typography.micro)
-                    .foregroundStyle(resolved.foreground)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(resolved.foreground.opacity(0.75))
-            }
-            .padding(.horizontal, DS.Metrics.badgeHorizontalInset + 1)
-            .padding(.vertical, DS.Metrics.badgeVerticalInset + 0.5)
-            .background(Capsule().fill(resolved.background))
-            .overlay {
-                if let border = resolved.border {
-                    Capsule().strokeBorder(border, lineWidth: 0.75)
-                }
-            }
+        EditorCategoryPickerPill(
+            selectedCategoryIndex: label.categoryIndex,
+            categoryName: viewModel.categoryName(forIndex: label.categoryIndex),
+            categoryHex: categoryHexString(forIndex: label.categoryIndex),
+            categories: viewModel.snapshot.categories,
+            isDisabled: !viewModel.capabilities.canCycleSelectedLabelCategory,
+            helpText: settingsStore.t("panel.change_group_help")
+        ) { newIndex in
+            viewModel.updateSelectedCategory(newIndex)
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .disabled(!viewModel.capabilities.canCycleSelectedLabelCategory)
-        .help(settingsStore.t("panel.change_group_help"))
     }
 
     private func deletedEntryRecoveryPane(
@@ -313,5 +281,104 @@ extension LabelTreePanelView {
         .padding(DS.Spacing.md)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(ds.panelBackground)
+    }
+}
+
+/// Custom-rendered category capsule button + compact popover for the editor header.
+/// Avoids macOS SwiftUI `Menu(.borderlessButton)` stripping color dots and capsule fills.
+private struct EditorCategoryPickerPill: View {
+    let selectedCategoryIndex: UInt32
+    let categoryName: String
+    let categoryHex: String
+    let categories: [CategorySnapshot]
+    let isDisabled: Bool
+    let helpText: String
+    let onSelect: (UInt32) -> Void
+
+    @Environment(\.dsAppearance) private var ds
+    @State private var isPopoverPresented: Bool = false
+    @State private var isHovered: Bool = false
+    @State private var hoveredRowIndex: UInt32?
+
+    var body: some View {
+        let resolved = ds.categoryStyle(hex: categoryHex, isSelected: false)
+
+        Button {
+            isPopoverPresented.toggle()
+        } label: {
+            HStack(spacing: DS.Spacing.xs) {
+                Circle()
+                    .fill(resolved.dotColor)
+                    .frame(width: 7, height: 7)
+                Text(categoryName)
+                    .font(DS.Typography.micro)
+                    .foregroundStyle(resolved.foreground)
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(resolved.foreground.opacity(0.72))
+            }
+            .padding(.horizontal, DS.Metrics.badgeHorizontalInset + 2)
+            .padding(.vertical, DS.Metrics.badgeVerticalInset + 1)
+            .background(
+                Capsule()
+                    .fill(resolved.background)
+            )
+            .overlay {
+                if let border = resolved.border ?? (isHovered ? resolved.dotColor.opacity(0.45) : nil) {
+                    Capsule().strokeBorder(border, lineWidth: 0.75)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .help(helpText)
+        .onHover { hovering in
+            withAnimation(ds.fastAnimation) {
+                isHovered = hovering
+            }
+        }
+        .popover(isPresented: $isPopoverPresented, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                ForEach(categories, id: \.index) { cat in
+                    let isCurrent = cat.index == selectedCategoryIndex
+                    let rowHovered = hoveredRowIndex == cat.index
+                    Button {
+                        onSelect(cat.index)
+                        isPopoverPresented = false
+                    } label: {
+                        HStack(spacing: DS.Spacing.sm) {
+                            Circle()
+                                .fill(Color(hex: cat.colorHex))
+                                .frame(width: 8, height: 8)
+                            Text(cat.name)
+                                .font(DS.Typography.callout)
+                                .foregroundStyle(DS.Colors.textPrimary)
+                                .lineLimit(1)
+                            Spacer(minLength: DS.Spacing.md)
+                            if isCurrent {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(DS.Colors.accent)
+                            }
+                        }
+                        .padding(.horizontal, DS.Spacing.sm)
+                        .padding(.vertical, DS.Spacing.xs + 1)
+                        .background(
+                            RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                                .fill(rowHovered ? ds.hoverFill : Color.clear)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hovering in
+                        hoveredRowIndex = hovering ? cat.index : (hoveredRowIndex == cat.index ? nil : hoveredRowIndex)
+                    }
+                }
+            }
+            .padding(DS.Spacing.xs + 2)
+            .frame(minWidth: 148)
+        }
     }
 }

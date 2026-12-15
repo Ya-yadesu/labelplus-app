@@ -401,6 +401,10 @@ private struct WindowCloseGuard: NSViewRepresentable {
         if window.frameAutosaveName.isEmpty {
             window.setFrameAutosaveName("LabelPlusMainWorkspaceWindow")
         }
+        if window.toolbarStyle != .unified {
+            window.toolbarStyle = .unified
+        }
+        window.titlebarSeparatorStyle = .automatic
         onWindowAttached?(window)
         window.isDocumentEdited = isDirty
         if window.delegate !== coordinator {

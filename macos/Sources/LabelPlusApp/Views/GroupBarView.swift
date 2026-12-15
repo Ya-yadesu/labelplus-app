@@ -21,7 +21,40 @@ struct GroupBarView: View {
     }
 
     var body: some View {
-        HStack(spacing: DS.Spacing.xs) {
+        HStack(spacing: DS.Spacing.sm) {
+            // Left: ViewMode toggle (Index / Group) placed directly above the list it controls
+            HStack(spacing: DS.Spacing.xxs) {
+                DSIconButton(
+                    systemImage: "list.number",
+                    accessibilityLabel: ViewMode.index.localizedName(for: settingsStore.appLanguage),
+                    helpText: ViewMode.index.localizedName(for: settingsStore.appLanguage),
+                    isActive: viewModel.viewMode == .index,
+                    size: 24,
+                    iconSize: 11.5
+                ) {
+                    if viewModel.viewMode != .index {
+                        viewModel.toggleViewMode()
+                    }
+                }
+
+                DSIconButton(
+                    systemImage: "folder",
+                    accessibilityLabel: ViewMode.group.localizedName(for: settingsStore.appLanguage),
+                    helpText: ViewMode.group.localizedName(for: settingsStore.appLanguage),
+                    isActive: viewModel.viewMode == .group,
+                    size: 24,
+                    iconSize: 11.5
+                ) {
+                    if viewModel.viewMode != .group {
+                        viewModel.toggleViewMode()
+                    }
+                }
+            }
+
+            DSSeparator(.vertical, weight: .subtle)
+                .frame(height: 14)
+
+            // Center/Right: Category brush chips (shifted right to make room for ViewMode toggle)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: DS.Spacing.xs) {
                     ForEach(Array(viewModel.snapshot.categories.enumerated()), id: \.element.index) { offset, cat in

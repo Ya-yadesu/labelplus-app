@@ -81,12 +81,6 @@ struct LabelTreePanelView: View {
                 DSSeparator(.horizontal, weight: .subtle)
             }
 
-            // Compact proofread stats & missing-reference restore strip (only in dual proofread mode)
-            if viewModel.reviewMode == .proofreadDual {
-                reviewStatsStrip
-                DSSeparator(.horizontal, weight: .subtle)
-            }
-
             if let page = viewModel.currentPage {
                 if viewModel.reviewMode == .proofreadDual {
                     proofreadDualTable(page: page)
@@ -105,6 +99,13 @@ struct LabelTreePanelView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(ds.panelBackground)
+            }
+
+            // Proofread progress footer placed at the bottom of the list (just above the editor divider)
+            // to keep the top of the panel clean and strictly two-tiered.
+            if viewModel.reviewMode == .proofreadDual {
+                DSSeparator(.horizontal, weight: .subtle)
+                reviewStatsStrip
             }
         }
         .background(ds.panelBackground)
