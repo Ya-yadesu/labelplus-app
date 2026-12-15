@@ -43,27 +43,34 @@ struct ContentView: View {
                 searchState: viewModel.searchState
             )
 
-            HSplitView {
-                CanvasWorkspaceView(
-                    viewModel: viewModel,
-                    layoutState: layoutState
-                )
-                .frame(minWidth: 260, idealWidth: 780, maxWidth: .infinity, maxHeight: .infinity)
-                .background(SplitViewAutosaveAnchor(autosaveName: "LabelPlusMainHSplit"))
-
-                if layoutState.isRightPanelVisible {
-                    LabelTreePanelView(viewModel: viewModel)
-                        .frame(
-                            minWidth: DS.Metrics.rightPanelMinWidth,
-                            idealWidth: viewModel.reviewMode == .proofreadDual
-                                ? DS.Metrics.rightPanelIdealProofreadWidth
-                                : DS.Metrics.rightPanelIdealTranslationWidth,
-                            maxWidth: .infinity,
-                            maxHeight: .infinity
-                        )
+            let isProofreadDual = viewModel.reviewMode == .proofreadDual
+            ProportionalWorkspaceSplitView(
+                isSidebarVisible: layoutState.isThumbnailSidebarVisible,
+                isRightPanelVisible: layoutState.isRightPanelVisible,
+                rightRatio: layoutState.activeRightRatio(isProofreadDual: isProofreadDual),
+                defaultRightRatio: layoutState.defaultRightRatio(isProofreadDual: isProofreadDual),
+                onCommitRightRatio: { newRatio in
+                    layoutState.setActiveRightRatio(newRatio, isProofreadDual: isProofreadDual)
+                },
+                sidebar: {
+                    PageThumbnailSidebarView(
+                        viewModel: viewModel,
+                        layoutState: layoutState
+                    )
+                },
+                canvas: {
+                    CanvasWorkspaceView(
+                        viewModel: viewModel,
+                        layoutState: layoutState
+                    )
+                },
+                rightPanel: {
+                    LabelTreePanelView(
+                        viewModel: viewModel,
+                        layoutState: layoutState
+                    )
                 }
-            }
-            .id(layoutState.layoutResetToken)
+            )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .overlay {

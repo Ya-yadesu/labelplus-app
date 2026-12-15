@@ -173,4 +173,84 @@ final class DesignSystemTests: XCTestCase {
         XCTAssertEqual(DS.ContentTypography.editorLineSpacing(for: 16.0), 4.0)
         XCTAssertEqual(DS.ContentTypography.editorLineSpacing(for: 24.0), 6.0)
     }
+
+    // MARK: - Proportional Split Layout & Animation Math
+
+    func testOpeningLeftSidebarShrinksCanvasAndRightPanelProportionally() {
+        let ratio = 0.35
+        let closed = WorkspaceSplitMath.computeHorizontalLayout(
+            totalWidth: 1240,
+            sidebarProgress: 0,
+            rightPanelProgress: 1,
+            rightRatio: ratio
+        )
+        let opened = WorkspaceSplitMath.computeHorizontalLayout(
+            totalWidth: 1240,
+            sidebarProgress: 1,
+            rightPanelProgress: 1,
+            rightRatio: ratio
+        )
+
+        XCTAssertEqual(closed.sidebarWidth, 0, accuracy: 0.01)
+        XCTAssertEqual(opened.sidebarWidth, DS.Metrics.sidebarIdealWidth, accuracy: 0.01)
+
+        // Both canvas and right panel narrow smoothly while preserving exact display ratio.
+        XCTAssertLessThan(opened.canvasWidth, closed.canvasWidth)
+        XCTAssertLessThan(opened.rightPanelWidth, closed.rightPanelWidth)
+
+        let closedRightShare = closed.rightPanelWidth / (closed.canvasWidth + closed.rightPanelWidth)
+        let openedRightShare = opened.rightPanelWidth / (opened.canvasWidth + opened.rightPanelWidth)
+        XCTAssertEqual(closedRightShare, ratio, accuracy: 0.01)
+        XCTAssertEqual(openedRightShare, ratio, accuracy: 0.01)
+    }
+
+    func testRestoringRightPanelAndResizingWindowPreservesRatioWithoutSnappingToMinimum() {
+        let ratio = 0.40
+        // Hidden state
+        let hidden = WorkspaceSplitMath.computeHorizontalLayout(
+            totalWidth: 1240,
+            sidebarProgress: 0,
+            rightPanelProgress: 0,
+            rightRatio: ratio
+        )
+        XCTAssertEqual(hidden.rightPanelWidth, 0, accuracy: 0.01)
+        XCTAssertEqual(hidden.canvasWidth, 1240, accuracy: 0.01)
+
+        // Restored and window resized wider/narrower
+        let restoredWide = WorkspaceSplitMath.computeHorizontalLayout(
+            totalWidth: 1400,
+            sidebarProgress: 0,
+            rightPanelProgress: 1,
+            rightRatio: ratio
+        )
+        XCTAssertEqual(restoredWide.rightPanelWidth, (1400 - 1) * CGFloat(ratio), accuracy: 1.0)
+        XCTAssertGreaterThan(restoredWide.rightPanelWidth, DS.Metrics.rightPanelMinWidth + 200)
+    }
+
+    func testVerticalEditorCollapseAndExpandAnimatesSmoothlyToHeader() {
+        let expanded = WorkspaceSplitMath.computeVerticalLayout(
+            totalHeight: 700,
+            editorHeaderHeight: 32,
+            editorExpandProgress: 1,
+            editorHeightRatio: 0.35
+        )
+        let midpoint = WorkspaceSplitMath.computeVerticalLayout(
+            totalHeight: 700,
+            editorHeaderHeight: 32,
+            editorExpandProgress: 0.5,
+            editorHeightRatio: 0.35
+        )
+        let collapsed = WorkspaceSplitMath.computeVerticalLayout(
+            totalHeight: 700,
+            editorHeaderHeight: 32,
+            editorExpandProgress: 0,
+            editorHeightRatio: 0.35
+        )
+
+        XCTAssertGreaterThan(expanded.editorBodyHeight, 150)
+        XCTAssertEqual(midpoint.editorBodyHeight, expanded.editorBodyHeight * 0.5, accuracy: 0.5)
+        XCTAssertEqual(collapsed.editorBodyHeight, 0, accuracy: 0.01)
+        XCTAssertEqual(collapsed.editorTotalHeight, 32, accuracy: 0.01)
+        XCTAssertEqual(collapsed.topHeight + collapsed.dividerHeight + collapsed.editorTotalHeight, 700, accuracy: 0.5)
+    }
 }

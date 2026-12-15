@@ -3,98 +3,93 @@ import LabelPlusEngine
 import SwiftUI
 
 extension LabelTreePanelView {
-    // MARK: - Lower Collapsible Inspector Editor Section
+    // MARK: - Lower Collapsible Inspector Editor Section (Header + Animated Body)
 
-    var editorSection: some View {
-        VStack(spacing: 0) {
-            // Clean macOS Inspector header bar (replaces JavaFX TitledPane chrome)
-            HStack(spacing: DS.Spacing.xs) {
-                Button {
-                    withAnimation(ds.standardAnimation) {
-                        viewModel.isEditorExpanded.toggle()
-                    }
-                } label: {
-                    HStack(spacing: DS.Spacing.xs + 2) {
-                        Image(systemName: viewModel.isEditorExpanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(DS.Colors.textSecondary)
+    var editorHeaderBar: some View {
+        HStack(spacing: DS.Spacing.xs) {
+            Button {
+                viewModel.isEditorExpanded.toggle()
+            } label: {
+                HStack(spacing: DS.Spacing.xs + 2) {
+                    Image(systemName: viewModel.isEditorExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(DS.Colors.textSecondary)
 
-                        if let label = viewModel.currentLabel, let idx = viewModel.selectedLabelIndex {
-                            if label.isDeleted {
-                                Image(systemName: "trash.slash")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(DS.Colors.destructive)
-                                Text("原 #\(Int(label.originIndex ?? UInt32(idx)) + 1)（已删除）")
-                                    .font(DS.Typography.sectionTitle)
-                                    .foregroundStyle(DS.Colors.destructive)
-                            } else {
-                                let displayNum = viewModel.displayNumber(forRawLabelIndex: idx) ?? (idx + 1)
-                                Text("\(displayNum)")
-                                    .font(DS.Typography.sectionTitle.monospacedDigit())
-                                    .foregroundStyle(DS.Colors.textPrimary)
-
-                                if viewModel.reviewMode == .proofreadDual,
-                                   let origIdx = label.originIndex,
-                                   Int(origIdx) + 1 != displayNum {
-                                    Text("原 #\(Int(origIdx) + 1)")
-                                        .font(DS.Typography.microDigits)
-                                        .foregroundStyle(DS.Colors.textSecondary)
-                                        .padding(.horizontal, DS.Metrics.badgeHorizontalInset)
-                                        .padding(.vertical, DS.Metrics.badgeVerticalInset)
-                                        .background(Capsule().fill(ds.controlSubtleFill))
-                                }
-                            }
-                        } else if let deleted = viewModel.selectedDeletedReferenceEntry {
+                    if let label = viewModel.currentLabel, let idx = viewModel.selectedLabelIndex {
+                        if label.isDeleted {
                             Image(systemName: "trash.slash")
                                 .font(.system(size: 11))
                                 .foregroundStyle(DS.Colors.destructive)
-                            Text("原 #\(Int(deleted.referenceIndex ?? 0) + 1)（已删除）")
+                            Text("原 #\(Int(label.originIndex ?? UInt32(idx)) + 1)（已删除）")
                                 .font(DS.Typography.sectionTitle)
                                 .foregroundStyle(DS.Colors.destructive)
                         } else {
-                            Text(settingsStore.t("panel.editor.empty_header"))
-                                .font(DS.Typography.callout)
-                                .foregroundStyle(DS.Colors.textSecondary)
+                            let displayNum = viewModel.displayNumber(forRawLabelIndex: idx) ?? (idx + 1)
+                            Text("\(displayNum)")
+                                .font(DS.Typography.sectionTitle.monospacedDigit())
+                                .foregroundStyle(DS.Colors.textPrimary)
+
+                            if viewModel.reviewMode == .proofreadDual,
+                               let origIdx = label.originIndex,
+                               Int(origIdx) + 1 != displayNum {
+                                Text("原 #\(Int(origIdx) + 1)")
+                                    .font(DS.Typography.microDigits)
+                                    .foregroundStyle(DS.Colors.textSecondary)
+                                    .padding(.horizontal, DS.Metrics.badgeHorizontalInset)
+                                    .padding(.vertical, DS.Metrics.badgeVerticalInset)
+                                    .background(Capsule().fill(ds.controlSubtleFill))
+                            }
                         }
+                    } else if let deleted = viewModel.selectedDeletedReferenceEntry {
+                        Image(systemName: "trash.slash")
+                            .font(.system(size: 11))
+                            .foregroundStyle(DS.Colors.destructive)
+                        Text("原 #\(Int(deleted.referenceIndex ?? 0) + 1)（已删除）")
+                            .font(DS.Typography.sectionTitle)
+                            .foregroundStyle(DS.Colors.destructive)
+                    } else {
+                        Text(settingsStore.t("panel.editor.empty_header"))
+                            .font(DS.Typography.callout)
+                            .foregroundStyle(DS.Colors.textSecondary)
                     }
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-
-                // Inline clickable category switcher for the currently selected label
-                // (replaces the removed redundant top category dropdown without risking accidental brush edits)
-                if let label = viewModel.currentLabel, !label.isDeleted {
-                    selectedLabelCategoryMenu(label: label)
-                }
-
-                Spacer(minLength: DS.Spacing.xs)
-
-                if let label = viewModel.currentLabel, !label.isDeleted {
-                    Text(String(format: "%.3f, %.3f", label.x, label.y))
-                        .font(DS.Typography.captionDigits)
-                        .foregroundStyle(DS.Colors.textSecondary)
-                        .padding(.horizontal, DS.Metrics.badgeHorizontalInset)
-                        .padding(.vertical, DS.Metrics.badgeVerticalInset)
-                        .background(
-                            RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
-                                .fill(ds.controlSubtleFill)
-                        )
-                }
-
-                ShortcutHelpInfoButton(
-                    settingsStore: settingsStore,
-                    isProofreadMode: viewModel.reviewMode.isInProofreadSession
-                )
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, DS.Spacing.md)
-            .frame(height: DS.Metrics.subBarHeight)
-            .background(ds.subHeaderFill)
+            .buttonStyle(.plain)
 
-            if viewModel.isEditorExpanded {
-                DSSeparator(.horizontal, weight: .subtle)
+            // Inline clickable category switcher for the currently selected label
+            if let label = viewModel.currentLabel, !label.isDeleted {
+                selectedLabelCategoryMenu(label: label)
+            }
 
-                if viewModel.reviewMode == .proofreadDual,
-                   let deletedEntry = viewModel.selectedDeletedReferenceEntry {
+            Spacer(minLength: DS.Spacing.xs)
+
+            if let label = viewModel.currentLabel, !label.isDeleted {
+                Text(String(format: "%.3f, %.3f", label.x, label.y))
+                    .font(DS.Typography.captionDigits)
+                    .foregroundStyle(DS.Colors.textSecondary)
+                    .padding(.horizontal, DS.Metrics.badgeHorizontalInset)
+                    .padding(.vertical, DS.Metrics.badgeVerticalInset)
+                    .background(
+                        RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
+                            .fill(ds.controlSubtleFill)
+                    )
+            }
+
+            ShortcutHelpInfoButton(
+                settingsStore: settingsStore,
+                isProofreadMode: viewModel.reviewMode.isInProofreadSession
+            )
+        }
+        .padding(.horizontal, DS.Spacing.md)
+        .frame(height: DS.Metrics.subBarHeight)
+        .background(ds.subHeaderFill)
+    }
+
+    @ViewBuilder
+    var editorBodyContent: some View {
+        if viewModel.reviewMode == .proofreadDual,
+           let deletedEntry = viewModel.selectedDeletedReferenceEntry {
                     deletedEntryRecoveryPane(
                         title: "原翻译稿中被删除的标号（原 #\(Int(deletedEntry.referenceIndex ?? 0) + 1)）",
                         buttonTitle: "从原翻译稿恢复此标号",
@@ -221,8 +216,6 @@ extension LabelTreePanelView {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(nsColor: ds.editorBackgroundNSColor))
                 }
-            }
-        }
     }
 
     private func selectedLabelCategoryMenu(label: LabelSnapshot) -> some View {

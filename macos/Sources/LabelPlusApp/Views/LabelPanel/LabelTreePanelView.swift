@@ -10,6 +10,7 @@ import SwiftUI
 struct LabelTreePanelView: View {
     @ObservedObject var viewModel: WorkspaceViewModel
     @ObservedObject var settingsStore: AppSettingsStore
+    @ObservedObject var layoutState: WorkspaceLayoutState
     @Environment(\.dsAppearance) var ds
     @State var expandedGroups: Set<UInt32> = Set(0..<32)
     @State var hoveredLabelIndex: Int?
@@ -22,24 +23,31 @@ struct LabelTreePanelView: View {
 
     static let proofreadTableCoordinateSpace = "LabelPlusProofreadTableSpace"
 
-    init(viewModel: WorkspaceViewModel) {
+    init(viewModel: WorkspaceViewModel, layoutState: WorkspaceLayoutState) {
         self.viewModel = viewModel
         self.settingsStore = viewModel.settingsStore
+        self.layoutState = layoutState
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            VSplitView {
-                treeSection
-                    .frame(minHeight: 120)
-                    .background(SplitViewAutosaveAnchor(autosaveName: "LabelPlusRightVSplit"))
-
-                editorSection
-                    .frame(
-                        minHeight: viewModel.isEditorExpanded ? 110 : DS.Metrics.subBarHeight,
-                        maxHeight: viewModel.isEditorExpanded ? .infinity : DS.Metrics.subBarHeight
-                    )
-            }
+            AnimatedVerticalSplitView(
+                isEditorExpanded: viewModel.isEditorExpanded,
+                editorHeightRatio: layoutState.editorHeightRatio,
+                defaultEditorHeightRatio: WorkspaceLayoutState.defaultEditorHeightRatio,
+                onCommitEditorHeightRatio: { newRatio in
+                    layoutState.editorHeightRatio = newRatio
+                },
+                topContent: {
+                    treeSection
+                },
+                editorHeader: {
+                    editorHeaderBar
+                },
+                editorBody: {
+                    editorBodyContent
+                }
+            )
 
             if settingsStore.showStatsBar {
                 DSSeparator(.horizontal, weight: .subtle)

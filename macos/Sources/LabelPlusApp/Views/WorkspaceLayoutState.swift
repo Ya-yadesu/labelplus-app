@@ -3,11 +3,19 @@ import Foundation
 import SwiftUI
 
 /// Pure UI layout state for the main workspace window (D3, §4.4).
-/// Keeps zero business logic and persists sidebar/inspector visibility across launches.
+/// Keeps zero business logic and persists sidebar/inspector visibility plus separate
+/// horizontal split ratios for Translation vs Proofread modes and editor vertical ratio.
 @MainActor
 final class WorkspaceLayoutState: ObservableObject {
     private static let sidebarVisibleKey = "LabelPlus.layout.thumbnailSidebarVisible"
     private static let rightPanelVisibleKey = "LabelPlus.layout.rightPanelVisible"
+    private static let translationRightRatioKey = "LabelPlus.layout.translationRightRatio"
+    private static let proofreadRightRatioKey = "LabelPlus.layout.proofreadRightRatio"
+    private static let editorHeightRatioKey = "LabelPlus.layout.editorHeightRatio"
+
+    static let defaultTranslationRightRatio: Double = 0.34
+    static let defaultProofreadRightRatio: Double = 0.44
+    static let defaultEditorHeightRatio: Double = 0.34
 
     @Published var isThumbnailSidebarVisible: Bool {
         didSet {
@@ -21,8 +29,41 @@ final class WorkspaceLayoutState: ObservableObject {
         }
     }
 
-    /// Incrementing token notifying split views to reset to default proportions.
-    @Published private(set) var layoutResetToken: Int = 0
+    /// Remembered right-panel share of main area width in Translation / Single-Hidden mode.
+    @Published var translationRightRatio: Double {
+        didSet {
+            let clamped = Self.clampRightRatio(translationRightRatio)
+            if clamped != translationRightRatio {
+                translationRightRatio = clamped
+                return
+            }
+            userDefaults.set(translationRightRatio, forKey: Self.translationRightRatioKey)
+        }
+    }
+
+    /// Remembered right-panel share of main area width in Dual Proofread mode (§4.4).
+    @Published var proofreadRightRatio: Double {
+        didSet {
+            let clamped = Self.clampRightRatio(proofreadRightRatio)
+            if clamped != proofreadRightRatio {
+                proofreadRightRatio = clamped
+                return
+            }
+            userDefaults.set(proofreadRightRatio, forKey: Self.proofreadRightRatioKey)
+        }
+    }
+
+    /// Remembered editor section share of right-panel height when expanded.
+    @Published var editorHeightRatio: Double {
+        didSet {
+            let clamped = Self.clampEditorRatio(editorHeightRatio)
+            if clamped != editorHeightRatio {
+                editorHeightRatio = clamped
+                return
+            }
+            userDefaults.set(editorHeightRatio, forKey: Self.editorHeightRatioKey)
+        }
+    }
 
     private let userDefaults: UserDefaults
 
@@ -39,6 +80,37 @@ final class WorkspaceLayoutState: ObservableObject {
         } else {
             self.isRightPanelVisible = true
         }
+        if userDefaults.object(forKey: Self.translationRightRatioKey) != nil {
+            self.translationRightRatio = Self.clampRightRatio(userDefaults.double(forKey: Self.translationRightRatioKey))
+        } else {
+            self.translationRightRatio = Self.defaultTranslationRightRatio
+        }
+        if userDefaults.object(forKey: Self.proofreadRightRatioKey) != nil {
+            self.proofreadRightRatio = Self.clampRightRatio(userDefaults.double(forKey: Self.proofreadRightRatioKey))
+        } else {
+            self.proofreadRightRatio = Self.defaultProofreadRightRatio
+        }
+        if userDefaults.object(forKey: Self.editorHeightRatioKey) != nil {
+            self.editorHeightRatio = Self.clampEditorRatio(userDefaults.double(forKey: Self.editorHeightRatioKey))
+        } else {
+            self.editorHeightRatio = Self.defaultEditorHeightRatio
+        }
+    }
+
+    func activeRightRatio(isProofreadDual: Bool) -> Double {
+        isProofreadDual ? proofreadRightRatio : translationRightRatio
+    }
+
+    func setActiveRightRatio(_ ratio: Double, isProofreadDual: Bool) {
+        if isProofreadDual {
+            proofreadRightRatio = Self.clampRightRatio(ratio)
+        } else {
+            translationRightRatio = Self.clampRightRatio(ratio)
+        }
+    }
+
+    func defaultRightRatio(isProofreadDual: Bool) -> Double {
+        isProofreadDual ? Self.defaultProofreadRightRatio : Self.defaultTranslationRightRatio
     }
 
     func toggleThumbnailSidebar() {
@@ -52,8 +124,16 @@ final class WorkspaceLayoutState: ObservableObject {
     func resetToDefaultLayout() {
         isThumbnailSidebarVisible = false
         isRightPanelVisible = true
-        userDefaults.removeObject(forKey: "NSSplitView Subview Frames LabelPlusMainHSplit")
-        userDefaults.removeObject(forKey: "NSSplitView Subview Frames LabelPlusRightVSplit")
-        layoutResetToken += 1
+        translationRightRatio = Self.defaultTranslationRightRatio
+        proofreadRightRatio = Self.defaultProofreadRightRatio
+        editorHeightRatio = Self.defaultEditorHeightRatio
+    }
+
+    nonisolated static func clampRightRatio(_ value: Double) -> Double {
+        min(max(value, 0.22), 0.65)
+    }
+
+    nonisolated static func clampEditorRatio(_ value: Double) -> Double {
+        min(max(value, 0.18), 0.72)
     }
 }

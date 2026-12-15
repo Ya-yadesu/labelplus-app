@@ -4,65 +4,41 @@ import QuartzCore
 import SwiftUI
 
 /// Edge-to-edge manga canvas workspace (D3, D4, §6.5).
-/// Hosts the collapsible left thumbnail sidebar INSIDE the left split pane (outside `HSplitView`)
-/// so expanding/collapsing thumbnails slides smoothly without mutating `NSSplitView` subviews,
-/// corrupting split autosave ratios, or shifting the right panel.
+/// Zero top or bottom chrome bars: hosts the full-height canvas, left frosted-glass grabber
+/// handle when the thumbnail sidebar is collapsed, and corner floating HUD capsules when loaded.
 struct CanvasWorkspaceView: View {
     @ObservedObject var viewModel: WorkspaceViewModel
     @ObservedObject var layoutState: WorkspaceLayoutState
     @Environment(\.dsAppearance) private var ds
 
-    private var sidebarContainerWidth: CGFloat {
-        layoutState.isThumbnailSidebarVisible ? (DS.Metrics.sidebarIdealWidth + 1) : 0
-    }
-
     var body: some View {
-        HStack(spacing: 0) {
-            // Smoothly sliding thumbnail sidebar decoupled from NSSplitView
-            HStack(spacing: 0) {
-                PageThumbnailSidebarView(
+        GeometryReader { geo in
+            ZStack {
+                CanvasView(
                     viewModel: viewModel,
-                    layoutState: layoutState
+                    settingsStore: viewModel.settingsStore,
+                    imageLoader: viewModel.imageLoader
                 )
-                .frame(width: DS.Metrics.sidebarIdealWidth)
 
-                DSSeparator(.vertical, weight: .panel)
-            }
-            .frame(width: sidebarContainerWidth, alignment: .trailing)
-            .clipped()
-            .opacity(layoutState.isThumbnailSidebarVisible ? 1 : 0)
-            .allowsHitTesting(layoutState.isThumbnailSidebarVisible)
-            .animation(ds.standardAnimation, value: layoutState.isThumbnailSidebarVisible)
-
-            // Full-height canvas stage + corner floating HUDs + left edge grabber
-            GeometryReader { geo in
-                ZStack {
-                    CanvasView(
+                // Floating mode, zoom & page switcher corner capsules (hidden on blank startup)
+                if viewModel.currentPage != nil {
+                    CanvasCornerHUDLayer(
                         viewModel: viewModel,
-                        settingsStore: viewModel.settingsStore,
-                        imageLoader: viewModel.imageLoader
+                        viewportWidth: geo.size.width
                     )
+                }
 
-                    // Floating mode, zoom & page switcher corner capsules (hidden on blank startup)
-                    if viewModel.currentPage != nil {
-                        CanvasCornerHUDLayer(
-                            viewModel: viewModel,
-                            viewportWidth: geo.size.width
-                        )
-                    }
-
-                    // Subtle Apple-style frosted-glass left grabber when thumbnail sidebar is collapsed
-                    if !layoutState.isThumbnailSidebarVisible {
-                        HStack {
-                            CanvasLeftGrabberHandle(
-                                helpText: viewModel.settingsStore.t("sidebar.pages.grabber_help")
-                            ) {
-                                layoutState.isThumbnailSidebarVisible = true
-                            }
-                            Spacer(minLength: 0)
+                // Subtle Apple-style frosted-glass left grabber when thumbnail sidebar is collapsed
+                if !layoutState.isThumbnailSidebarVisible {
+                    HStack {
+                        CanvasLeftGrabberHandle(
+                            helpText: viewModel.settingsStore.t("sidebar.pages.grabber_help")
+                        ) {
+                            layoutState.isThumbnailSidebarVisible = true
                         }
-                        .frame(maxHeight: .infinity, alignment: .center)
+                        Spacer(minLength: 0)
                     }
+                    .frame(maxHeight: .infinity, alignment: .center)
                 }
             }
         }
