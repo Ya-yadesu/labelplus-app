@@ -207,15 +207,6 @@ struct PageThumbnailSidebarView: View {
                 SidebarMaterialBackground(reduceTransparency: ds.reduceTransparency)
             }
         }
-        .overlay(alignment: .trailing) {
-            // Symmetric hover-revealed collapse handle at the exact same vertical-center position
-            // as the expand grabber, kept strictly inside sidebar bounds so it never occludes the canvas.
-            SidebarRightEdgeCollapseHandle(
-                helpText: settingsStore.t("sidebar.pages.collapse_help")
-            ) {
-                layoutState.isThumbnailSidebarVisible = false
-            }
-        }
     }
 
     private func thumbnailCard(index: Int, page: PageSnapshot) -> some View {

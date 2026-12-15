@@ -28,18 +28,26 @@ struct CanvasWorkspaceView: View {
                     )
                 }
 
-                // Subtle Apple-style frosted-glass left grabber when thumbnail sidebar is collapsed
-                if !layoutState.isThumbnailSidebarVisible {
-                    HStack {
+                // Left-edge grabber inside canvas:
+                // - Collapsed: subtle frosted vertical line; hover reveals right arrow to expand
+                // - Expanded: invisible at rest; hover reveals left arrow to collapse (never overlaps sidebar scrollbar)
+                HStack {
+                    if layoutState.isThumbnailSidebarVisible {
+                        CanvasLeftCollapseHandle(
+                            helpText: viewModel.settingsStore.t("sidebar.pages.collapse_help")
+                        ) {
+                            layoutState.isThumbnailSidebarVisible = false
+                        }
+                    } else {
                         CanvasLeftGrabberHandle(
                             helpText: viewModel.settingsStore.t("sidebar.pages.grabber_help")
                         ) {
                             layoutState.isThumbnailSidebarVisible = true
                         }
-                        Spacer(minLength: 0)
                     }
-                    .frame(maxHeight: .infinity, alignment: .center)
+                    Spacer(minLength: 0)
                 }
+                .frame(maxHeight: .infinity, alignment: .center)
             }
         }
     }

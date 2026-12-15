@@ -95,11 +95,10 @@ struct CanvasLeftGrabberHandle: View {
     }
 }
 
-/// Symmetric hover-revealed collapse handle placed at the exact same vertical-center position on
-/// the inner right edge of the expanded thumbnail sidebar. Stays invisible at rest and strictly
-/// inside the sidebar bounds so it never occludes the manga canvas; hovering reveals the
-/// left-pointing arrow to click or drag left to collapse.
-struct SidebarRightEdgeCollapseHandle: View {
+/// Hover-revealed collapse handle placed along the far-left edge of the canvas when the
+/// thumbnail sidebar is expanded. Invisible at rest so it never occludes manga art, and placed
+/// inside the canvas edge so it never conflicts with the thumbnail sidebar's scrollbar.
+struct CanvasLeftCollapseHandle: View {
     let helpText: String
     let onCollapse: () -> Void
 
@@ -108,12 +107,24 @@ struct SidebarRightEdgeCollapseHandle: View {
     @State private var dragOffset: CGFloat = 0
 
     var body: some View {
-        ZStack(alignment: .trailing) {
+        ZStack(alignment: .leading) {
             if isHovered {
                 HStack(spacing: DS.Spacing.xs) {
+                    Capsule()
+                        .fill(ds.reduceTransparency ? AnyShapeStyle(DS.Colors.textSecondary.opacity(0.45)) : AnyShapeStyle(.regularMaterial))
+                        .frame(width: DS.Metrics.grabberHoverWidth, height: DS.Metrics.grabberHeight + 10)
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(
+                                    ds.isDarkCanvasStage ? Color.white.opacity(0.42) : Color.black.opacity(0.24),
+                                    lineWidth: 0.75
+                                )
+                        )
+                        .shadow(color: ds.floatingHUDShadow.opacity(0.85), radius: 6, x: 1, y: 0)
+
                     Image(systemName: "chevron.left")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(DS.Colors.textPrimary)
+                        .foregroundStyle(ds.isDarkCanvasStage ? Color.white.opacity(0.88) : DS.Colors.textPrimary)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 6)
                         .background {
@@ -127,22 +138,14 @@ struct SidebarRightEdgeCollapseHandle: View {
                             Capsule()
                                 .strokeBorder(ds.floatingHUDBorder, lineWidth: 0.75)
                         )
-                        .shadow(color: ds.floatingHUDShadow.opacity(0.75), radius: 6, x: -1, y: 0)
-
-                    Capsule()
-                        .fill(ds.reduceTransparency ? AnyShapeStyle(DS.Colors.textSecondary.opacity(0.45)) : AnyShapeStyle(.regularMaterial))
-                        .frame(width: DS.Metrics.grabberHoverWidth, height: DS.Metrics.grabberHeight + 10)
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(ds.floatingHUDBorder, lineWidth: 0.75)
-                        )
+                        .shadow(color: ds.floatingHUDShadow.opacity(0.75), radius: 6, x: 1, y: 0)
                 }
-                .padding(.trailing, DS.Spacing.xs)
+                .padding(.leading, DS.Spacing.xs + 2)
                 .offset(x: max(min(dragOffset * 0.35, 0), -12))
                 .transition(.opacity.combined(with: .scale(scale: 0.92)))
             }
         }
-        .frame(width: isHovered ? 44 : 20, height: DS.Metrics.grabberHeight + 48, alignment: .trailing)
+        .frame(width: isHovered ? 44 : 20, height: DS.Metrics.grabberHeight + 48, alignment: .leading)
         .contentShape(Rectangle())
         .onHover { hovering in
             withAnimation(ds.fastAnimation) {

@@ -5,8 +5,8 @@ import SwiftUI
 /// - Top-Right: Single-click sliding WorkMode switcher (`标号 | 输入`)
 /// - Bottom-Left: Zoom controls (`−`, optional slider, `+`, clickable `%`, `适窗`)
 /// - Bottom-Right: Page switcher (`‹`, borderless page menu `001.jpg (6) ⌄`, `›`)
-/// All three capsules fade softly when idle (`~44%` shell/secondary controls) while keeping
-/// the zoom percentage and current filename crisp at full opacity with a subtle white legibility outline.
+/// When idle, outer chrome and secondary buttons fade gently while both the zoom percentage
+/// and current filename share the exact same crisp native frosted legibility styling.
 struct CanvasCornerHUDLayer: View {
     @ObservedObject var viewModel: WorkspaceViewModel
     let viewportWidth: CGFloat
@@ -23,7 +23,6 @@ struct CanvasCornerHUDLayer: View {
         viewModel.settingsStore
     }
 
-    /// Show zoom slider only when canvas is wide enough so bottom corner capsules never crowd.
     private var showsZoomSlider: Bool {
         viewportWidth >= 560
     }
@@ -114,7 +113,7 @@ struct CanvasCornerHUDLayer: View {
         }
     }
 
-    // MARK: - Bottom-Left Zoom Capsule (Percentage Always Crisp + Subtle White Halo)
+    // MARK: - Bottom-Left Zoom Capsule (Unified Crisp Readout Matching Filename)
 
     private var zoomCornerCapsule: some View {
         let isAt100 = abs(viewModel.canvasScale - 1.0) < 0.01
@@ -154,22 +153,22 @@ struct CanvasCornerHUDLayer: View {
             }
             .opacity(chromeOpacity)
 
-            // Zoom percentage stays at full opacity even when idle, with subtle white outline for legibility
+            // Crisp readout unified with the bottom-right filename pill (zero blurry shadow halo)
             Button {
                 viewModel.canvasScale = 1.0
             } label: {
                 Text("\(Int(round(viewModel.canvasScale * 100)))%")
                     .font(DS.Typography.captionMediumDigits)
-                    .foregroundStyle(isAt100 ? DS.Colors.accent : DS.Colors.textPrimary)
-                    .modifier(HUDLegibilityOutlineModifier(isActive: !isHoveringZoomHUD))
-                    .frame(minWidth: 36)
-                    .padding(.horizontal, DS.Spacing.xs)
+                    .foregroundStyle(isAt100 && isHoveringZoomHUD ? DS.Colors.accent : DS.Colors.textPrimary)
+                    .frame(minWidth: 38)
+                    .padding(.horizontal, DS.Spacing.xs + 2)
                     .padding(.vertical, 3)
-                    .background(
-                        Capsule()
-                            .fill(isAt100 ? DS.Colors.accent.opacity(ds.isDark ? 0.20 : 0.12) : Color.clear)
-                            .opacity(chromeOpacity)
-                    )
+                    .background {
+                        unifiedReadoutBacking(
+                            isHovered: isHoveringZoomHUD,
+                            isAccentHighlighted: isAt100 && isHoveringZoomHUD
+                        )
+                    }
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
@@ -202,7 +201,7 @@ struct CanvasCornerHUDLayer: View {
         }
     }
 
-    // MARK: - Bottom-Right Page Switcher Capsule (No '+', Filename Always Crisp + Subtle White Halo)
+    // MARK: - Bottom-Right Page Switcher Capsule (Unified Crisp Readout)
 
     private var pageSwitcherCornerCapsule: some View {
         let hasMultiplePages = viewModel.snapshot.pages.count > 1
@@ -254,7 +253,6 @@ struct CanvasCornerHUDLayer: View {
                     Text(currentTitle)
                         .font(DS.Typography.captionMediumDigits)
                         .foregroundStyle(DS.Colors.textPrimary)
-                        .modifier(HUDLegibilityOutlineModifier(isActive: !isHoveringPageHUD))
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Image(systemName: "chevron.up.chevron.down")
@@ -265,7 +263,10 @@ struct CanvasCornerHUDLayer: View {
                 .frame(maxWidth: viewportWidth >= 560 ? 168 : 124)
                 .padding(.horizontal, DS.Spacing.xs + 2)
                 .padding(.vertical, 3)
-                .contentShape(Rectangle())
+                .background {
+                    unifiedReadoutBacking(isHovered: isHoveringPageHUD, isAccentHighlighted: false)
+                }
+                .contentShape(Capsule())
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -299,7 +300,31 @@ struct CanvasCornerHUDLayer: View {
         }
     }
 
-    // MARK: - Idle-Aware Frosted Capsule Surface
+    // MARK: - Unified Surfaces
+
+    /// Shared crisp frosted backing applied identically to the zoom percentage and filename
+    /// readouts when idle so both stay sharply legible over pure white and pure black manga art.
+    @ViewBuilder
+    private func unifiedReadoutBacking(isHovered: Bool, isAccentHighlighted: Bool) -> some View {
+        if isAccentHighlighted {
+            Capsule()
+                .fill(DS.Colors.accent.opacity(ds.isDark ? 0.22 : 0.14))
+        } else if !isHovered {
+            Group {
+                if ds.reduceTransparency {
+                    Capsule().fill(ds.elevatedBackground.opacity(0.92))
+                } else {
+                    Capsule().fill(.regularMaterial)
+                }
+            }
+            .overlay(
+                Capsule()
+                    .strokeBorder(ds.floatingHUDBorder.opacity(0.7), lineWidth: 0.5)
+            )
+        } else {
+            Color.clear
+        }
+    }
 
     private func idleAwareCapsuleBackground(isHovered: Bool) -> some View {
         let surfaceOpacity = isHovered ? 1.0 : Self.idleChromeOpacity
@@ -315,33 +340,11 @@ struct CanvasCornerHUDLayer: View {
                 .strokeBorder(ds.floatingHUDBorder, lineWidth: 0.75)
         )
         .shadow(
-            color: ds.floatingHUDShadow.opacity(isHovered ? 1.0 : 0.45),
+            color: ds.floatingHUDShadow.opacity(isHovered ? 1.0 : 0.40),
             radius: isHovered ? 12 : 6,
             x: 0,
             y: isHovered ? 4 : 2
         )
         .opacity(surfaceOpacity)
-    }
-}
-
-/// Adds a crisp, subtle white legibility outline around key floating HUD readouts (zoom % and
-/// current page filename) when the surrounding capsule fades to semi-transparent over busy manga art.
-private struct HUDLegibilityOutlineModifier: ViewModifier {
-    let isActive: Bool
-    @Environment(\.dsAppearance) private var ds
-
-    func body(content: Content) -> some View {
-        if isActive {
-            let haloColor: Color = ds.isDark
-                ? Color.black.opacity(0.65)
-                : Color.white.opacity(0.92)
-            content
-                .shadow(color: haloColor, radius: 0.8, x: 0.6, y: 0)
-                .shadow(color: haloColor, radius: 0.8, x: -0.6, y: 0)
-                .shadow(color: haloColor, radius: 0.8, x: 0, y: 0.6)
-                .shadow(color: haloColor, radius: 0.8, x: 0, y: -0.6)
-        } else {
-            content
-        }
     }
 }
