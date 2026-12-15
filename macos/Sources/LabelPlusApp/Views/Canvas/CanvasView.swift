@@ -4,42 +4,65 @@ import QuartzCore
 import SwiftUI
 
 /// Edge-to-edge manga canvas workspace (D3, D4, §6.5).
-/// Zero top or bottom chrome bars: hosts the full-height canvas, left frosted-glass grabber
-/// handle when the thumbnail sidebar is hidden, corner floating zoom/page HUD capsules when a
-/// page is loaded, and the redesigned launchpad when empty.
+/// Hosts the collapsible left thumbnail sidebar INSIDE the left split pane (outside `HSplitView`)
+/// so expanding/collapsing thumbnails slides smoothly without mutating `NSSplitView` subviews,
+/// corrupting split autosave ratios, or shifting the right panel.
 struct CanvasWorkspaceView: View {
     @ObservedObject var viewModel: WorkspaceViewModel
     @ObservedObject var layoutState: WorkspaceLayoutState
     @Environment(\.dsAppearance) private var ds
 
+    private var sidebarContainerWidth: CGFloat {
+        layoutState.isThumbnailSidebarVisible ? (DS.Metrics.sidebarIdealWidth + 1) : 0
+    }
+
     var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                CanvasView(
+        HStack(spacing: 0) {
+            // Smoothly sliding thumbnail sidebar decoupled from NSSplitView
+            HStack(spacing: 0) {
+                PageThumbnailSidebarView(
                     viewModel: viewModel,
-                    settingsStore: viewModel.settingsStore,
-                    imageLoader: viewModel.imageLoader
+                    layoutState: layoutState
                 )
+                .frame(width: DS.Metrics.sidebarIdealWidth)
 
-                // Floating zoom & page switcher corner capsules (hidden on blank startup screen)
-                if viewModel.currentPage != nil {
-                    CanvasCornerHUDLayer(
+                DSSeparator(.vertical, weight: .panel)
+            }
+            .frame(width: sidebarContainerWidth, alignment: .trailing)
+            .clipped()
+            .opacity(layoutState.isThumbnailSidebarVisible ? 1 : 0)
+            .allowsHitTesting(layoutState.isThumbnailSidebarVisible)
+            .animation(ds.standardAnimation, value: layoutState.isThumbnailSidebarVisible)
+
+            // Full-height canvas stage + corner floating HUDs + left edge grabber
+            GeometryReader { geo in
+                ZStack {
+                    CanvasView(
                         viewModel: viewModel,
-                        viewportWidth: geo.size.width
+                        settingsStore: viewModel.settingsStore,
+                        imageLoader: viewModel.imageLoader
                     )
-                }
 
-                // Subtle Apple-style frosted-glass left grabber when thumbnail sidebar is collapsed
-                if !layoutState.isThumbnailSidebarVisible {
-                    HStack {
-                        CanvasLeftGrabberHandle(
-                            helpText: viewModel.settingsStore.t("sidebar.pages.grabber_help")
-                        ) {
-                            layoutState.isThumbnailSidebarVisible = true
-                        }
-                        Spacer(minLength: 0)
+                    // Floating mode, zoom & page switcher corner capsules (hidden on blank startup)
+                    if viewModel.currentPage != nil {
+                        CanvasCornerHUDLayer(
+                            viewModel: viewModel,
+                            viewportWidth: geo.size.width
+                        )
                     }
-                    .frame(maxHeight: .infinity, alignment: .center)
+
+                    // Subtle Apple-style frosted-glass left grabber when thumbnail sidebar is collapsed
+                    if !layoutState.isThumbnailSidebarVisible {
+                        HStack {
+                            CanvasLeftGrabberHandle(
+                                helpText: viewModel.settingsStore.t("sidebar.pages.grabber_help")
+                            ) {
+                                layoutState.isThumbnailSidebarVisible = true
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .frame(maxHeight: .infinity, alignment: .center)
+                    }
                 }
             }
         }

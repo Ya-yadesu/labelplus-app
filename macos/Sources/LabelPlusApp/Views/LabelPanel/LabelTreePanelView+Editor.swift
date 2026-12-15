@@ -29,8 +29,8 @@ extension LabelTreePanelView {
                                     .foregroundStyle(DS.Colors.destructive)
                             } else {
                                 let displayNum = viewModel.displayNumber(forRawLabelIndex: idx) ?? (idx + 1)
-                                Text(settingsStore.f("panel.editor.label_title", displayNum))
-                                    .font(DS.Typography.sectionTitle)
+                                Text("\(displayNum)")
+                                    .font(DS.Typography.sectionTitle.monospacedDigit())
                                     .foregroundStyle(DS.Colors.textPrimary)
 
                                 if viewModel.reviewMode == .proofreadDual,

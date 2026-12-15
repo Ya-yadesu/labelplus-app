@@ -63,9 +63,7 @@ struct CanvasLeftGrabberHandle: View {
             }
         }
         .onTapGesture {
-            withAnimation(ds.standardAnimation) {
-                onExpand()
-            }
+            onExpand()
         }
         .gesture(
             DragGesture(minimumDistance: 8)
@@ -75,9 +73,7 @@ struct CanvasLeftGrabberHandle: View {
                 .onEnded { value in
                     dragOffset = 0
                     if value.translation.width >= 20 {
-                        withAnimation(ds.standardAnimation) {
-                            onExpand()
-                        }
+                        onExpand()
                     }
                 }
         )
@@ -96,5 +92,81 @@ struct CanvasLeftGrabberHandle: View {
             )
         }
         return AnyShapeStyle(.regularMaterial)
+    }
+}
+
+/// Symmetric hover-revealed collapse handle placed at the exact same vertical-center position on
+/// the inner right edge of the expanded thumbnail sidebar. Stays invisible at rest and strictly
+/// inside the sidebar bounds so it never occludes the manga canvas; hovering reveals the
+/// left-pointing arrow to click or drag left to collapse.
+struct SidebarRightEdgeCollapseHandle: View {
+    let helpText: String
+    let onCollapse: () -> Void
+
+    @Environment(\.dsAppearance) private var ds
+    @State private var isHovered: Bool = false
+    @State private var dragOffset: CGFloat = 0
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            if isHovered {
+                HStack(spacing: DS.Spacing.xs) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(DS.Colors.textPrimary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 6)
+                        .background {
+                            if ds.reduceTransparency {
+                                Capsule().fill(ds.elevatedBackground)
+                            } else {
+                                Capsule().fill(.regularMaterial)
+                            }
+                        }
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(ds.floatingHUDBorder, lineWidth: 0.75)
+                        )
+                        .shadow(color: ds.floatingHUDShadow.opacity(0.75), radius: 6, x: -1, y: 0)
+
+                    Capsule()
+                        .fill(ds.reduceTransparency ? AnyShapeStyle(DS.Colors.textSecondary.opacity(0.45)) : AnyShapeStyle(.regularMaterial))
+                        .frame(width: DS.Metrics.grabberHoverWidth, height: DS.Metrics.grabberHeight + 10)
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(ds.floatingHUDBorder, lineWidth: 0.75)
+                        )
+                }
+                .padding(.trailing, DS.Spacing.xs)
+                .offset(x: max(min(dragOffset * 0.35, 0), -12))
+                .transition(.opacity.combined(with: .scale(scale: 0.92)))
+            }
+        }
+        .frame(width: isHovered ? 44 : 20, height: DS.Metrics.grabberHeight + 48, alignment: .trailing)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            withAnimation(ds.fastAnimation) {
+                isHovered = hovering
+            }
+        }
+        .onTapGesture {
+            onCollapse()
+        }
+        .gesture(
+            DragGesture(minimumDistance: 8)
+                .onChanged { value in
+                    dragOffset = value.translation.width
+                }
+                .onEnded { value in
+                    dragOffset = 0
+                    if value.translation.width <= -20 {
+                        onCollapse()
+                    }
+                }
+        )
+        .accessibilityElement()
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(Text(helpText))
+        .help(helpText)
     }
 }

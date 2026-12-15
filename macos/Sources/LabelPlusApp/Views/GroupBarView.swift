@@ -12,9 +12,11 @@ private struct EditableCategory: Identifiable {
 struct GroupBarView: View {
     @ObservedObject var viewModel: WorkspaceViewModel
     @Environment(\.dsAppearance) private var ds
+    @Namespace private var viewModeNamespace
     @State private var isCreatingGroup = false
     @State private var editingCategory: EditableCategory?
     @State private var hoveredCategoryIndex: UInt32?
+    @State private var isHoveringViewMode = false
 
     private var settingsStore: AppSettingsStore {
         viewModel.settingsStore
@@ -22,34 +24,31 @@ struct GroupBarView: View {
 
     var body: some View {
         HStack(spacing: DS.Spacing.sm) {
-            // Left: ViewMode toggle (Index / Group) placed directly above the list it controls
-            HStack(spacing: DS.Spacing.xxs) {
-                DSIconButton(
-                    systemImage: "list.number",
-                    accessibilityLabel: ViewMode.index.localizedName(for: settingsStore.appLanguage),
-                    helpText: ViewMode.index.localizedName(for: settingsStore.appLanguage),
-                    isActive: viewModel.viewMode == .index,
-                    size: 24,
-                    iconSize: 11.5
-                ) {
-                    if viewModel.viewMode != .index {
-                        viewModel.toggleViewMode()
-                    }
+            // Left: Single-click sliding ViewMode toggle (Index / Group) placed directly above the list
+            Button {
+                withAnimation(ds.reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84)) {
+                    viewModel.toggleViewMode()
                 }
-
-                DSIconButton(
-                    systemImage: "folder",
-                    accessibilityLabel: ViewMode.group.localizedName(for: settingsStore.appLanguage),
-                    helpText: ViewMode.group.localizedName(for: settingsStore.appLanguage),
-                    isActive: viewModel.viewMode == .group,
-                    size: 24,
-                    iconSize: 11.5
-                ) {
-                    if viewModel.viewMode != .group {
-                        viewModel.toggleViewMode()
-                    }
+            } label: {
+                HStack(spacing: DS.Spacing.xxs) {
+                    viewModeIconSegment(mode: .index, systemImage: "list.number")
+                    viewModeIconSegment(mode: .group, systemImage: "folder")
+                }
+                .padding(2)
+                .background(
+                    Capsule()
+                        .fill(isHoveringViewMode ? ds.hoverFill : ds.controlSubtleFill)
+                )
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering in
+                withAnimation(ds.fastAnimation) {
+                    isHoveringViewMode = hovering
                 }
             }
+            .accessibilityLabel(Text(viewModel.viewMode.localizedName(for: settingsStore.appLanguage)))
+            .help("\(viewModel.viewMode.localizedName(for: settingsStore.appLanguage)) — \(settingsStore.t("panel.toggle_view_mode_help"))")
 
             DSSeparator(.vertical, weight: .subtle)
                 .frame(height: 14)
@@ -149,6 +148,21 @@ struct GroupBarView: View {
                 viewModel.updateCategory(index: item.category.index, name: name, colorHex: colorHex)
             }
         }
+    }
+
+    private func viewModeIconSegment(mode: ViewMode, systemImage: String) -> some View {
+        let isSelected = viewModel.viewMode == mode
+        return Image(systemName: systemImage)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(isSelected ? DS.Colors.accent : DS.Colors.textSecondary)
+            .frame(width: 24, height: 20)
+            .background {
+                if isSelected {
+                    Capsule()
+                        .fill(DS.Colors.accent.opacity(ds.isDark ? 0.24 : 0.14))
+                        .matchedGeometryEffect(id: "rightPanelViewModeActivePill", in: viewModeNamespace)
+                }
+            }
     }
 }
 

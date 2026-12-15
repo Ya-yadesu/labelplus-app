@@ -109,18 +109,6 @@ struct PageThumbnailSidebarView: View {
                 }
 
                 Spacer(minLength: DS.Spacing.xs)
-
-                DSIconButton(
-                    systemImage: "sidebar.left",
-                    accessibilityLabel: settingsStore.t("menu.view.hide_thumbnails"),
-                    helpText: settingsStore.t("sidebar.pages.collapse_help"),
-                    size: 24,
-                    iconSize: 12.5
-                ) {
-                    withAnimation(ds.standardAnimation) {
-                        layoutState.isThumbnailSidebarVisible = false
-                    }
-                }
             }
             .padding(.horizontal, DS.Spacing.md)
             .frame(height: DS.Metrics.subBarHeight)
@@ -217,6 +205,15 @@ struct PageThumbnailSidebarView: View {
                 ds.panelBackground
             } else {
                 SidebarMaterialBackground(reduceTransparency: ds.reduceTransparency)
+            }
+        }
+        .overlay(alignment: .trailing) {
+            // Symmetric hover-revealed collapse handle at the exact same vertical-center position
+            // as the expand grabber, kept strictly inside sidebar bounds so it never occludes the canvas.
+            SidebarRightEdgeCollapseHandle(
+                helpText: settingsStore.t("sidebar.pages.collapse_help")
+            ) {
+                layoutState.isThumbnailSidebarVisible = false
             }
         }
     }

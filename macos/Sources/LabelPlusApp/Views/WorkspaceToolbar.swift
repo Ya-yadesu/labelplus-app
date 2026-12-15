@@ -2,10 +2,15 @@ import AppKit
 import LabelPlusEngine
 import SwiftUI
 
-/// Native macOS Unified Toolbar with all global actions right-aligned:
-/// - Leading (system): traffic lights + clean document filename & concise subtitle
-/// - Center: spacious breathing room (WorkMode moved to canvas top-right HUD; ViewMode moved to right panel)
-/// - Trailing (flush right): Proofread controls (+ targets & filter when active), Search, Right Panel toggle
+/// Native macOS Unified Toolbar with strict right-to-left positional stability:
+/// From right to left:
+///   1 (rightmost): Right workspace panel toggle (`sidebar.right`) — never shifts
+///   2: Find & Replace (`magnifyingglass`) — never shifts
+///   3: Proofread mode entry / session menu — never shifts
+///   4 (proofread dual only): Filter menu (`全部 / 仅看差异 / 未完成 / 已完成`)
+///   5 (v2 proofread project only): Output targets popover (`doc.badge.gearshape`)
+/// Adding/removing proofread-only controls to the LEFT guarantees existing right-anchored
+/// controls never shift position or trigger unnecessary layout jumps when toggling modes.
 struct WorkspaceToolbarContent: ToolbarContent {
     @ObservedObject var viewModel: WorkspaceViewModel
     @ObservedObject var layoutState: WorkspaceLayoutState
@@ -16,12 +21,13 @@ struct WorkspaceToolbarContent: ToolbarContent {
     }
 
     var body: some ToolbarContent {
-        // Flexible space pushes all workspace controls flush to the right edge of the titlebar.
+        // Flexible spacer anchors every toolbar control flush to the right edge.
         ToolbarItem(placement: .automatic) {
             Spacer()
         }
 
-        ToolbarItemGroup(placement: .primaryAction) {
+        // Right-to-left #5 (only for v2 proofread projects): Inspectable JSON + companion .txt targets
+        ToolbarItem(placement: .primaryAction) {
             if viewModel.reviewMode.isInProofreadSession && viewModel.isProofreadSession {
                 Button {
                     isShowingProofreadTargetsPopover.toggle()
@@ -34,13 +40,22 @@ struct WorkspaceToolbarContent: ToolbarContent {
                     ProofreadTargetsPopoverView(viewModel: viewModel)
                 }
             }
+        }
 
-            proofreadToolbarControl
-
+        // Right-to-left #4 (only in dual proofread mode): Filter (All / Changed / Unreviewed / Completed)
+        ToolbarItem(placement: .primaryAction) {
             if viewModel.reviewMode == .proofreadDual {
                 proofreadFilterMenu
             }
+        }
 
+        // Right-to-left #3: Proofread entry / session toggle & menu (stable position)
+        ToolbarItem(placement: .primaryAction) {
+            proofreadToolbarControl
+        }
+
+        // Right-to-left #2: Find & Replace (stable position)
+        ToolbarItem(placement: .primaryAction) {
             Button {
                 if viewModel.searchState.isShowing {
                     viewModel.closeSearchReplaceBar()
@@ -51,11 +66,12 @@ struct WorkspaceToolbarContent: ToolbarContent {
                 Image(systemName: "magnifyingglass")
             }
             .help(settingsStore.t("toolbar.search_help"))
+        }
 
+        // Right-to-left #1 (rightmost): Toggle right workspace panel (stable position)
+        ToolbarItem(placement: .primaryAction) {
             Button {
-                withAnimation(.easeInOut(duration: DS.Motion.standardDuration)) {
-                    layoutState.toggleRightPanel()
-                }
+                layoutState.toggleRightPanel()
             } label: {
                 Image(systemName: "sidebar.right")
             }
@@ -70,8 +86,9 @@ struct WorkspaceToolbarContent: ToolbarContent {
             Button {
                 viewModel.handlePrimaryReviewModeButtonTap()
             } label: {
-                Label(settingsStore.t("panel.review.btn_enter"), systemImage: "doc.on.doc")
+                Image(systemName: "doc.on.doc")
             }
+            .accessibilityLabel(Text(settingsStore.t("panel.review.btn_enter")))
             .help(settingsStore.t("panel.review.btn_enter_help"))
 
         case .proofreadDual, .proofreadSingleHidden:
@@ -113,16 +130,18 @@ struct WorkspaceToolbarContent: ToolbarContent {
                     }
                 }
             } label: {
-                Label(
-                    isDual
-                        ? settingsStore.t("panel.review.btn_dual")
-                        : settingsStore.t("panel.review.btn_single"),
-                    systemImage: isDual ? "checkmark.shield.fill" : "eye.slash.fill"
-                )
-                .foregroundStyle(isDual ? DS.Colors.proofread : DS.Colors.warning)
+                Image(systemName: isDual ? "checkmark.shield.fill" : "eye.slash.fill")
+                    .foregroundStyle(isDual ? DS.Colors.proofread : DS.Colors.warning)
             } primaryAction: {
                 viewModel.handlePrimaryReviewModeButtonTap()
             }
+            .accessibilityLabel(
+                Text(
+                    isDual
+                        ? settingsStore.t("panel.review.btn_dual")
+                        : settingsStore.t("panel.review.btn_single")
+                )
+            )
             .help(
                 isDual
                     ? settingsStore.t("panel.review.btn_dual_help")
@@ -149,15 +168,15 @@ struct WorkspaceToolbarContent: ToolbarContent {
                 }
             }
         } label: {
-            Label(
-                viewModel.reviewFilter.localizedName(for: settingsStore.appLanguage),
-                systemImage: isFiltered
+            Image(
+                systemName: isFiltered
                     ? "line.3.horizontal.decrease.circle.fill"
                     : "line.3.horizontal.decrease.circle"
             )
             .foregroundStyle(isFiltered ? DS.Colors.diffModified : DS.Colors.textPrimary)
         }
-        .help("筛选校对列表（全部 / 仅看差异 / 未完成 / 已完成）")
+        .accessibilityLabel(Text(viewModel.reviewFilter.localizedName(for: settingsStore.appLanguage)))
+        .help("\(viewModel.reviewFilter.localizedName(for: settingsStore.appLanguage)) — 筛选校对列表（全部 / 仅看差异 / 未完成 / 已完成）")
     }
 }
 

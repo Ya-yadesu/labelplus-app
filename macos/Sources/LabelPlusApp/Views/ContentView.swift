@@ -44,19 +44,6 @@ struct ContentView: View {
             )
 
             HSplitView {
-                if layoutState.isThumbnailSidebarVisible {
-                    PageThumbnailSidebarView(
-                        viewModel: viewModel,
-                        layoutState: layoutState
-                    )
-                    .frame(
-                        minWidth: DS.Metrics.sidebarMinWidth,
-                        idealWidth: DS.Metrics.sidebarIdealWidth,
-                        maxWidth: DS.Metrics.sidebarMaxWidth,
-                        maxHeight: .infinity
-                    )
-                }
-
                 CanvasWorkspaceView(
                     viewModel: viewModel,
                     layoutState: layoutState
