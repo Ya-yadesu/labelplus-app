@@ -104,6 +104,69 @@ struct DSAppearance: Equatable {
         isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.04)
     }
 
+    // MARK: - Search Match Highlights (Unified Editor + Label List)
+
+    /// Vivid golden-yellow fill for the initial rounded-rect bounce pill when jumping to a match.
+    var searchBounceFillNSColor: NSColor {
+        NSColor(srgbRed: 1.0, green: 0.87, blue: 0.14, alpha: 0.98)
+    }
+
+    var searchBounceStrokeNSColor: NSColor {
+        NSColor(srgbRed: 0.86, green: 0.58, blue: 0.0, alpha: 0.78)
+    }
+
+    var searchBounceTextNSColor: NSColor {
+        NSColor(srgbRed: 0.11, green: 0.09, blue: 0.03, alpha: 1.0)
+    }
+
+    /// High-visibility persistent fill for the active (currently focused) match inside MacTextEditor.
+    var searchActiveHighlightFillNSColor: NSColor {
+        if isDark {
+            return NSColor(srgbRed: 1.0, green: 0.80, blue: 0.16, alpha: increaseContrast ? 0.52 : 0.44)
+        }
+        return NSColor(srgbRed: 1.0, green: 0.78, blue: 0.10, alpha: increaseContrast ? 0.64 : 0.54)
+    }
+
+    /// Crisp border for the active persistent match so it stands out immediately even if the bounce was missed.
+    var searchActiveHighlightStrokeNSColor: NSColor {
+        if isDark {
+            return NSColor(srgbRed: 1.0, green: 0.86, blue: 0.30, alpha: 0.92)
+        }
+        return NSColor(srgbRed: 0.85, green: 0.52, blue: 0.0, alpha: 0.90)
+    }
+
+    /// Persistent rounded-rect fill for secondary matches within the same edited label.
+    var searchSecondaryHighlightFillNSColor: NSColor {
+        if isDark {
+            return NSColor(srgbRed: 1.0, green: 0.82, blue: 0.20, alpha: increaseContrast ? 0.30 : 0.24)
+        }
+        return NSColor(srgbRed: 1.0, green: 0.82, blue: 0.16, alpha: increaseContrast ? 0.36 : 0.28)
+    }
+
+    /// Matching row overlay color in the label list / proofread table — same warm amber-gold hue as editor persistence.
+    var searchMatchRowOverlay: Color {
+        if isDark {
+            return Color(nsColor: NSColor(srgbRed: 1.0, green: 0.80, blue: 0.16, alpha: increaseContrast ? 0.28 : 0.22))
+        }
+        return Color(nsColor: NSColor(srgbRed: 1.0, green: 0.78, blue: 0.10, alpha: increaseContrast ? 0.32 : 0.25))
+    }
+
+    /// Stronger row overlay when the matching label is currently selected or is the active jump target.
+    var searchActiveMatchRowOverlay: Color {
+        if isDark {
+            return Color(nsColor: NSColor(srgbRed: 1.0, green: 0.80, blue: 0.16, alpha: increaseContrast ? 0.40 : 0.32))
+        }
+        return Color(nsColor: NSColor(srgbRed: 1.0, green: 0.78, blue: 0.10, alpha: increaseContrast ? 0.46 : 0.36))
+    }
+
+    /// Crisp border accent for the active search-match row in the label list / proofread table.
+    var searchMatchRowBorder: Color {
+        if isDark {
+            return Color(nsColor: NSColor(srgbRed: 1.0, green: 0.85, blue: 0.28, alpha: 0.70))
+        }
+        return Color(nsColor: NSColor(srgbRed: 0.85, green: 0.52, blue: 0.0, alpha: 0.65))
+    }
+
     // MARK: - Separators & Floating HUD (§2.2, §5)
 
     var panelSeparator: Color {

@@ -4,10 +4,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Main macOS native workspace window (D3, D4):
-/// - Top: Unified macOS Window Toolbar (filename leading next to traffic lights, all global tools in titlebar)
+/// - Top: Unified macOS Window Toolbar (filename leading next to traffic lights, global tools in titlebar)
 /// - Optional safety banner (ambiguous companion .txt conflict — never truncated/hidden)
-/// - Optional inline non-blocking Search & Replace bar (`⌘F`)
-/// - Main Split: [Collapsible Page Thumbnail Sidebar (default hidden)] | [Edge-to-Edge Canvas] | [Collapsible Right Panel + Right Footer StatsBar]
+/// - Main Split: [Collapsible Page Thumbnail Sidebar (default hidden)] | [Edge-to-Edge Canvas] | [Collapsible Right Panel (with inline Search drawer in Editor) + Right Footer StatsBar]
 struct ContentView: View {
     @ObservedObject var viewModel: WorkspaceViewModel
     @ObservedObject var layoutState: WorkspaceLayoutState
@@ -37,11 +36,6 @@ struct ContentView: View {
                 ambiguousCompanionBanner(pending)
                 DSSeparator(.horizontal, weight: .subtle)
             }
-
-            SearchReplaceBarHost(
-                viewModel: viewModel,
-                searchState: viewModel.searchState
-            )
 
             let isProofreadDual = viewModel.reviewMode == .proofreadDual
             ProportionalWorkspaceSplitView(
@@ -103,6 +97,13 @@ struct ContentView: View {
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDroppedProviders(providers)
         }
+        .background(
+            SearchPanelVisibilityObserver(
+                viewModel: viewModel,
+                layoutState: layoutState,
+                searchState: viewModel.searchState
+            )
+        )
         .background(
             WindowCloseGuard(
                 isDirty: viewModel.snapshot.isDirty,
@@ -217,14 +218,32 @@ struct ContentView: View {
     }
 }
 
-private struct SearchReplaceBarHost: View {
+/// Lightweight observer ensuring `⌘F` automatically reveals the right workspace panel
+/// and unfolds the editor area without forcing `ContentView` to redraw on search keystrokes.
+private struct SearchPanelVisibilityObserver: View {
     let viewModel: WorkspaceViewModel
+    let layoutState: WorkspaceLayoutState
     @ObservedObject var searchState: SearchReplaceState
 
     var body: some View {
-        if searchState.isShowing {
-            SearchReplaceBarView(viewModel: viewModel, searchState: searchState)
-            DSSeparator(.horizontal, weight: .subtle)
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onChange(of: searchState.isShowing) { isShowing in
+                guard isShowing else { return }
+                revealEditorForSearch()
+            }
+            .onChange(of: searchState.focusTrigger) { _ in
+                guard searchState.isShowing else { return }
+                revealEditorForSearch()
+            }
+    }
+
+    private func revealEditorForSearch() {
+        if !layoutState.isRightPanelVisible {
+            layoutState.isRightPanelVisible = true
+        }
+        if !viewModel.isEditorExpanded {
+            viewModel.isEditorExpanded = true
         }
     }
 }

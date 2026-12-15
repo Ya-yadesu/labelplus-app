@@ -11,6 +11,7 @@ struct LabelTreePanelView: View {
     @ObservedObject var viewModel: WorkspaceViewModel
     @ObservedObject var settingsStore: AppSettingsStore
     @ObservedObject var layoutState: WorkspaceLayoutState
+    @ObservedObject var searchState: SearchReplaceState
     @Environment(\.dsAppearance) var ds
     @State var expandedGroups: Set<UInt32> = Set(0..<32)
     @State var hoveredLabelIndex: Int?
@@ -27,6 +28,7 @@ struct LabelTreePanelView: View {
         self.viewModel = viewModel
         self.settingsStore = viewModel.settingsStore
         self.layoutState = layoutState
+        self.searchState = viewModel.searchState
     }
 
     var body: some View {

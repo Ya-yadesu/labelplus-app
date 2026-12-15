@@ -274,11 +274,25 @@ extension LabelTreePanelView {
     ) -> some View {
         let isSelected = viewModel.isProofreadRowSelected(row)
         let isHovered = hoveredProofreadRowID == row.id
+        let isSearchMatch: Bool = {
+            guard !row.isDeleted, let rid = row.proofreadRuntimeId else { return false }
+            return searchState.containsMatch(runtimeId: rid)
+        }()
+        let isActiveSearchMatch: Bool = {
+            guard !row.isDeleted, let rid = row.proofreadRuntimeId else { return false }
+            return searchState.isCurrentMatch(runtimeId: rid)
+        }()
 
-        // State priority (§6.6): selected > hover > soft-deleted subtle tint
+        // State priority (§6.6): selected > search match overlay > hover > soft-deleted subtle tint
         let rowBackground: Color = {
             if isSelected {
-                return row.isDeleted ? DS.Colors.destructive.opacity(ds.isDark ? 0.22 : 0.14) : ds.selectionFill
+                if row.isDeleted {
+                    return DS.Colors.destructive.opacity(ds.isDark ? 0.22 : 0.14)
+                }
+                return isSearchMatch ? ds.searchActiveMatchRowOverlay : ds.selectionFill
+            }
+            if isSearchMatch {
+                return isActiveSearchMatch ? ds.searchActiveMatchRowOverlay : ds.searchMatchRowOverlay
             }
             if isHovered {
                 return row.isDeleted ? DS.Colors.destructive.opacity(0.08) : ds.hoverFill
@@ -294,7 +308,7 @@ extension LabelTreePanelView {
                 // Left cell: Original read-only translation baseline
                 proofreadTranslationCell(row: row)
                     .frame(width: leftWidth, alignment: .leading)
-                    .background(isSelected ? Color.clear : ds.referenceColumnTint)
+                    .background((isSelected || isSearchMatch) ? Color.clear : ds.referenceColumnTint)
 
                 staticProofreadColumnHairline()
 
@@ -304,9 +318,18 @@ extension LabelTreePanelView {
             }
             .frame(minHeight: ds.rowMinHeight)
             .fixedSize(horizontal: false, vertical: true)
-            .background(rowBackground)
+            .background {
+                ZStack {
+                    if isHovered && isSearchMatch && !isSelected {
+                        ds.hoverFill
+                    }
+                    rowBackground
+                }
+            }
             .overlay {
-                if isSelected, let border = ds.selectionBorder {
+                if isSearchMatch && (isActiveSearchMatch || isSelected) {
+                    Rectangle().strokeBorder(ds.searchMatchRowBorder, lineWidth: 1)
+                } else if isSelected, let border = ds.selectionBorder {
                     Rectangle().strokeBorder(border, lineWidth: 1)
                 }
             }

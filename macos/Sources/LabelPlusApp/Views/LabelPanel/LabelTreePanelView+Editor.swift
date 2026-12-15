@@ -62,6 +62,29 @@ extension LabelTreePanelView {
                 selectedLabelCategoryMenu(label: label)
             }
 
+            // Inline Search & Replace toggle placed alongside label number and category pill ("标号 | 框内框外 | 搜索")
+            DSSeparator(.vertical, weight: .subtle)
+                .frame(height: 14)
+                .padding(.horizontal, 2)
+
+            DSIconButton(
+                systemImage: "magnifyingglass",
+                accessibilityLabel: settingsStore.t("toolbar.search_help"),
+                helpText: settingsStore.t("toolbar.search_help"),
+                isActive: searchState.isShowing,
+                size: 22,
+                iconSize: 11.5
+            ) {
+                if searchState.isShowing {
+                    viewModel.closeSearchReplaceBar()
+                } else {
+                    if !viewModel.isEditorExpanded {
+                        viewModel.isEditorExpanded = true
+                    }
+                    viewModel.openSearchReplaceBar()
+                }
+            }
+
             Spacer(minLength: DS.Spacing.xs)
 
             if let label = viewModel.currentLabel, !label.isDeleted {
@@ -86,8 +109,21 @@ extension LabelTreePanelView {
         .background(ds.subHeaderFill)
     }
 
-    @ViewBuilder
     var editorBodyContent: some View {
+        VStack(spacing: 0) {
+            AnimatedInlineSearchDrawer(isShowing: searchState.isShowing) {
+                VStack(spacing: 0) {
+                    SearchReplaceBarView(viewModel: viewModel, searchState: searchState)
+                    DSSeparator(.horizontal, weight: .subtle)
+                }
+            }
+
+            editorMainPaneContent
+        }
+    }
+
+    @ViewBuilder
+    private var editorMainPaneContent: some View {
         if viewModel.reviewMode == .proofreadDual,
            let deletedEntry = viewModel.selectedDeletedReferenceEntry {
                     deletedEntryRecoveryPane(
@@ -135,6 +171,14 @@ extension LabelTreePanelView {
                         }
 
                         let editorTargetID = "\(viewModel.sessionGeneration)-\(currentLabel.runtimeId)"
+                        let editorHighlightColors = MacTextEditorSearchHighlightColors(
+                            bounceFill: ds.searchBounceFillNSColor,
+                            bounceStroke: ds.searchBounceStrokeNSColor,
+                            bounceText: ds.searchBounceTextNSColor,
+                            activeFill: ds.searchActiveHighlightFillNSColor,
+                            activeStroke: ds.searchActiveHighlightStrokeNSColor,
+                            secondaryFill: ds.searchSecondaryHighlightFillNSColor
+                        )
                         MacTextEditor(
                             text: Binding(
                                 get: { viewModel.currentLabel?.effectiveText ?? "" },
@@ -144,6 +188,10 @@ extension LabelTreePanelView {
                             isEditable: true,
                             focusTrigger: viewModel.focusEditorTrigger,
                             selectionRequest: viewModel.editorSelectionRequest,
+                            searchHighlightRanges: searchState.matchRanges(for: currentLabel.runtimeId),
+                            activeSearchHighlightRange: searchState.activeMatchRange(for: currentLabel.runtimeId),
+                            searchHighlightColors: editorHighlightColors,
+                            reduceMotion: ds.reduceMotion,
                             fontSize: settingsStore.editorFontSize,
                             backgroundColor: ds.editorBackgroundNSColor,
                             textColor: ds.editorTextNSColor,

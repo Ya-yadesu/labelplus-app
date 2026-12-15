@@ -11,6 +11,8 @@ extension LabelTreePanelView {
                     ForEach(Array(page.labels.enumerated()), id: \.element.runtimeId) { idx, label in
                         let isSelected = viewModel.selectedLabelIndex == idx
                         let isHovered = hoveredLabelIndex == idx
+                        let isSearchMatch = !label.isDeleted && searchState.containsMatch(runtimeId: label.runtimeId)
+                        let isActiveSearchMatch = !label.isDeleted && searchState.isCurrentMatch(runtimeId: label.runtimeId)
                         let displayNum = displayMap[idx]
 
                         labelRow(index: idx, displayNumber: displayNum, label: label, isSelected: isSelected)
@@ -18,14 +20,19 @@ extension LabelTreePanelView {
                             .padding(.horizontal, DS.Spacing.sm)
                             .frame(minHeight: ds.rowMinHeight)
                             .background(
-                                RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
-                                    .fill(isSelected ? ds.selectionFill : (isHovered ? ds.hoverFill : Color.clear))
+                                standardRowBackground(
+                                    isSelected: isSelected,
+                                    isHovered: isHovered,
+                                    isSearchMatch: isSearchMatch,
+                                    isActiveSearchMatch: isActiveSearchMatch
+                                )
                             )
                             .overlay {
-                                if isSelected, let border = ds.selectionBorder {
-                                    RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
-                                        .strokeBorder(border, lineWidth: 1)
-                                }
+                                standardRowBorder(
+                                    isSelected: isSelected,
+                                    isSearchMatch: isSearchMatch,
+                                    isActiveSearchMatch: isActiveSearchMatch
+                                )
                             }
                             .contentShape(Rectangle())
                             .onHover { hovering in
@@ -113,6 +120,8 @@ extension LabelTreePanelView {
                                 ForEach(matching, id: \.element.runtimeId) { idx, label in
                                     let isSelected = viewModel.selectedLabelIndex == idx
                                     let isHovered = hoveredLabelIndex == idx
+                                    let isSearchMatch = !label.isDeleted && searchState.containsMatch(runtimeId: label.runtimeId)
+                                    let isActiveSearchMatch = !label.isDeleted && searchState.isCurrentMatch(runtimeId: label.runtimeId)
                                     let displayNum = displayMap[idx]
                                     labelRow(index: idx, displayNumber: displayNum, label: label, isSelected: isSelected)
                                         .padding(.vertical, ds.rowVerticalInset)
@@ -120,14 +129,19 @@ extension LabelTreePanelView {
                                         .padding(.leading, DS.Spacing.sm)
                                         .frame(minHeight: ds.rowMinHeight)
                                         .background(
-                                            RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
-                                                .fill(isSelected ? ds.selectionFill : (isHovered ? ds.hoverFill : Color.clear))
+                                            standardRowBackground(
+                                                isSelected: isSelected,
+                                                isHovered: isHovered,
+                                                isSearchMatch: isSearchMatch,
+                                                isActiveSearchMatch: isActiveSearchMatch
+                                            )
                                         )
                                         .overlay {
-                                            if isSelected, let border = ds.selectionBorder {
-                                                RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
-                                                    .strokeBorder(border, lineWidth: 1)
-                                            }
+                                            standardRowBorder(
+                                                isSelected: isSelected,
+                                                isSearchMatch: isSearchMatch,
+                                                isActiveSearchMatch: isActiveSearchMatch
+                                            )
                                         }
                                         .contentShape(Rectangle())
                                         .onHover { hovering in
@@ -196,6 +210,43 @@ extension LabelTreePanelView {
 
     func categoryHexString(forIndex categoryIndex: UInt32) -> String {
         viewModel.snapshot.categories.first(where: { $0.index == categoryIndex })?.colorHex ?? "007AFF"
+    }
+
+    /// Unified row fill layering selection, hover, and the persistent search-match overlay.
+    @ViewBuilder
+    private func standardRowBackground(
+        isSelected: Bool,
+        isHovered: Bool,
+        isSearchMatch: Bool,
+        isActiveSearchMatch: Bool
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+        ZStack {
+            if isSelected {
+                shape.fill(isSearchMatch ? ds.searchActiveMatchRowOverlay : ds.selectionFill)
+            } else {
+                if isHovered {
+                    shape.fill(ds.hoverFill)
+                }
+                if isSearchMatch {
+                    shape.fill(isActiveSearchMatch ? ds.searchActiveMatchRowOverlay : ds.searchMatchRowOverlay)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func standardRowBorder(
+        isSelected: Bool,
+        isSearchMatch: Bool,
+        isActiveSearchMatch: Bool
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+        if isSearchMatch && (isActiveSearchMatch || isSelected) {
+            shape.strokeBorder(ds.searchMatchRowBorder, lineWidth: 1)
+        } else if isSelected, let border = ds.selectionBorder {
+            shape.strokeBorder(border, lineWidth: 1)
+        }
     }
 
     @ViewBuilder

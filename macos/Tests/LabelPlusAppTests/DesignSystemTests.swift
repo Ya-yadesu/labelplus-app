@@ -253,4 +253,54 @@ final class DesignSystemTests: XCTestCase {
         XCTAssertEqual(collapsed.editorTotalHeight, 32, accuracy: 0.01)
         XCTAssertEqual(collapsed.topHeight + collapsed.dividerHeight + collapsed.editorTotalHeight, 700, accuracy: 0.5)
     }
+
+    // MARK: - Search Match Highlight Lookup Caches
+
+    @MainActor
+    func testSearchHighlightLookupCachesAndVisibilityGating() throws {
+        let suiteName = "com.labelplus.ds.search.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = AppSettingsStore(
+            userDefaults: defaults,
+            storageKey: "settings",
+            secretStore: InMemorySecretStore(),
+            persistDebounceInterval: 0
+        )
+        let vm = WorkspaceViewModel(settingsStore: store)
+        vm.addPage(name: "01.jpg")
+        vm.addLabel(x: 0.2, y: 0.2, translation: "只是想要与你一起，与你同行")
+        vm.addLabel(x: 0.5, y: 0.5, translation: "毫无关系的台词")
+        vm.addLabel(x: 0.7, y: 0.7, translation: "再次与你相遇")
+
+        let page = try XCTUnwrap(vm.currentPage)
+        let id0 = page.labels[0].runtimeId
+        let id1 = page.labels[1].runtimeId
+        let id2 = page.labels[2].runtimeId
+
+        vm.openSearchReplaceBar()
+        vm.searchQuery = "与你"
+        vm.refreshSearchMatches(autoJumpToFirst: false)
+
+        XCTAssertTrue(vm.searchState.isHighlightActive)
+        XCTAssertTrue(vm.searchState.containsMatch(runtimeId: id0))
+        XCTAssertFalse(vm.searchState.containsMatch(runtimeId: id1))
+        XCTAssertTrue(vm.searchState.containsMatch(runtimeId: id2))
+        XCTAssertEqual(vm.searchState.matchRanges(for: id0).count, 2)
+        XCTAssertEqual(vm.searchState.matchRanges(for: id2).count, 1)
+
+        // Jumping to second match inside label 0 marks id0 as active match with exact range
+        vm.jumpToSearchMatch(at: 1)
+        XCTAssertTrue(vm.searchState.isCurrentMatch(runtimeId: id0))
+        XCTAssertFalse(vm.searchState.isCurrentMatch(runtimeId: id2))
+        XCTAssertEqual(vm.searchState.activeMatchRange(for: id0), vm.searchState.matchRanges(for: id0)[1])
+
+        // Closing the search bar immediately clears active highlight overlays
+        vm.closeSearchReplaceBar()
+        XCTAssertFalse(vm.searchState.isHighlightActive)
+        XCTAssertFalse(vm.searchState.containsMatch(runtimeId: id0))
+        XCTAssertTrue(vm.searchState.matchRanges(for: id0).isEmpty)
+        XCTAssertNil(vm.searchState.activeMatchRange(for: id0))
+    }
 }

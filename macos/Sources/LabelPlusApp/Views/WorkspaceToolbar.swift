@@ -5,10 +5,9 @@ import SwiftUI
 /// Native macOS Unified Toolbar with strict right-to-left positional stability:
 /// From right to left:
 ///   1 (rightmost): Right workspace panel toggle (`sidebar.right`) — never shifts
-///   2: Find & Replace (`magnifyingglass`) — never shifts
-///   3: Proofread mode entry / session menu — never shifts
-///   4 (proofread dual only): Filter menu (`全部 / 仅看差异 / 未完成 / 已完成`)
-///   5 (v2 proofread project only): Output targets popover (`doc.badge.gearshape`)
+///   2: Proofread mode entry / session menu — never shifts
+///   3 (proofread dual only): Filter menu (`全部 / 仅看差异 / 未完成 / 已完成`)
+///   4 (v2 proofread project only): Output targets popover (`doc.badge.gearshape`)
 /// Adding/removing proofread-only controls to the LEFT guarantees existing right-anchored
 /// controls never shift position or trigger unnecessary layout jumps when toggling modes.
 struct WorkspaceToolbarContent: ToolbarContent {
@@ -26,7 +25,7 @@ struct WorkspaceToolbarContent: ToolbarContent {
             Spacer()
         }
 
-        // Right-to-left #5 (only for v2 proofread projects): Inspectable JSON + companion .txt targets
+        // Right-to-left #4 (only for v2 proofread projects): Inspectable JSON + companion .txt targets
         ToolbarItem(placement: .primaryAction) {
             if viewModel.reviewMode.isInProofreadSession && viewModel.isProofreadSession {
                 Button {
@@ -42,30 +41,16 @@ struct WorkspaceToolbarContent: ToolbarContent {
             }
         }
 
-        // Right-to-left #4 (only in dual proofread mode): Filter (All / Changed / Unreviewed / Completed)
+        // Right-to-left #3 (only in dual proofread mode): Filter (All / Changed / Unreviewed / Completed)
         ToolbarItem(placement: .primaryAction) {
             if viewModel.reviewMode == .proofreadDual {
                 proofreadFilterMenu
             }
         }
 
-        // Right-to-left #3: Proofread entry / session toggle & menu (stable position)
+        // Right-to-left #2: Proofread entry / session toggle & menu (stable position)
         ToolbarItem(placement: .primaryAction) {
             proofreadToolbarControl
-        }
-
-        // Right-to-left #2: Find & Replace (stable position)
-        ToolbarItem(placement: .primaryAction) {
-            Button {
-                if viewModel.searchState.isShowing {
-                    viewModel.closeSearchReplaceBar()
-                } else {
-                    viewModel.openSearchReplaceBar()
-                }
-            } label: {
-                Image(systemName: "magnifyingglass")
-            }
-            .help(settingsStore.t("toolbar.search_help"))
         }
 
         // Right-to-left #1 (rightmost): Toggle right workspace panel (stable position)
