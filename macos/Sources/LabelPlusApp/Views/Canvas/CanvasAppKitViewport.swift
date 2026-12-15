@@ -279,7 +279,6 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
                 palette: palette,
                 metrics: metrics,
                 workMode: viewModel.workMode,
-                modeToggleHint: settingsStore.binding(for: .modeToggle).displayString,
                 selectedLabelIndex: viewModel.selectedLabelIndex,
                 categoryColorMap: categoryColors,
                 markedLabelIDs: viewModel.markedLabelIDs,
@@ -291,7 +290,7 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
                 effectivePinRadius: effectivePinRadius,
                 colorOpacity: settingsStore.labelColorOpacity,
                 textOpaque: settingsStore.labelTextOpaque,
-                showSelectedStroke: settingsStore.labelSelectedStroke,
+                selectedHighlightStyle: settingsStore.labelSelectedHighlightStyle,
                 darkModeCanvasDimOpacity: dimOpacity
             )
             docView.updateHostedView(rootView: visual, size: metrics.documentSize)
@@ -358,15 +357,30 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
         func handleDeletedGhostSelected(_ entry: LabelDiffEntry, clickCount: Int) {
             if clickCount >= 2 {
                 viewModel.restoreDeletedReferenceLabel(entry)
+                if let restoredID = viewModel.currentLabel?.runtimeId {
+                    viewModel.canvasHoverState.suppressUntilExit(id: CanvasHoverPreviewModel.labelID(restoredID))
+                }
             } else {
                 // Direct click on canvas ghost should not jump the viewport away from cursor
                 viewModel.selectDeletedReferenceEntry(entry, centerCanvas: false)
+                let refNum = Int(entry.referenceIndex ?? 0) + 1
+                viewModel.canvasHoverState.suppressUntilExit(
+                    id: CanvasHoverPreviewModel.deletedGhostID(
+                        referenceNumber: refNum,
+                        candidateRuntimeID: entry.candidateRuntimeId
+                    )
+                )
             }
         }
 
         func handlePinSelected(_ index: Int) {
             // Clicking directly on a pin on the canvas should never jump the viewport away from the cursor
             viewModel.selectLabel(index, focusEditor: viewModel.workMode == .input, centerCanvas: false)
+            if let page = viewModel.currentPage, page.labels.indices.contains(index) {
+                viewModel.canvasHoverState.suppressUntilExit(
+                    id: CanvasHoverPreviewModel.labelID(page.labels[index].runtimeId)
+                )
+            }
         }
 
         func handlePinDragged(_ index: Int, documentPoint: CGPoint, coalesce: Bool) {
@@ -395,6 +409,9 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
             let nx = Double((point.x - imgRect.minX) / imgRect.width)
             let ny = Double((point.y - imgRect.minY) / imgRect.height)
             viewModel.addLabel(x: nx, y: ny)
+            if let addedID = viewModel.currentLabel?.runtimeId {
+                viewModel.canvasHoverState.suppressUntilExit(id: CanvasHoverPreviewModel.labelID(addedID))
+            }
         }
 
         func handleSecondaryClick(atDocumentPoint point: CGPoint, event: NSEvent, in view: NSView) {
@@ -637,9 +654,9 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
                     )
                 }
 
-                viewModel.canvasHoverState.update(
+                viewModel.canvasHoverState.scheduleHover(
                     CanvasHoverPreviewModel(
-                        id: "label-\(label.runtimeId)",
+                        id: CanvasHoverPreviewModel.labelID(label.runtimeId),
                         anchorInViewport: anchorInViewport,
                         pinRadius: effectivePinRadius,
                         kind: kind
@@ -655,9 +672,12 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
                 let pinDocY = imgOrigin.y + CGFloat(ry) * scaledH
                 let anchorInViewport = CGPoint(x: pinDocX - clipOrigin.x, y: pinDocY - clipOrigin.y)
                 let refNum = Int(deletedGhost.referenceIndex ?? 0) + 1
-                viewModel.canvasHoverState.update(
+                viewModel.canvasHoverState.scheduleHover(
                     CanvasHoverPreviewModel(
-                        id: "ghost-\(refNum)-\(deletedGhost.candidateRuntimeId ?? 0)",
+                        id: CanvasHoverPreviewModel.deletedGhostID(
+                            referenceNumber: refNum,
+                            candidateRuntimeID: deletedGhost.candidateRuntimeId
+                        ),
                         anchorInViewport: anchorInViewport,
                         pinRadius: max(effectivePinRadius, 7.0),
                         kind: .proofreadDeletedGhost(
@@ -670,7 +690,7 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
                 return
             }
 
-            viewModel.canvasHoverState.clear()
+            viewModel.canvasHoverState.scheduleHover(nil)
         }
     }
 }
@@ -1096,6 +1116,7 @@ final class CanvasDocumentNSView: NSView {
 
     override func rightMouseDown(with event: NSEvent) {
         guard let coordinator else { return }
+        coordinator.clearHoverPreview()
         let docPoint = convert(event.locationInWindow, from: nil)
         coordinator.handleSecondaryClick(atDocumentPoint: docPoint, event: event, in: self)
     }

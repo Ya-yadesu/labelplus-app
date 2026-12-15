@@ -10,79 +10,88 @@ extension LabelTreePanelView {
         return VStack(spacing: 0) {
             p.horizontalHairline
 
-            // TitledPane-style header showing selected label index & collapse toggle
-            Button {
-                withAnimation(.easeInOut(duration: 0.18)) {
-                    viewModel.isEditorExpanded.toggle()
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: viewModel.isEditorExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color.secondary)
+            // TitledPane-style header showing selected label index, collapse toggle, and shortcut info button
+            HStack(spacing: 4) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        viewModel.isEditorExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: viewModel.isEditorExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color.secondary)
 
-                    if let label = viewModel.currentLabel, let idx = viewModel.selectedLabelIndex {
-                        let catColor = viewModel.color(forCategoryIndex: label.categoryIndex)
-                        if label.isDeleted {
+                        if let label = viewModel.currentLabel, let idx = viewModel.selectedLabelIndex {
+                            let catColor = viewModel.color(forCategoryIndex: label.categoryIndex)
+                            if label.isDeleted {
+                                Image(systemName: "trash.slash")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.red)
+                                Text("原 #\(Int(label.originIndex ?? UInt32(idx)) + 1)（已删除）")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.red)
+                                Spacer()
+                            } else {
+                                let displayNum = viewModel.displayNumber(forRawLabelIndex: idx) ?? (idx + 1)
+                                Circle()
+                                    .fill(catColor)
+                                    .frame(width: 8.5, height: 8.5)
+                                Text(settingsStore.f("panel.editor.label_title", displayNum))
+                                    .font(.system(size: 12, weight: .semibold))
+                                if viewModel.reviewMode == .proofreadDual,
+                                   let origIdx = label.originIndex,
+                                   Int(origIdx) + 1 != displayNum {
+                                    Text("原 #\(Int(origIdx) + 1)")
+                                        .font(.system(size: 10, weight: .medium).monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(Capsule().fill(p.controlTrayFill))
+                                }
+                                Text(viewModel.categoryName(forIndex: label.categoryIndex))
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(catColor)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(Capsule().fill(catColor.opacity(p.isDark ? 0.20 : 0.12)))
+                                Spacer()
+                                Text(String(format: "%.3f, %.3f", label.x, label.y))
+                                    .font(.system(size: 10.5).monospacedDigit())
+                                    .foregroundStyle(Color.secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(p.controlTrayFill))
+                            }
+                        } else if let deleted = viewModel.selectedDeletedReferenceEntry {
                             Image(systemName: "trash.slash")
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(.red)
-                            Text("原 #\(Int(label.originIndex ?? UInt32(idx)) + 1)（已删除）")
+                            Text("原 #\(Int(deleted.referenceIndex ?? 0) + 1)（已删除）")
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(.red)
                             Spacer()
                         } else {
-                            let displayNum = viewModel.displayNumber(forRawLabelIndex: idx) ?? (idx + 1)
-                            Circle()
-                                .fill(catColor)
-                                .frame(width: 8.5, height: 8.5)
-                            Text(settingsStore.f("panel.editor.label_title", displayNum))
-                                .font(.system(size: 12, weight: .semibold))
-                            if viewModel.reviewMode == .proofreadDual,
-                               let origIdx = label.originIndex,
-                               Int(origIdx) + 1 != displayNum {
-                                Text("原 #\(Int(origIdx) + 1)")
-                                    .font(.system(size: 10, weight: .medium).monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(Capsule().fill(p.controlTrayFill))
-                            }
-                            Text(viewModel.categoryName(forIndex: label.categoryIndex))
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(catColor)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
-                                .background(Capsule().fill(catColor.opacity(p.isDark ? 0.20 : 0.12)))
-                            Spacer()
-                            Text(String(format: "%.3f, %.3f", label.x, label.y))
-                                .font(.system(size: 10.5).monospacedDigit())
+                            Text(settingsStore.t("panel.editor.empty_header"))
+                                .font(.system(size: 12))
                                 .foregroundStyle(Color.secondary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
-                                .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(p.controlTrayFill))
+                            Spacer()
                         }
-                    } else if let deleted = viewModel.selectedDeletedReferenceEntry {
-                        Image(systemName: "trash.slash")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.red)
-                        Text("原 #\(Int(deleted.referenceIndex ?? 0) + 1)（已删除）")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.red)
-                        Spacer()
-                    } else {
-                        Text(settingsStore.t("panel.editor.empty_header"))
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color.secondary)
-                        Spacer()
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 10)
-                .frame(height: 32)
-                .contentShape(Rectangle())
-                .background(p.toolbarSurface)
+                .buttonStyle(.plain)
+
+                ShortcutHelpInfoButton(
+                    settingsStore: settingsStore,
+                    isProofreadMode: viewModel.reviewMode.isInProofreadSession,
+                    palette: p
+                )
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+            .background(p.toolbarSurface)
 
             if viewModel.isEditorExpanded {
                 p.horizontalHairline

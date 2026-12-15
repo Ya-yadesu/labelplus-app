@@ -58,11 +58,12 @@ extension WorkspaceViewModel {
     func removeLabel(at labelIndex: Int) {
         guard let page = currentPage, page.labels.indices.contains(labelIndex), !page.labels[labelIndex].isDeleted else { return }
         guard let pageIndex = selectedPageIndex else { return }
+        let previousSelectedRuntimeID = currentLabel?.runtimeId
         perform {
             try session.removeLabel(pageIndex: UInt32(pageIndex), labelIndex: UInt32(labelIndex))
             sessionGeneration &+= 1
-            clampSelection()
         }
+        restoreLabelSelection(runtimeID: previousSelectedRuntimeID)
     }
 
     func removeSelectedLabel() {
@@ -185,17 +186,28 @@ extension WorkspaceViewModel {
 
     func undo() {
         guard snapshot.canUndo else { return }
+        let previousSelectedRuntimeID = currentLabel?.runtimeId
         perform {
             try session.undo()
-            clampSelection()
         }
+        restoreLabelSelection(runtimeID: previousSelectedRuntimeID)
     }
 
     func redo() {
         guard snapshot.canRedo else { return }
+        let previousSelectedRuntimeID = currentLabel?.runtimeId
         perform {
             try session.redo()
-            clampSelection()
+        }
+        restoreLabelSelection(runtimeID: previousSelectedRuntimeID)
+    }
+
+    /// Keeps `selectedLabelIndex` anchored to the same label identity (`runtimeId`) when
+    /// deletions, reorders, or undo/redo shift indices around the currently selected label.
+    private func restoreLabelSelection(runtimeID: UInt64?) {
+        guard let runtimeID, let page = currentPage else { return }
+        if let idx = page.labels.firstIndex(where: { $0.runtimeId == runtimeID }) {
+            selectedLabelIndex = idx
         }
     }
 

@@ -14,7 +14,6 @@ struct CanvasVisualLayer: View {
     let palette: ThemePalette
     let metrics: CanvasLayoutMetrics
     let workMode: WorkMode
-    let modeToggleHint: String
     let selectedLabelIndex: Int?
     let categoryColorMap: [UInt32: Color]
     let markedLabelIDs: Set<UInt64>
@@ -25,7 +24,7 @@ struct CanvasVisualLayer: View {
     let effectivePinRadius: CGFloat
     let colorOpacity: Double
     let textOpaque: Bool
-    let showSelectedStroke: Bool
+    let selectedHighlightStyle: LabelSelectedHighlightStyle
     let darkModeCanvasDimOpacity: Double
 
     private var diffStatusByCandidateIndex: [UInt32: LabelDiffStatus] {
@@ -190,7 +189,7 @@ struct CanvasVisualLayer: View {
                             displayRadius: effectivePinRadius,
                             colorOpacity: colorOpacity,
                             textOpaque: textOpaque,
-                            showSelectedStroke: showSelectedStroke
+                            selectedHighlightStyle: selectedHighlightStyle
                         )
                         .position(
                             x: CGFloat(label.x) * metrics.scaledSize.width,
@@ -210,109 +209,9 @@ struct CanvasVisualLayer: View {
                     y: usesTiledImageLayer ? 0 : 4
                 )
                 .offset(x: metrics.imageOrigin.x, y: metrics.imageOrigin.y)
-            } else {
-                CanvasBlankWatermarkView(modeToggleHint: modeToggleHint, language: language, palette: palette)
-                    .frame(width: metrics.documentSize.width, height: metrics.documentSize.height)
             }
         }
         .frame(width: metrics.documentSize.width, height: metrics.documentSize.height, alignment: .topLeading)
-    }
-}
-
-/// Understated watermark-style guide rendered on the empty startup canvas showing
-/// common keyboard shortcuts and workflow tips without creating a fake sample document.
-private struct CanvasBlankWatermarkView: View {
-    let modeToggleHint: String
-    let language: AppLanguage
-    let palette: ThemePalette
-
-    private var isDarkStage: Bool {
-        palette.isDark || palette.theme == .darkroomFocus
-    }
-
-    private var fgPrimary: Color {
-        isDarkStage ? Color.white : Color.primary
-    }
-
-    private var shortcutRows: [(key: String, desc: String)] {
-        [
-            ("⌘N", L10n.t("menu.new", language: language)),
-            ("⌘O", L10n.t("menu.open", language: language)),
-            (modeToggleHint, L10n.t("menu.tools.toggle_work_mode", language: language)),
-            ("Q / W", "\(L10n.t("menu.tools.prev_pic", language: language)) / \(L10n.t("menu.tools.next_pic", language: language))"),
-            ("1 – 9 / 0xx", L10n.t("settings.shortcut.digit_switch", language: language)),
-            ("⌘F", L10n.t("menu.edit.find_replace", language: language)),
-            ("⌘↩", L10n.t("menu.tools.next_label_cross", language: language)),
-            ("⌘,", L10n.t("tab.general", language: language)),
-        ]
-    }
-
-    var body: some View {
-        VStack(spacing: 22) {
-            VStack(spacing: 8) {
-                if let logoURL = Bundle.module.url(forResource: "AppLogo", withExtension: "png"),
-                   let logoImage = NSImage(contentsOf: logoURL) {
-                    Image(nsImage: logoImage)
-                        .renderingMode(.template)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 50, height: 50)
-                        .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.34 : 0.24))
-                } else {
-                    Image(systemName: "text.bubble.fill")
-                        .font(.system(size: 44, weight: .light))
-                        .foregroundStyle(fgPrimary.opacity(0.28))
-                }
-                Text("LabelPlus")
-                    .font(.system(size: 26, weight: .semibold, design: .rounded))
-                    .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.58 : 0.45))
-                Text(L10n.t("canvas.blank.subtitle", language: language))
-                    .font(.system(size: 13))
-                    .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.52 : 0.58))
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(shortcutRows, id: \.key) { row in
-                    HStack(spacing: 14) {
-                        Text(row.key)
-                            .font(.system(size: 11.5, weight: .medium).monospaced())
-                            .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.78 : 0.72))
-                            .frame(width: 92, alignment: .trailing)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(
-                                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .fill(fgPrimary.opacity(isDarkStage ? 0.11 : 0.07))
-                            )
-                        Text(row.desc)
-                            .font(.system(size: 12))
-                            .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.68 : 0.68))
-                        Spacer(minLength: 0)
-                    }
-                }
-            }
-            .frame(maxWidth: 420)
-            .padding(18)
-            .background(
-                RoundedRectangle(cornerRadius: palette.cardCornerRadius + 2, style: .continuous)
-                    .fill(isDarkStage ? Color.white.opacity(0.06) : palette.cardBackground.opacity(0.65))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: palette.cardCornerRadius + 2, style: .continuous)
-                    .strokeBorder(fgPrimary.opacity(isDarkStage ? 0.12 : 0.10), lineWidth: 1)
-            )
-
-            VStack(spacing: 4) {
-                Text(L10n.t("canvas.blank.tip1", language: language))
-                Text(L10n.t("canvas.blank.tip2", language: language))
-            }
-            .font(.caption)
-            .foregroundStyle(fgPrimary.opacity(isDarkStage ? 0.46 : 0.50))
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: 480)
-        }
-        .padding(32)
-        .allowsHitTesting(false)
     }
 }
 

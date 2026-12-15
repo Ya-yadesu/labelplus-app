@@ -6,6 +6,7 @@
 /macos/.swiftpm/
 /macos/Packages/LabelPlusEngine/Artifacts/
 /macos/Packages/LabelPlusEngine/Sources/LabelPlusEngine/Generated/
+/macos/Tests/42/
 
 # Xcode & macOS
 *.xcodeproj/xcuserdata/

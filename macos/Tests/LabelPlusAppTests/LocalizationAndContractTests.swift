@@ -112,6 +112,10 @@ final class LocalizationAndContractTests: XCTestCase {
             let en = scale.localizedName(for: .english)
             XCTAssertFalse(en.hasPrefix("enum."))
         }
+        for style in LabelSelectedHighlightStyle.allCases {
+            let en = style.localizedName(for: .english)
+            XCTAssertFalse(en.hasPrefix("enum."))
+        }
         for api in ScriptConversionAPI.allCases {
             let en = api.localizedName(for: .english)
             XCTAssertFalse(en.hasPrefix("enum."))
@@ -176,5 +180,71 @@ final class LocalizationAndContractTests: XCTestCase {
             secretStore: InMemorySecretStore()
         )
         XCTAssertEqual(reloaded.uiTheme, .warmPaper)
+    }
+
+    @MainActor
+    func testShortcutHelpCatalogReflectsCustomBindingsAndProofreadPriority() throws {
+        let suiteName = "com.labelplus.shortcut_help.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+
+        let store = AppSettingsStore(
+            userDefaults: defaults,
+            storageKey: "settings",
+            secretStore: InMemorySecretStore(),
+            persistDebounceInterval: 0
+        )
+
+        // Customize mode toggle and canvas page switch shortcuts
+        XCTAssertTrue(store.updateShortcut(.modeToggle, to: KeyBinding(key: .character("m"), command: true, shift: true)).isEmpty)
+        XCTAssertTrue(store.updateShortcut(.picPrevCanvas, to: KeyBinding(key: .character("a"))).isEmpty)
+        XCTAssertTrue(store.updateShortcut(.picNextCanvas, to: KeyBinding(key: .character("d"))).isEmpty)
+
+        let normalSections = ShortcutHelpCatalog.sections(settingsStore: store, isProofreadMode: false)
+        XCTAssertEqual(normalSections.map(\.id), ["navigation", "canvas", "proofread"])
+        XCTAssertFalse(normalSections[2].isHighlighted)
+
+        let navItems = normalSections[0].items
+        XCTAssertEqual(navItems.first(where: { $0.id == "mode_toggle" })?.keys, "⇧⌘M")
+        XCTAssertTrue(navItems.first(where: { $0.id == "switch_page" })?.keys.hasPrefix("A / D") == true)
+
+        // Proofread mode promotes & highlights the proofread section
+        let proofreadSections = ShortcutHelpCatalog.sections(settingsStore: store, isProofreadMode: true)
+        XCTAssertEqual(proofreadSections.map(\.id), ["proofread", "navigation", "canvas"])
+        XCTAssertTrue(proofreadSections[0].isHighlighted)
+
+        // English localization has zero raw keys
+        store.appLanguage = .english
+        let enSections = ShortcutHelpCatalog.sections(settingsStore: store, isProofreadMode: false)
+        for section in enSections {
+            XCTAssertFalse(section.title.hasPrefix("shortcut."))
+            for item in section.items {
+                XCTAssertFalse(item.description.hasPrefix("shortcut."))
+                XCTAssertFalse(item.description.hasPrefix("menu."))
+                XCTAssertFalse(item.keys.hasPrefix("shortcut."))
+            }
+        }
+    }
+
+    func testCanvasBlankStartHelperCapsRecentEntries() {
+        let entries = (1...15).map { idx in
+            RecentFileEntry(
+                path: "/tmp/manga/ch\(idx)/translation.txt",
+                lastPageIndex: 0,
+                lastLabelIndex: -1,
+                lastOpenedAt: TimeInterval(idx)
+            )
+        }
+        let visible = CanvasBlankStartHelper.recentEntries(from: entries)
+        XCTAssertEqual(visible.count, 10)
+        XCTAssertEqual(visible.first?.path, "/tmp/manga/ch1/translation.txt")
+        XCTAssertEqual(visible.last?.path, "/tmp/manga/ch10/translation.txt")
+
+        let homeFile = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Projects/chapter1/ch1.txt")
+        XCTAssertEqual(
+            CanvasBlankStartHelper.abbreviatedParentDirectory(for: homeFile),
+            "~/Projects/chapter1"
+        )
     }
 }

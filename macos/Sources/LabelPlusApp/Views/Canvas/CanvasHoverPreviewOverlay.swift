@@ -38,24 +38,130 @@ struct CanvasHoverPreviewModel: Equatable {
     let anchorInViewport: CGPoint
     let pinRadius: CGFloat
     let kind: CanvasHoverPreviewKind
+
+    static func labelID(_ runtimeID: UInt64) -> String {
+        "label-\(runtimeID)"
+    }
+
+    static func deletedGhostID(referenceNumber: Int, candidateRuntimeID: UInt64?) -> String {
+        "ghost-\(referenceNumber)-\(candidateRuntimeID ?? 0)"
+    }
 }
 
 /// Dedicated high-frequency observable state for canvas hover previews so pointer movement
 /// only updates the lightweight floating popover without redrawing the canvas or panel tree.
+/// Supports dwell-delay debouncing and post-interaction suppression to avoid flickering when
+/// placing, clicking, dragging, or sweeping past label pins.
 @MainActor
 final class CanvasHoverState: ObservableObject {
+    nonisolated static let defaultDwellDelayNanoseconds: UInt64 = 280_000_000
+
     @Published private(set) var activePreview: CanvasHoverPreviewModel?
 
+    private let dwellDelayNanoseconds: UInt64
+    private var pendingPreview: CanvasHoverPreviewModel?
+    private var pendingTask: Task<Void, Never>?
+    private var suppressedPreviewID: String?
+
+    init(dwellDelayNanoseconds: UInt64 = CanvasHoverState.defaultDwellDelayNanoseconds) {
+        self.dwellDelayNanoseconds = dwellDelayNanoseconds
+    }
+
+    deinit {
+        pendingTask?.cancel()
+    }
+
     func update(_ next: CanvasHoverPreviewModel?) {
+        cancelPending()
+        if next == nil {
+            suppressedPreviewID = nil
+        }
         if activePreview != next {
             activePreview = next
         }
     }
 
-    func clear() {
+    /// Suppresses hover previews for `id` until the pointer leaves that target (e.g. right after
+    /// placing, clicking, or dragging a label pin so slight cursor movement never triggers a flash).
+    func suppressUntilExit(id: String) {
+        cancelPending()
         if activePreview != nil {
             activePreview = nil
         }
+        suppressedPreviewID = id
+    }
+
+    /// Schedules a hover preview with dwell delay when transitioning from idle, while respecting
+    /// active suppression and switching cleanly once a preview is already visible.
+    func scheduleHover(_ next: CanvasHoverPreviewModel?) {
+        guard let next else {
+            clear(resetSuppression: true)
+            return
+        }
+
+        if suppressedPreviewID == next.id {
+            cancelPending()
+            if activePreview != nil {
+                activePreview = nil
+            }
+            return
+        }
+
+        suppressedPreviewID = nil
+
+        if activePreview != nil {
+            cancelPending()
+            if activePreview != next {
+                activePreview = next
+            }
+            return
+        }
+
+        if pendingPreview?.id == next.id, pendingTask != nil {
+            pendingPreview = next
+            return
+        }
+
+        cancelPending()
+        if dwellDelayNanoseconds == 0 {
+            activePreview = next
+            return
+        }
+
+        pendingPreview = next
+        let targetID = next.id
+        let delay = dwellDelayNanoseconds
+        pendingTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: delay)
+            guard !Task.isCancelled,
+                  let self,
+                  let pending = self.pendingPreview,
+                  pending.id == targetID,
+                  self.suppressedPreviewID != targetID else {
+                return
+            }
+            self.pendingTask = nil
+            self.pendingPreview = nil
+            if self.activePreview != pending {
+                self.activePreview = pending
+            }
+        }
+    }
+
+    func clear(resetSuppression: Bool = true) {
+        cancelPending()
+        if resetSuppression {
+            suppressedPreviewID = nil
+        }
+        if activePreview != nil {
+            activePreview = nil
+        }
+    }
+
+    private func cancelPending() {
+        pendingTask?.cancel()
+        pendingTask = nil
+        pendingPreview = nil
     }
 }
 

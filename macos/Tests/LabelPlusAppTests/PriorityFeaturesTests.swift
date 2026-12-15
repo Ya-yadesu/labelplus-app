@@ -347,6 +347,52 @@ final class PriorityFeaturesTests: XCTestCase {
         XCTAssertNil(state.activePreview)
     }
 
+    @MainActor
+    func testCanvasHoverDwellDelayAndPostAddSuppression() async throws {
+        let state = CanvasHoverState(dwellDelayNanoseconds: 60_000_000) // 60ms for fast deterministic tests
+        let pinA = CanvasHoverPreviewModel(
+            id: CanvasHoverPreviewModel.labelID(101),
+            anchorInViewport: CGPoint(x: 120, y: 120),
+            pinRadius: 14,
+            kind: .standard(displayNumber: 1, categoryName: "框内", categoryColorHex: "FF0000", text: "台词A")
+        )
+        let pinB = CanvasHoverPreviewModel(
+            id: CanvasHoverPreviewModel.labelID(102),
+            anchorInViewport: CGPoint(x: 200, y: 160),
+            pinRadius: 14,
+            kind: .standard(displayNumber: 2, categoryName: "框外", categoryColorHex: "0000FF", text: "台词B")
+        )
+
+        // 1. Brief sweep across pinA (< dwell delay) must never flash the popover
+        state.scheduleHover(pinA)
+        XCTAssertNil(state.activePreview)
+        try await Task.sleep(nanoseconds: 20_000_000)
+        state.scheduleHover(nil)
+        try await Task.sleep(nanoseconds: 70_000_000)
+        XCTAssertNil(state.activePreview)
+
+        // 2. Freshly added pinA suppressed until pointer exits -> stays hidden even after dwell delay
+        state.suppressUntilExit(id: pinA.id)
+        state.scheduleHover(pinA)
+        try await Task.sleep(nanoseconds: 90_000_000)
+        XCTAssertNil(state.activePreview)
+
+        // 3. Moving off pinA lifts suppression; intentionally hovering back on pinA shows popover after dwell delay
+        state.scheduleHover(nil)
+        state.scheduleHover(pinA)
+        XCTAssertNil(state.activePreview)
+        try await Task.sleep(nanoseconds: 90_000_000)
+        XCTAssertEqual(state.activePreview, pinA)
+
+        // 4. While already visible (warm), moving directly onto adjacent pinB switches cleanly
+        state.scheduleHover(pinB)
+        XCTAssertEqual(state.activePreview, pinB)
+
+        // 5. Clearing resets to idle
+        state.clear()
+        XCTAssertNil(state.activePreview)
+    }
+
     // MARK: - Code Review Regression Tests (#2, #3, #6b, Low #5)
 
     @MainActor

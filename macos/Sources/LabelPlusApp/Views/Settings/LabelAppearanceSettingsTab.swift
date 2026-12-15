@@ -12,6 +12,7 @@ struct LabelAppearanceSettingsTab: View {
     @State private var pinPosition = CGPoint(x: 130, y: 130)
     @State private var radiusText: String = ""
     @State private var hexAlphaText: String = ""
+    @State private var rippleReplayTrigger: Int = 0
     @FocusState private var focusedField: NumericField?
 
     private let previewSize: CGFloat = 260
@@ -46,9 +47,15 @@ struct LabelAppearanceSettingsTab: View {
                         displayRadius: CGFloat(settingsStore.labelRadius),
                         colorOpacity: settingsStore.labelColorOpacity,
                         textOpaque: settingsStore.labelTextOpaque,
-                        showSelectedStroke: settingsStore.labelSelectedStroke
+                        selectedHighlightStyle: settingsStore.labelSelectedHighlightStyle,
+                        rippleReplayTrigger: rippleReplayTrigger
                     )
                     .position(pinPosition)
+                    .onTapGesture {
+                        if settingsStore.labelSelectedHighlightStyle == .ripple {
+                            rippleReplayTrigger += 1
+                        }
+                    }
                     .gesture(
                         DragGesture(minimumDistance: 1)
                             .onChanged { value in
@@ -113,7 +120,23 @@ struct LabelAppearanceSettingsTab: View {
                 Divider()
 
                 Toggle(settingsStore.t("settings.label.text_opaque"), isOn: $settingsStore.labelTextOpaque)
-                Toggle(settingsStore.t("settings.label.selected_stroke"), isOn: $settingsStore.labelSelectedStroke)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(settingsStore.t("settings.label.selected_highlight"))
+                        .font(.subheadline.weight(.medium))
+                    Picker("", selection: $settingsStore.labelSelectedHighlightStyle) {
+                        ForEach(LabelSelectedHighlightStyle.allCases) { style in
+                            Text(style.localizedName(for: settingsStore.appLanguage))
+                                .tag(style)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    Text(settingsStore.t("settings.label.selected_highlight_hint"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 Spacer()
 
@@ -124,7 +147,8 @@ struct LabelAppearanceSettingsTab: View {
                         settingsStore.labelRadius = 24.0
                         settingsStore.labelColorOpacity = Double(0x80) / 255.0
                         settingsStore.labelTextOpaque = false
-                        settingsStore.labelSelectedStroke = true
+                        settingsStore.labelSelectedHighlightStyle = .ripple
+                        rippleReplayTrigger += 1
                         syncTextFields()
                     }
                 }
@@ -158,6 +182,11 @@ struct LabelAppearanceSettingsTab: View {
         .onChange(of: settingsStore.labelColorOpacity) { newVal in
             let byte = Int(round(newVal * 255.0))
             hexAlphaText = String(format: "0x%02X", min(max(byte, 0), 255))
+        }
+        .onChange(of: settingsStore.labelSelectedHighlightStyle) { newStyle in
+            if newStyle == .ripple {
+                rippleReplayTrigger += 1
+            }
         }
     }
 

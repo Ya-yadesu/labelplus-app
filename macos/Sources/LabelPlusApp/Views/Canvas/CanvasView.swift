@@ -238,6 +238,14 @@ struct CanvasView: View {
             )
             .background(Color(nsColor: palette.canvasStageNSColor))
 
+            if viewModel.currentPage == nil {
+                CanvasBlankStartView(
+                    viewModel: viewModel,
+                    settingsStore: settingsStore,
+                    palette: palette
+                )
+            }
+
             CanvasHoverPreviewOverlay(hoverState: viewModel.canvasHoverState)
         }
         .onAppear {

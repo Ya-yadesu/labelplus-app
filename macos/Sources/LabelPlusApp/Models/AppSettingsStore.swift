@@ -53,6 +53,26 @@ enum NewPictureScaleStrategy: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum LabelSelectedHighlightStyle: String, Codable, CaseIterable, Identifiable {
+    case ripple = "ripple"
+    case stroke = "stroke"
+    case none = "none"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        localizedName(for: .zhHans)
+    }
+
+    func localizedName(for language: AppLanguage) -> String {
+        switch self {
+        case .ripple: return L10n.t("enum.label_highlight.ripple", language: language)
+        case .stroke: return L10n.t("enum.label_highlight.stroke", language: language)
+        case .none: return L10n.t("enum.label_highlight.none", language: language)
+        }
+    }
+}
+
 struct PresetGroupItem: Identifiable, Codable, Equatable {
     var id: UUID
     var name: String
@@ -709,6 +729,7 @@ private struct PersistedSettingsPayload: Codable {
     var labelColorOpacity: Double
     var labelTextOpaque: Bool
     var labelSelectedStroke: Bool
+    var labelSelectedHighlightStyle: LabelSelectedHighlightStyle
 
     init(
         appLanguage: AppLanguage = .system,
@@ -740,7 +761,8 @@ private struct PersistedSettingsPayload: Codable {
         labelRadius: Double = 24.0,
         labelColorOpacity: Double = Double(0x80) / 255.0,
         labelTextOpaque: Bool = false,
-        labelSelectedStroke: Bool = true
+        labelSelectedStroke: Bool = true,
+        labelSelectedHighlightStyle: LabelSelectedHighlightStyle = .ripple
     ) {
         self.appLanguage = appLanguage
         self.uiTheme = uiTheme
@@ -772,6 +794,7 @@ private struct PersistedSettingsPayload: Codable {
         self.labelColorOpacity = labelColorOpacity
         self.labelTextOpaque = labelTextOpaque
         self.labelSelectedStroke = labelSelectedStroke
+        self.labelSelectedHighlightStyle = labelSelectedHighlightStyle
     }
 
     static func defaultShortcutsDict() -> [String: KeyBinding] {
@@ -817,7 +840,17 @@ private struct PersistedSettingsPayload: Codable {
         self.labelRadius = (try c.decodeIfPresent(Double.self, forKey: .labelRadius) ?? defaults.labelRadius).clamped(to: 8.0...48.0)
         self.labelColorOpacity = (try c.decodeIfPresent(Double.self, forKey: .labelColorOpacity) ?? defaults.labelColorOpacity).clamped(to: 0.05...1.0)
         self.labelTextOpaque = try c.decodeIfPresent(Bool.self, forKey: .labelTextOpaque) ?? defaults.labelTextOpaque
-        self.labelSelectedStroke = try c.decodeIfPresent(Bool.self, forKey: .labelSelectedStroke) ?? defaults.labelSelectedStroke
+        let legacySelectedStroke = try c.decodeIfPresent(Bool.self, forKey: .labelSelectedStroke)
+        if let decodedStyle = try c.decodeIfPresent(LabelSelectedHighlightStyle.self, forKey: .labelSelectedHighlightStyle) {
+            self.labelSelectedHighlightStyle = decodedStyle
+            self.labelSelectedStroke = legacySelectedStroke ?? (decodedStyle != .none)
+        } else if let legacySelectedStroke {
+            self.labelSelectedStroke = legacySelectedStroke
+            self.labelSelectedHighlightStyle = legacySelectedStroke ? .ripple : .none
+        } else {
+            self.labelSelectedStroke = defaults.labelSelectedStroke
+            self.labelSelectedHighlightStyle = defaults.labelSelectedHighlightStyle
+        }
     }
 }
 
@@ -908,7 +941,12 @@ final class AppSettingsStore: ObservableObject {
     @Published var labelRadius: Double { didSet { persistIfReady() } }
     @Published var labelColorOpacity: Double { didSet { persistIfReady() } }
     @Published var labelTextOpaque: Bool { didSet { persistIfReady() } }
-    @Published var labelSelectedStroke: Bool { didSet { persistIfReady() } }
+    @Published var labelSelectedHighlightStyle: LabelSelectedHighlightStyle { didSet { persistIfReady() } }
+
+    var labelSelectedStroke: Bool {
+        get { labelSelectedHighlightStyle != .none }
+        set { labelSelectedHighlightStyle = newValue ? .stroke : .none }
+    }
 
     private let userDefaults: UserDefaults
     private let storageKey: String
@@ -994,7 +1032,7 @@ final class AppSettingsStore: ObservableObject {
         self.labelRadius = payload.labelRadius
         self.labelColorOpacity = payload.labelColorOpacity
         self.labelTextOpaque = payload.labelTextOpaque
-        self.labelSelectedStroke = payload.labelSelectedStroke
+        self.labelSelectedHighlightStyle = payload.labelSelectedHighlightStyle
 
         // Seed volatile per-file reading progress from payload, then overlay the dedicated
         // lightweight progress store so frequent label clicks never rewrite full settings.
@@ -1358,7 +1396,8 @@ final class AppSettingsStore: ObservableObject {
             labelRadius: labelRadius,
             labelColorOpacity: labelColorOpacity,
             labelTextOpaque: labelTextOpaque,
-            labelSelectedStroke: labelSelectedStroke
+            labelSelectedStroke: labelSelectedHighlightStyle != .none,
+            labelSelectedHighlightStyle: labelSelectedHighlightStyle
         )
         if let encoded = try? JSONEncoder().encode(payload) {
             userDefaults.set(encoded, forKey: storageKey)

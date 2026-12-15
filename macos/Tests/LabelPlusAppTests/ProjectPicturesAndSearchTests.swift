@@ -1,6 +1,8 @@
+import AppKit
 import Foundation
 @testable import LabelPlusApp
 import LabelPlusEngine
+import SwiftUI
 import XCTest
 
 final class ProjectPicturesAndSearchTests: XCTestCase {
@@ -336,5 +338,125 @@ final class ProjectPicturesAndSearchTests: XCTestCase {
         XCTAssertEqual(L10n.t("menu.edit.find_replace", language: .zhHant), "尋找與取代…")
         XCTAssertEqual(L10n.t("menu.edit.find_replace", language: .english), "Find and Replace…")
         XCTAssertEqual(L10n.localizeCommandDescription("查找并全部替换", language: .english), "Find & Replace All")
+    }
+
+    func testProjectPicturesShuttleStateSelectionFilterAndTransfers() {
+        var shuttle = ProjectPicturesShuttleState(
+            unselectedImages: ["001.jpg", "002.jpg", "003.jpg", "010.jpg"],
+            selectedImages: []
+        )
+
+        // Single selection -> move right via `>`
+        XCTAssertFalse(shuttle.hasVisibleLeftSelection)
+        shuttle.leftSelection = ["002.jpg"]
+        XCTAssertTrue(shuttle.hasVisibleLeftSelection)
+        shuttle.moveSelectedLeftToRight()
+        XCTAssertEqual(shuttle.selectedImages, ["002.jpg"])
+        XCTAssertEqual(shuttle.unselectedImages, ["001.jpg", "003.jpg", "010.jpg"])
+        XCTAssertTrue(shuttle.leftSelection.isEmpty)
+
+        // Filter hides selected item -> `>` must report no visible selection and move nothing
+        shuttle.leftSelection = ["001.jpg"]
+        shuttle.filterText = "010"
+        XCTAssertEqual(shuttle.filteredLeft, ["010.jpg"])
+        XCTAssertFalse(shuttle.hasVisibleLeftSelection)
+        shuttle.moveSelectedLeftToRight()
+        XCTAssertEqual(shuttle.selectedImages, ["002.jpg"])
+        XCTAssertEqual(shuttle.leftSelection, ["001.jpg"])
+
+        // Double-click / primaryAction moves the clicked visible item without disturbing hidden selection
+        shuttle.moveItemsToRight(["010.jpg"])
+        XCTAssertEqual(shuttle.selectedImages, ["002.jpg", "010.jpg"])
+        XCTAssertEqual(shuttle.unselectedImages, ["001.jpg", "003.jpg"])
+
+        // Clear filter and multi-select transfer preserves natural order
+        shuttle.filterText = ""
+        shuttle.leftSelection = ["003.jpg", "001.jpg"]
+        shuttle.moveSelectedLeftToRight()
+        XCTAssertEqual(shuttle.selectedImages, ["002.jpg", "010.jpg", "001.jpg", "003.jpg"])
+        XCTAssertTrue(shuttle.unselectedImages.isEmpty)
+
+        // Right-pane reorder (single selection only)
+        shuttle.rightSelection = ["001.jpg"]
+        XCTAssertTrue(shuttle.canMoveRightSelection(delta: -1))
+        shuttle.moveRightSelection(delta: -1)
+        XCTAssertEqual(shuttle.selectedImages, ["002.jpg", "001.jpg", "010.jpg", "003.jpg"])
+
+        // Moving back to left naturally sorts on-disk images and drops missing-on-disk ones
+        let onDisk: Set<String> = ["001.jpg", "002.jpg", "003.jpg"]
+        shuttle.moveItemsToLeft(["010.jpg", "002.jpg"], existsOnDisk: { onDisk.contains($0) })
+        XCTAssertEqual(shuttle.selectedImages, ["001.jpg", "003.jpg"])
+        XCTAssertEqual(shuttle.unselectedImages, ["002.jpg"])
+    }
+
+    @MainActor
+    func testProjectPicturesSheetNativeTableViewWiring() throws {
+        let (store, suiteName) = try makeIsolatedStore()
+        defer { cleanupDefaults(suiteName) }
+
+        let projectDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lp-sheet-ui-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: projectDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: projectDir) }
+
+        for name in ["001.jpg", "002.jpg", "003.jpg"] {
+            try Data("img-\(name)".utf8).write(to: projectDir.appendingPathComponent(name))
+        }
+
+        let vm = WorkspaceViewModel(settingsStore: store)
+        let mode = ProjectPicturesSheetMode.newProject(
+            directory: projectDir,
+            targetFileURL: projectDir.appendingPathComponent("test.txt"),
+            targetFormat: .lpText,
+            availableImages: ["001.jpg", "002.jpg", "003.jpg"]
+        )
+
+        let hostingView = NSHostingView(rootView: ProjectPicturesSheet(mode: mode, viewModel: vm))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = hostingView
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+
+        func findDescendants<T: NSView>(of type: T.Type, in root: NSView) -> [T] {
+            var results: [T] = []
+            if let match = root as? T {
+                results.append(match)
+            }
+            for sub in root.subviews {
+                results.append(contentsOf: findDescendants(of: type, in: sub))
+            }
+            return results
+        }
+
+        let tables = findDescendants(of: NSTableView.self, in: hostingView)
+        XCTAssertEqual(tables.count, 1, "Left unselected list should mount an NSTableView while right pane is empty")
+        let leftTable = try XCTUnwrap(tables.first)
+        XCTAssertEqual(leftTable.numberOfRows, 3)
+        XCTAssertTrue(leftTable.allowsMultipleSelection)
+        XCTAssertNotNil(leftTable.doubleAction, "Native primaryAction should wire NSTableView.doubleAction")
+
+        // Verify no row subview installs a competing double-click gesture recognizer that would swallow single clicks
+        for row in 0..<leftTable.numberOfRows {
+            if let rowView = leftTable.rowView(atRow: row, makeIfNecessary: true) {
+                let allRowSubviews = findDescendants(of: NSView.self, in: rowView)
+                for subview in allRowSubviews {
+                    let competingDoubleClick = subview.gestureRecognizers.contains { gr in
+                        (gr as? NSClickGestureRecognizer)?.numberOfClicksRequired == 2
+                    }
+                    XCTAssertFalse(
+                        competingDoubleClick,
+                        "Row subview \(Swift.type(of: subview)) must not attach a TapGesture(count: 2) that hijacks NSTableView selection"
+                    )
+                }
+            }
+        }
+
+        leftTable.selectRowIndexes(IndexSet([0, 2]), byExtendingSelection: false)
+        XCTAssertEqual(leftTable.selectedRowIndexes, IndexSet([0, 2]))
     }
 }

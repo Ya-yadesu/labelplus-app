@@ -241,4 +241,61 @@ final class StabilityFixesTests: XCTestCase {
             tempDir.standardizedFileURL.resolvingSymlinksInPath()
         )
     }
+
+    @MainActor
+    func testSelectedLabelIdentitySurvivesDeletingOtherLabelAndUndoRedo() throws {
+        let (store, suiteName) = try makeIsolatedStore()
+        defer { cleanupDefaults(suiteName) }
+
+        let vm = WorkspaceViewModel(settingsStore: store)
+        vm.createNewDocumentFromFolder(directoryURL: FileManager.default.temporaryDirectory, selectedImageNames: ["001.jpg"])
+        vm.workMode = .label
+
+        for i in 1...5 {
+            vm.addLabel(x: 0.1 * Double(i), y: 0.2, translation: "译文\(i)")
+        }
+        XCTAssertEqual(vm.selectedLabelIndex, 4)
+        XCTAssertEqual(vm.currentLabel?.translation, "译文5")
+
+        // Add blank label #6 -> becomes selected (index 5)
+        vm.addLabel(x: 0.7, y: 0.5)
+        let blankLabelID = try XCTUnwrap(vm.currentLabel?.runtimeId)
+        XCTAssertEqual(vm.selectedLabelIndex, 5)
+        XCTAssertEqual(vm.currentLabel?.translation, "")
+
+        // Delete #2 (index 1) -> indices shift; blank label is now index 4 (#5) and stays selected
+        vm.removeLabel(at: 1)
+        XCTAssertEqual(vm.currentPage?.labels.count, 5)
+        XCTAssertEqual(vm.selectedLabelIndex, 4)
+        XCTAssertEqual(vm.currentLabel?.runtimeId, blankLabelID)
+        XCTAssertEqual(vm.currentLabel?.translation, "")
+
+        // Undo delete -> #2 restored, blank label returns to index 5 (#6) and MUST remain selected
+        vm.undo()
+        XCTAssertEqual(vm.currentPage?.labels.count, 6)
+        XCTAssertEqual(vm.selectedLabelIndex, 5)
+        XCTAssertEqual(vm.currentLabel?.runtimeId, blankLabelID)
+        XCTAssertEqual(vm.currentLabel?.translation, "")
+
+        // Redo delete -> blank label shifts back to index 4 (#5) and remains selected
+        vm.redo()
+        XCTAssertEqual(vm.selectedLabelIndex, 4)
+        XCTAssertEqual(vm.currentLabel?.runtimeId, blankLabelID)
+
+        // Restore all 6 labels, select middle label #4 ("译文4", index 3), delete #1 (index 0)
+        vm.undo()
+        vm.selectLabel(3)
+        let middleID = try XCTUnwrap(vm.currentLabel?.runtimeId)
+        XCTAssertEqual(vm.currentLabel?.translation, "译文4")
+
+        vm.removeLabel(at: 0)
+        XCTAssertEqual(vm.selectedLabelIndex, 2)
+        XCTAssertEqual(vm.currentLabel?.runtimeId, middleID)
+        XCTAssertEqual(vm.currentLabel?.translation, "译文4")
+
+        vm.undo()
+        XCTAssertEqual(vm.selectedLabelIndex, 3)
+        XCTAssertEqual(vm.currentLabel?.runtimeId, middleID)
+        XCTAssertEqual(vm.currentLabel?.translation, "译文4")
+    }
 }

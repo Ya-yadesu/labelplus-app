@@ -332,4 +332,72 @@ final class AppSettingsPhase1Tests: XCTestCase {
         XCTAssertFalse(reloaded.darkModeCanvasDimEnabled)
         XCTAssertEqual(reloaded.darkModeCanvasDimOpacity, 0.28, accuracy: 0.0001)
     }
+
+    @MainActor
+    func testSelectedLabelHighlightStylePersistenceLegacyMigrationAndRippleTimeline() throws {
+        let suiteName = "com.labelplus.rippletests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        // Default is hybrid ripple
+        let store = AppSettingsStore(userDefaults: defaults, storageKey: "highlight_settings", persistDebounceInterval: 0)
+        XCTAssertEqual(store.labelSelectedHighlightStyle, .ripple)
+        XCTAssertTrue(store.labelSelectedStroke)
+
+        // Switching to classic stroke persists cleanly
+        store.labelSelectedHighlightStyle = .stroke
+        store.flushPendingPersistence()
+        let reloadedStroke = AppSettingsStore(userDefaults: defaults, storageKey: "highlight_settings", persistDebounceInterval: 0)
+        XCTAssertEqual(reloadedStroke.labelSelectedHighlightStyle, .stroke)
+        XCTAssertTrue(reloadedStroke.labelSelectedStroke)
+
+        // Switching to none persists cleanly
+        reloadedStroke.labelSelectedHighlightStyle = .none
+        reloadedStroke.flushPendingPersistence()
+        let reloadedNone = AppSettingsStore(userDefaults: defaults, storageKey: "highlight_settings", persistDebounceInterval: 0)
+        XCTAssertEqual(reloadedNone.labelSelectedHighlightStyle, .none)
+        XCTAssertFalse(reloadedNone.labelSelectedStroke)
+
+        // Legacy payload migration: labelSelectedStroke=false without new key -> .none
+        let legacyOffJSON = #"{"labelSelectedStroke":false}"#.data(using: .utf8)!
+        defaults.set(legacyOffJSON, forKey: "legacy_off")
+        let migratedOff = AppSettingsStore(userDefaults: defaults, storageKey: "legacy_off", persistDebounceInterval: 0)
+        XCTAssertEqual(migratedOff.labelSelectedHighlightStyle, .none)
+
+        // Legacy payload migration: labelSelectedStroke=true without new key -> .ripple (new default)
+        let legacyOnJSON = #"{"labelSelectedStroke":true}"#.data(using: .utf8)!
+        defaults.set(legacyOnJSON, forKey: "legacy_on")
+        let migratedOn = AppSettingsStore(userDefaults: defaults, storageKey: "legacy_on", persistDebounceInterval: 0)
+        XCTAssertEqual(migratedOn.labelSelectedHighlightStyle, .ripple)
+
+        // Pure hybrid single-ring ripple timeline checks
+        // Phase 1a (primary burst): expands from >= 1.0x and fades smoothly
+        let burstStart = try XCTUnwrap(SelectedLabelRippleTimeline.sample(elapsed: 0.08, colorOpacity: 0.1, pinRadius: 20))
+        let burstMid = try XCTUnwrap(SelectedLabelRippleTimeline.sample(elapsed: 0.45, colorOpacity: 0.1, pinRadius: 20))
+        XCTAssertGreaterThan(burstMid.scale, burstStart.scale)
+        XCTAssertGreaterThan(burstStart.opacity, burstMid.opacity)
+        // Even at very low pin opacity (0.1), initial burst stays clearly visible
+        XCTAssertGreaterThan(burstStart.opacity, 0.35)
+
+        // Gap between burst1 and burst2 is silent
+        XCTAssertNil(SelectedLabelRippleTimeline.sample(elapsed: 0.90, colorOpacity: 0.5, pinRadius: 20))
+
+        // Phase 1b (echo ring) is active and softer than primary burst
+        let echoStart = try XCTUnwrap(SelectedLabelRippleTimeline.sample(elapsed: 1.06, colorOpacity: 0.5, pinRadius: 20))
+        XCTAssertGreaterThan(echoStart.scale, 1.0)
+        XCTAssertLessThan(echoStart.opacity, burstStart.opacity)
+
+        // Brief cadence-matched gap before ambient breathing starts
+        XCTAssertNil(SelectedLabelRippleTimeline.sample(elapsed: 1.95, colorOpacity: 0.5, pinRadius: 20))
+
+        // Phase 2 (ambient breathing): matches crisp ~1s cadence, softer than initial burst, with brief gap
+        let ambientEarly = try XCTUnwrap(SelectedLabelRippleTimeline.sample(elapsed: 2.15, colorOpacity: 0.5, pinRadius: 20))
+        let ambientLate = try XCTUnwrap(SelectedLabelRippleTimeline.sample(elapsed: 2.70, colorOpacity: 0.5, pinRadius: 20))
+        XCTAssertGreaterThan(ambientLate.scale, ambientEarly.scale)
+        XCTAssertGreaterThan(ambientEarly.opacity, ambientLate.opacity)
+        XCTAssertLessThan(ambientEarly.opacity, burstStart.opacity)
+        XCTAssertNil(SelectedLabelRippleTimeline.sample(elapsed: 3.00, colorOpacity: 0.5, pinRadius: 20))
+        // Next ambient cycle starts cleanly
+        XCTAssertNotNil(SelectedLabelRippleTimeline.sample(elapsed: 3.20, colorOpacity: 0.5, pinRadius: 20))
+    }
 }
