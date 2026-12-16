@@ -273,10 +273,7 @@ struct PageThumbnailSidebarView: View {
                 .clipShape(RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
-                        .strokeBorder(
-                            isSelected ? DS.Colors.accent : ds.subtleSeparator,
-                            lineWidth: isSelected ? 2 : 0.75
-                        )
+                        .strokeBorder(ds.subtleSeparator, lineWidth: 0.75)
                 )
 
                 // Metadata row
