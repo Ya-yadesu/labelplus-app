@@ -19,13 +19,13 @@ struct StatsBarView: View {
         if viewModel.pendingAmbiguousCompanion != nil {
             return true
         }
-        let msg = viewModel.statusMessage
+        let msg = hudState.statusMessage
         let persistentKeywords = ["错误", "錯誤", "失败", "失敗", "Error", "Failed", "请先确认", "請先確認", "冲突", "衝突", "未保存", "按 ⌘S"]
         return persistentKeywords.contains { msg.localizedCaseInsensitiveContains($0) }
     }
 
     private var isErrorStatusMessage: Bool {
-        let msg = viewModel.statusMessage
+        let msg = hudState.statusMessage
         let errorKeywords = ["错误", "錯誤", "失败", "失敗", "Error", "Failed"]
         return errorKeywords.contains { msg.localizedCaseInsensitiveContains($0) }
     }
@@ -42,7 +42,7 @@ struct StatsBarView: View {
 
     private var displayedStatusText: String {
         if isPersistentAlertMessage || isShowingTransientStatus {
-            return viewModel.statusMessage
+            return hudState.statusMessage
         }
         return restingStatusLabel
     }
@@ -67,7 +67,7 @@ struct StatsBarView: View {
                     .foregroundStyle(statusForegroundColor)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .help(viewModel.statusMessage)
+                    .help(hudState.statusMessage)
 
                 Spacer(minLength: DS.Spacing.xs)
 
@@ -105,7 +105,7 @@ struct StatsBarView: View {
         }
         .frame(height: DS.Metrics.statusBarHeight)
         .background(ds.panelBackground)
-        .task(id: viewModel.statusMessage) {
+        .task(id: hudState.statusMessage) {
             isShowingTransientStatus = true
             guard !isPersistentAlertMessage else { return }
             try? await Task.sleep(nanoseconds: 5_000_000_000)

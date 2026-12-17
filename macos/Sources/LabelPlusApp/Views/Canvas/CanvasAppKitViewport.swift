@@ -7,6 +7,7 @@ import SwiftUI
 
 struct InteractiveCanvasRepresentable: NSViewRepresentable {
     @ObservedObject var viewModel: WorkspaceViewModel
+    @ObservedObject var viewportState: CanvasViewportState
     @ObservedObject var settingsStore: AppSettingsStore
     let appearance: DSAppearance
     let cachedImage: CachedPageImage?

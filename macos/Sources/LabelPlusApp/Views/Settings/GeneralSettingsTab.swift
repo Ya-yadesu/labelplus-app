@@ -3,7 +3,8 @@ import SwiftUI
 
 struct GeneralSettingsTab: View {
     @ObservedObject var settingsStore: AppSettingsStore
-    @ObservedObject var viewModel: WorkspaceViewModel
+    @ObservedObject var updateState: UpdateCheckState
+    let checkForUpdates: @MainActor () async -> Void
     @Environment(\.dsAppearance) private var ds
 
     private var previewCanvasDimOpacity: Double {
@@ -33,16 +34,16 @@ struct GeneralSettingsTab: View {
                     Toggle(settingsStore.t("settings.general.auto_update"), isOn: $settingsStore.autoCheckUpdate)
                     Spacer()
                     Button(
-                        viewModel.isCheckingUpdates
+                        updateState.isCheckingUpdates
                             ? settingsStore.t("settings.general.checking_update")
                             : settingsStore.t("settings.general.check_update_now")
                     ) {
                         Task {
-                            await viewModel.checkForUpdates(userInitiated: true)
+                            await checkForUpdates()
                         }
                     }
                     .controlSize(.small)
-                    .disabled(viewModel.isCheckingUpdates)
+                    .disabled(updateState.isCheckingUpdates)
                 }
             }
 

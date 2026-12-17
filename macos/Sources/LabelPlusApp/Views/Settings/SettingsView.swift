@@ -48,7 +48,9 @@ enum SettingsSectionID: String, CaseIterable, Identifiable {
 /// replacing the crowded legacy 9-tab horizontal bar (§6.4).
 struct SettingsView: View {
     @ObservedObject var settingsStore: AppSettingsStore
-    @ObservedObject var viewModel: WorkspaceViewModel
+    @ObservedObject var updateState: UpdateCheckState
+    @ObservedObject var exportPreviewState: ExportPreviewContextState
+    let actions: SettingsActions
     var onSettingsWindowAttached: (@MainActor (NSWindow) -> Void)? = nil
 
     @Environment(\.dsAppearance) private var ds
@@ -82,9 +84,16 @@ struct SettingsView: View {
             Group {
                 switch selectedSection {
                 case .general:
-                    GeneralSettingsTab(settingsStore: settingsStore, viewModel: viewModel)
+                    GeneralSettingsTab(
+                        settingsStore: settingsStore,
+                        updateState: updateState,
+                        checkForUpdates: actions.checkForUpdates
+                    )
                 case .group:
-                    GroupSettingsTab(settingsStore: settingsStore, viewModel: viewModel)
+                    GroupSettingsTab(
+                        settingsStore: settingsStore,
+                        applyPresetColors: actions.applyPresetColors
+                    )
                 case .labelAppearance:
                     LabelAppearanceSettingsTab(settingsStore: settingsStore)
                 case .ligature:
@@ -94,7 +103,10 @@ struct SettingsView: View {
                 case .shortcut:
                     ShortcutSettingsTab(settingsStore: settingsStore)
                 case .export:
-                    ExportSettingsTab(settingsStore: settingsStore, viewModel: viewModel)
+                    ExportSettingsTab(
+                        settingsStore: settingsStore,
+                        exportPreviewState: exportPreviewState
+                    )
                 case .mode:
                     ModeSettingsTab(settingsStore: settingsStore)
                 case .tool:

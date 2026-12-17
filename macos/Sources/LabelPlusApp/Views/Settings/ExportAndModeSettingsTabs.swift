@@ -3,14 +3,14 @@ import SwiftUI
 
 struct ExportSettingsTab: View {
     @ObservedObject var settingsStore: AppSettingsStore
-    @ObservedObject var viewModel: WorkspaceViewModel
+    @ObservedObject var exportPreviewState: ExportPreviewContextState
 
     private var previewFileName: String {
         let base = ExportTemplateFormatter.resolveBaseName(
             useTemplate: settingsStore.useExportNameTemplate,
             template: settingsStore.exportNameTemplate,
-            currentFileURL: viewModel.currentFileURL ?? URL(fileURLWithPath: "/Manga/Ch01/raw.txt"),
-            imagesDirectoryURL: viewModel.imagesDirectoryURL ?? URL(fileURLWithPath: "/Manga/Ch01")
+            currentFileURL: exportPreviewState.currentFileURL ?? URL(fileURLWithPath: "/Manga/Ch01/raw.txt"),
+            imagesDirectoryURL: exportPreviewState.imagesDirectoryURL ?? URL(fileURLWithPath: "/Manga/Ch01")
         )
         return "\(base).txt"
     }

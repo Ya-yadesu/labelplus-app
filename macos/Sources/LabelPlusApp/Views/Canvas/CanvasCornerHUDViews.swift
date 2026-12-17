@@ -9,6 +9,7 @@ import SwiftUI
 /// states so idle HUDs stay legible (especially in Dark Mode) without obscuring the manga canvas.
 struct CanvasCornerHUDLayer: View {
     @ObservedObject var viewModel: WorkspaceViewModel
+    @ObservedObject var viewportState: CanvasViewportState
     let viewportWidth: CGFloat
 
     @Environment(\.dsAppearance) private var ds
@@ -139,9 +140,9 @@ struct CanvasCornerHUDLayer: View {
     // MARK: - Bottom-Left Zoom Capsule (Decoupled Readout & Controls)
 
     private var zoomCornerCapsule: some View {
-        let isAt100 = abs(viewModel.canvasScale - 1.0) < 0.01
-        let isAtMinScale = viewModel.canvasScale <= CanvasViewportMath.minScale + 0.001
-        let isAtMaxScale = viewModel.canvasScale >= CanvasViewportMath.maxScale - 0.001
+        let isAt100 = abs(viewportState.scale - 1.0) < 0.01
+        let isAtMinScale = viewportState.scale <= CanvasViewportMath.minScale + 0.001
+        let isAtMaxScale = viewportState.scale >= CanvasViewportMath.maxScale - 0.001
         let controlOpacity = secondaryControlOpacity(isHovered: isHoveringZoomHUD)
 
         return HStack(spacing: DS.Spacing.xs) {
@@ -152,13 +153,13 @@ struct CanvasCornerHUDLayer: View {
                 iconSize: 10.5,
                 isDisabled: isAtMinScale
             ) {
-                viewModel.canvasScale = max(CanvasViewportMath.minScale, viewModel.canvasScale - 0.1)
+                viewportState.scale = max(CanvasViewportMath.minScale, viewportState.scale - 0.1)
             }
             .opacity(secondaryControlOpacity(isHovered: isHoveringZoomHUD, isDisabled: isAtMinScale))
 
             if showsZoomSlider {
                 Slider(
-                    value: $viewModel.canvasScale,
+                    value: $viewportState.scale,
                     in: CanvasViewportMath.minScale...CanvasViewportMath.maxScale
                 )
                 .controlSize(.small)
@@ -173,7 +174,7 @@ struct CanvasCornerHUDLayer: View {
                 iconSize: 10.5,
                 isDisabled: isAtMaxScale
             ) {
-                viewModel.canvasScale = min(CanvasViewportMath.maxScale, viewModel.canvasScale + 0.1)
+                viewportState.scale = min(CanvasViewportMath.maxScale, viewportState.scale + 0.1)
             }
             .opacity(secondaryControlOpacity(isHovered: isHoveringZoomHUD, isDisabled: isAtMaxScale))
 
@@ -183,9 +184,9 @@ struct CanvasCornerHUDLayer: View {
 
             // Primary zoom percentage readout
             Button {
-                viewModel.canvasScale = 1.0
+                viewportState.scale = 1.0
             } label: {
-                Text("\(Int(round(viewModel.canvasScale * 100)))%")
+                Text("\(Int(round(viewportState.scale * 100)))%")
                     .font(DS.Typography.captionMediumDigits)
                     .foregroundStyle(isAt100 && isHoveringZoomHUD ? DS.Colors.accent : DS.Colors.textPrimary)
                     .opacity(primaryReadoutOpacity(isHovered: isHoveringZoomHUD))
