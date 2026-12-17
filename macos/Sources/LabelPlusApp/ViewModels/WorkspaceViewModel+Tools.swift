@@ -402,7 +402,7 @@ extension WorkspaceViewModel {
         do {
             let result = try await UpdateCheckerService.checkLatestRelease()
             if result.hasUpdate {
-                switch WorkspaceDialogService.presentUpdateAvailable(
+                switch dialogs.presentUpdateAvailable(
                     latestVersion: "\(result.latestVersion)",
                     currentVersion: "\(result.currentVersion)"
                 ) {
@@ -414,7 +414,7 @@ extension WorkspaceViewModel {
                     break
                 }
             } else if userInitiated {
-                WorkspaceDialogService.showInfoAlert(
+                dialogs.showInfoAlert(
                     title: "当前已是最新版本",
                     message: "LabelPlus 当前版本 \(result.currentVersion) 已是最新。"
                 )

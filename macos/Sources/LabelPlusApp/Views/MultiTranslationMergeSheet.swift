@@ -393,7 +393,7 @@ struct MultiTranslationMergeSheet: View {
     }
 
     private func chooseImageDirectory() {
-        if let dir = WorkspaceDialogService.chooseDirectory(
+        if let dir = viewModel.dialogs.chooseDirectory(
             title: "选择项目图片目录",
             prompt: "选择目录",
             initialDirectory: imagesDirectory ?? viewModel.imagesDirectoryURL
@@ -404,7 +404,7 @@ struct MultiTranslationMergeSheet: View {
     }
 
     private func addTranslationFiles() {
-        let urls = WorkspaceDialogService.chooseOpenFiles(
+        let urls = viewModel.dialogs.chooseOpenFiles(
             title: "添加翻译文件（可多选 .txt / .json）",
             prompt: "添加",
             allowedContentTypes: [.plainText, .json],
@@ -449,7 +449,7 @@ struct MultiTranslationMergeSheet: View {
         let suggestedStem = folderStem.isEmpty
             ? t("merge.save.default_stem")
             : f("merge.save.suggested_stem", folderStem)
-        guard let picked = WorkspaceDialogService.chooseNewTranslationDestination(
+        guard let picked = viewModel.dialogs.chooseNewTranslationDestination(
             initialFormat: viewModel.settingsStore.defaultSaveFormat,
             initialDirectory: plan.imagesDirectory,
             title: t("merge.save.title"),
@@ -473,7 +473,7 @@ struct MultiTranslationMergeSheet: View {
         // Secondary overwrite confirmation if extension normalization changed rawURL to an existing file
         if finalURL.standardizedFileURL != rawURL.standardizedFileURL,
            FileManager.default.fileExists(atPath: finalURL.path) {
-            guard WorkspaceDialogService.confirmBinary(
+            guard viewModel.dialogs.confirmBinary(
                 title: f("merge.overwrite.title", finalURL.lastPathComponent),
                 message: t("merge.overwrite.message"),
                 primaryTitle: t("merge.overwrite.confirm"),
@@ -511,7 +511,7 @@ struct MultiTranslationMergeSheet: View {
             let lpText = merged.exportLpText()
             let folderStem = plan.imagesDirectory.lastPathComponent
             let suggestedName = "\(folderStem)_合并校对.txt"
-            guard let destination = WorkspaceDialogService.chooseSaveFile(
+            guard let destination = viewModel.dialogs.chooseSaveFile(
                 title: "合并并创建校对工程（选择校对稿 .txt）",
                 prompt: "创建校对工程",
                 defaultName: suggestedName,

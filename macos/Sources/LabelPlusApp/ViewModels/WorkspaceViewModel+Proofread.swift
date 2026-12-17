@@ -269,7 +269,7 @@ extension WorkspaceViewModel {
             targetURL = ReviewProgressStore.suggestedProofreadCopyURL(for: refURL)
         } else {
             let ext = settingsStore.defaultSaveFormat == .lpText ? "txt" : "json"
-            guard let picked = WorkspaceDialogService.chooseSaveFile(
+            guard let picked = dialogs.chooseSaveFile(
                 title: "创建校对稿文件（立即落盘）",
                 prompt: "创建校对稿",
                 defaultName: "未命名翻译_校对.\(ext)",
