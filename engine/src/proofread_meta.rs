@@ -241,3 +241,96 @@ pub(crate) fn sha256_hex(data: &[u8]) -> String {
     }
     hex
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{DocumentSession, ProofreadCompanionStatus};
+
+    const PROOFREAD_LP: &str = "1,0\n-\n框内\n框外\n-\n备注\n\n\n>>>>>>>>[001.jpg]<<<<<<<<\n----------------[1]----------------[0.2500,0.5000,1]\n第一句\n\n----------------[2]----------------[0.6000,0.7000,0]\n第二句\n\n";
+
+    fn proofread_temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "{}-{}-{}",
+            name,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn r1_portable_sidecar_survives_directory_move_and_blocks_ambiguous_reference_overwrite() {
+        let root = proofread_temp_dir("lp-r1-portable");
+        let dir_a = root.join("vol_a");
+        let dir_b = root.join("vol_b");
+        std::fs::create_dir_all(&dir_a).unwrap();
+
+        let ref_a = dir_a.join("第01话.txt");
+        let proj_a = dir_a.join("第01话.proofread.json");
+        let comp_a = dir_a.join("第01话_校对.txt");
+        std::fs::write(&ref_a, PROOFREAD_LP).unwrap();
+
+        // Create independent-named project with protected reference path
+        let session = DocumentSession::create_proofread_from_lp_text_with_paths(
+            PROOFREAD_LP.to_string(),
+            proj_a.to_string_lossy().into_owned(),
+            comp_a.to_string_lossy().into_owned(),
+            Some(ref_a.to_string_lossy().into_owned()),
+            Vec::new(),
+            false,
+        )
+        .unwrap();
+        // Refuses to retarget companion onto original reference
+        assert!(session
+            .set_proofread_companion_lp_path(ref_a.to_string_lossy().into_owned())
+            .is_err());
+
+        // Move entire directory vol_a -> vol_b (simulating folder move / NAS sync / another Mac)
+        std::fs::rename(&dir_a, &dir_b).unwrap();
+        let proj_b = dir_b.join("第01话.proofread.json");
+        let comp_b = dir_b.join("第01话_校对.txt");
+        let ref_b = dir_b.join("第01话.txt");
+
+        let reopened =
+            DocumentSession::from_proofread_file(proj_b.to_string_lossy().into_owned()).unwrap();
+        assert_eq!(
+            reopened.proofread_companion_status(),
+            ProofreadCompanionStatus::Bound {
+                lp_path: comp_b.to_string_lossy().into_owned(),
+            }
+        );
+        assert_eq!(
+            reopened.proofread_reference_lp_path().as_deref(),
+            Some(ref_b.to_string_lossy().as_ref())
+        );
+        // Reference protection still blocks overwriting 第01话.txt even in the moved folder!
+        assert!(reopened
+            .set_proofread_companion_lp_path(ref_b.to_string_lossy().into_owned())
+            .is_err());
+        assert!(reopened
+            .export_proofread_lp_copy_with_overwrite(ref_b.to_string_lossy().into_owned(), true)
+            .is_err());
+
+        // Now remove the sidecar meta (simulating standalone JSON sent without sidecar + wiped UserDefaults)
+        crate::proofread_meta::remove_meta(&proj_b);
+        let standalone =
+            DocumentSession::from_proofread_file(proj_b.to_string_lossy().into_owned()).unwrap();
+        // Must detect existing 第01话.txt as ambiguous reference baseline and refuse to auto-bind or overwrite it!
+        assert_eq!(
+            standalone.proofread_companion_status(),
+            ProofreadCompanionStatus::AmbiguousExistingFile {
+                candidate_path: ref_b.to_string_lossy().into_owned(),
+                matches_reference_baseline: true,
+            }
+        );
+        assert_eq!(standalone.proofread_companion_lp_path(), None);
+        assert!(standalone.save_proofread().is_err());
+        assert_eq!(std::fs::read_to_string(&ref_b).unwrap(), PROOFREAD_LP);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

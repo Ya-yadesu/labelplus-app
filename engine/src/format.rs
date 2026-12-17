@@ -808,3 +808,116 @@ pub(crate) fn write_file_for_format(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{DocumentSession, EngineError, SessionKind};
+
+    const PROOFREAD_LP: &str = "1,0\n-\n框内\n框外\n-\n备注\n\n\n>>>>>>>>[001.jpg]<<<<<<<<\n----------------[1]----------------[0.2500,0.5000,1]\n第一句\n\n----------------[2]----------------[0.6000,0.7000,0]\n第二句\n\n";
+
+    fn proofread_temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "{}-{}-{}",
+            name,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn proofread_creation_protects_existing_lp_without_json() {
+        let dir = proofread_temp_dir("lp-protected");
+        let lp = dir.join("original.txt");
+        std::fs::write(&lp, "manual edits").unwrap();
+        assert!(matches!(DocumentSession::create_proofread_from_lp_text(
+            PROOFREAD_LP.into(), lp.to_string_lossy().into_owned(), vec![], false
+        ), Err(EngineError::AlreadyExists { .. })));
+        assert!(!dir.join("original.proofread.json").exists());
+        assert!(crate::format::write_new_atomic(&lp, b"replacement").is_err());
+        assert_eq!(std::fs::read_to_string(lp).unwrap(), "manual edits");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn create_proofread_rolls_back_orphan_json_when_lp_write_fails_and_maps_already_exists() {
+        let dir = proofread_temp_dir("lp-proofread-rollback");
+        let project_path = dir.join("orphan.proofread.json");
+        // Point lp_path inside a non-existent directory so the second write fails after project_path succeeds.
+        let bad_lp_path = dir.join("missing_subdir").join("orphan.txt");
+        let err = DocumentSession::create_proofread_from_lp_text_with_paths(
+            PROOFREAD_LP.to_string(),
+            project_path.to_string_lossy().into_owned(),
+            bad_lp_path.to_string_lossy().into_owned(),
+            None,
+            Vec::new(),
+            false,
+        );
+        assert!(err.is_err());
+        // Rollback must remove the newly written .proofread.json so no orphan remains on disk!
+        assert!(!project_path.exists());
+
+        // `write_new_atomic` hitting an existing file must map to EngineError::AlreadyExists
+        let existing = dir.join("existing.txt");
+        std::fs::write(&existing, "already here").unwrap();
+        assert!(matches!(
+            crate::format::write_new_atomic(&existing, b"new"),
+            Err(EngineError::AlreadyExists { .. })
+        ));
+
+        // Case-insensitive .TXT extension accepted cleanly
+        let upper_lp = dir.join("UPPER_CASE.TXT");
+        let created = DocumentSession::create_proofread_from_lp_text(
+            PROOFREAD_LP.to_string(),
+            upper_lp.to_string_lossy().into_owned(),
+            Vec::new(),
+            false,
+        )
+        .unwrap();
+        assert!(upper_lp.exists());
+        assert_eq!(created.session_kind(), SessionKind::Proofread);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn proofread_lp_path_handles_multibyte_utf8_without_panic_and_fallback_cleans_up_on_error() {
+        // R6: Multibyte UTF-8 filenames where `len - suffix.len()` lands inside a UTF-8 char must never panic
+        assert_eq!(
+            crate::format::proofread_lp_path(std::path::Path::new("/tmp/中文测试文件.json")),
+            None
+        );
+        assert_eq!(
+            crate::format::proofread_lp_path(std::path::Path::new("/tmp/日本語ファイル.json")),
+            None
+        );
+        assert_eq!(
+            crate::format::proofread_lp_path(std::path::Path::new("/tmp/.proofread.json")),
+            None
+        );
+        assert_eq!(
+            crate::format::proofread_lp_path(std::path::Path::new("/tmp/第01话.PROOFREAD.JSON")),
+            Some(std::path::PathBuf::from("/tmp/第01话.txt"))
+        );
+
+        // R7: Direct fallback write cleans up newly created target file if write/sync fails mid-way
+        let dir = proofread_temp_dir("lp-fallback-cleanup");
+        let target = dir.join("partial.txt");
+        let err = crate::format::write_new_direct_fallback_with(&target, |file| {
+            use std::io::Write;
+            file.write_all(b"partial")?;
+            Err(std::io::Error::new(
+                std::io::ErrorKind::StorageFull,
+                "simulated disk full",
+            ))
+        });
+        assert!(err.is_err());
+        assert!(!target.exists(), "failed fallback write must not leave a truncated file on disk");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
