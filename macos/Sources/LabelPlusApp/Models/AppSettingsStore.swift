@@ -116,28 +116,6 @@ struct PresetGroupItem: Identifiable, Codable, Equatable {
     }
 }
 
-struct RecentFileEntry: Identifiable, Codable, Equatable {
-    var path: String
-    var lastPageIndex: Int
-    var lastLabelIndex: Int
-    var lastOpenedAt: TimeInterval
-
-    var id: String { path }
-
-    var url: URL {
-        URL(fileURLWithPath: path)
-    }
-
-    var displayName: String {
-        url.lastPathComponent
-    }
-}
-
-struct RecentFileProgress: Codable, Equatable {
-    var lastPageIndex: Int
-    var lastLabelIndex: Int
-}
-
 // MARK: - Codable Payload & Store
 
 private struct PersistedSettingsPayload: Codable {
@@ -367,7 +345,6 @@ final class AppSettingsStore: ObservableObject {
     @Published var autoOpenLastFile: Bool { didSet { persistIfReady() } }
     @Published var autoCheckBackup: Bool { didSet { persistIfReady() } }
     @Published var checkFormatWhenSave: Bool { didSet { persistIfReady() } }
-    @Published var recentFiles: [RecentFileEntry] { didSet { persistIfReady() } }
     @Published var defaultSaveFormat: DefaultSaveFormat { didSet { persistIfReady() } }
     @Published var editorFontSize: Double { didSet { persistIfReady() } }
     @Published var showStatsBar: Bool { didSet { persistIfReady() } }
@@ -419,34 +396,28 @@ final class AppSettingsStore: ObservableObject {
         set { labelSelectedHighlightStyle = newValue ? .stroke : .none }
     }
 
+    /// Isolated store for recent files, reading progress, and per-file path bindings.
+    /// Mutations on `historyStore` never fire `AppSettingsStore.objectWillChange`.
+    let historyStore: WorkspaceHistoryStore
+
     private let userDefaults: UserDefaults
     private let storageKey: String
     private let secretStore: SecretStoreProtocol
     private let persistDebounceInterval: TimeInterval
     private var isInitializing = true
-    private var recentProgressByPath: [String: RecentFileProgress] = [:]
-    private var proofreadCompanionLPByProjectPath: [String: String] = [:]
-    private var imagesDirectoryByFilePath: [String: String] = [:]
     private var hasPendingSettingsPersist = false
-    private var hasPendingProgressPersist = false
     private var settingsPersistWorkItem: DispatchWorkItem?
-    private var progressPersistWorkItem: DispatchWorkItem?
     private var willTerminateObserver: NSObjectProtocol?
     private var didResignActiveObserver: NSObjectProtocol?
 
     private(set) var settingsDiskWriteCount: Int = 0
-    private(set) var progressDiskWriteCount: Int = 0
 
-    private var progressStorageKey: String {
-        "\(storageKey).recentProgress"
+    var progressDiskWriteCount: Int {
+        historyStore.progressDiskWriteCount
     }
 
-    private var proofreadCompanionStorageKey: String {
-        "\(storageKey).proofreadCompanions"
-    }
-
-    private var imagesDirectoryStorageKey: String {
-        "\(storageKey).imagesDirectories"
+    var recentFiles: [RecentFileEntry] {
+        historyStore.recentFiles
     }
 
     init(
@@ -481,7 +452,6 @@ final class AppSettingsStore: ObservableObject {
         self.autoOpenLastFile = payload.autoOpenLastFile
         self.autoCheckBackup = payload.autoCheckBackup
         self.checkFormatWhenSave = payload.checkFormatWhenSave
-        self.recentFiles = payload.recentFiles
         self.selectedTranslationAPI = payload.selectedTranslationAPI
         self.defaultSaveFormat = payload.defaultSaveFormat
         self.editorFontSize = payload.editorFontSize
@@ -514,32 +484,12 @@ final class AppSettingsStore: ObservableObject {
         self.labelTextOpaque = payload.labelTextOpaque
         self.labelSelectedHighlightStyle = payload.labelSelectedHighlightStyle
 
-        // Seed volatile per-file reading progress from payload, then overlay the dedicated
-        // lightweight progress store so frequent label clicks never rewrite full settings.
-        var progressMap: [String: RecentFileProgress] = [:]
-        for entry in payload.recentFiles {
-            progressMap[entry.path] = RecentFileProgress(
-                lastPageIndex: entry.lastPageIndex,
-                lastLabelIndex: entry.lastLabelIndex
-            )
-        }
-        if let progressData = userDefaults.data(forKey: "\(storageKey).recentProgress"),
-           let decodedProgress = try? JSONDecoder().decode([String: RecentFileProgress].self, from: progressData) {
-            for (path, progress) in decodedProgress {
-                progressMap[path] = progress
-            }
-        }
-        self.recentProgressByPath = progressMap
-
-        if let compData = userDefaults.data(forKey: "\(storageKey).proofreadCompanions"),
-           let decodedComp = try? JSONDecoder().decode([String: String].self, from: compData) {
-            self.proofreadCompanionLPByProjectPath = decodedComp
-        }
-
-        if let imgDirData = userDefaults.data(forKey: "\(storageKey).imagesDirectories"),
-           let decodedImgDirs = try? JSONDecoder().decode([String: String].self, from: imgDirData) {
-            self.imagesDirectoryByFilePath = decodedImgDirs
-        }
+        self.historyStore = WorkspaceHistoryStore(
+            userDefaults: userDefaults,
+            storageKeyPrefix: storageKey,
+            persistDebounceInterval: max(0, persistDebounceInterval),
+            legacyRecentFiles: payload.recentFiles
+        )
 
         self.isInitializing = false
 
@@ -566,7 +516,6 @@ final class AppSettingsStore: ObservableObject {
 
     deinit {
         settingsPersistWorkItem?.cancel()
-        progressPersistWorkItem?.cancel()
         if let willTerminateObserver {
             NotificationCenter.default.removeObserver(willTerminateObserver)
         }
@@ -602,137 +551,50 @@ final class AppSettingsStore: ObservableObject {
         return !creds.appId.isEmpty && !creds.secretKey.isEmpty
     }
 
-    // MARK: - Recent Files & Work Progress
+    // MARK: - Recent Files & Path Bindings (Forwarded to WorkspaceHistoryStore; do not fire objectWillChange)
 
     func recordRecentFile(url: URL, pageIndex: Int = 0, labelIndex: Int = 0) {
-        let path = url.standardizedFileURL.path
-        let existingProgress = recentProgressByPath[path] ?? recentFiles.first(where: { $0.path == path }).map {
-            RecentFileProgress(lastPageIndex: $0.lastPageIndex, lastLabelIndex: $0.lastLabelIndex)
-        }
-        let resolvedProgress = existingProgress ?? RecentFileProgress(
-            lastPageIndex: pageIndex,
-            lastLabelIndex: labelIndex
-        )
-        recentProgressByPath[path] = resolvedProgress
-
-        recentFiles.removeAll { $0.path == path }
-        let entry = RecentFileEntry(
-            path: path,
-            lastPageIndex: resolvedProgress.lastPageIndex,
-            lastLabelIndex: resolvedProgress.lastLabelIndex,
-            lastOpenedAt: Date().timeIntervalSince1970
-        )
-        recentFiles.insert(entry, at: 0)
-        if recentFiles.count > Self.maxRecentFilesCount {
-            recentFiles = Array(recentFiles.prefix(Self.maxRecentFilesCount))
-        }
-        let validPaths = Set(recentFiles.map(\.path))
-        recentProgressByPath = recentProgressByPath.filter { validPaths.contains($0.key) }
-        scheduleProgressPersist()
+        historyStore.recordRecentFile(url: url, pageIndex: pageIndex, labelIndex: labelIndex)
     }
 
     func updateRecentProgress(url: URL, pageIndex: Int, labelIndex: Int?) {
-        let path = url.standardizedFileURL.path
-        guard recentFiles.contains(where: { $0.path == path }) else { return }
-        let next = RecentFileProgress(lastPageIndex: pageIndex, lastLabelIndex: labelIndex ?? -1)
-        // Short-circuit when page & label haven't changed (avoids redundant disk writes & view invalidations).
-        if recentProgressByPath[path] == next {
-            return
-        }
-        recentProgressByPath[path] = next
-        scheduleProgressPersist()
+        historyStore.updateRecentProgress(url: url, pageIndex: pageIndex, labelIndex: labelIndex)
     }
 
     func recentProgress(for url: URL) -> (pageIndex: Int, labelIndex: Int)? {
-        let path = url.standardizedFileURL.path
-        guard recentFiles.contains(where: { $0.path == path }) else { return nil }
-        if let progress = recentProgressByPath[path] {
-            return (progress.lastPageIndex, progress.lastLabelIndex)
-        }
-        guard let entry = recentFiles.first(where: { $0.path == path }) else { return nil }
-        return (entry.lastPageIndex, entry.lastLabelIndex)
+        historyStore.recentProgress(for: url)
     }
 
     func removeRecentFile(path: String) {
-        recentFiles.removeAll { $0.path == path }
-        if recentProgressByPath.removeValue(forKey: path) != nil {
-            scheduleProgressPersist()
-        }
+        historyStore.removeRecentFile(path: path)
     }
 
     func clearRecentFiles() {
-        recentFiles.removeAll()
-        if !recentProgressByPath.isEmpty {
-            recentProgressByPath.removeAll()
-            scheduleProgressPersist()
-        }
+        historyStore.clearRecentFiles()
     }
 
-    // MARK: - Custom Proofread Companion LP Path Bindings
-
     func recordProofreadCompanionLP(projectURL: URL, lpURL: URL) {
-        let key = projectURL.standardizedFileURL.path
-        let val = lpURL.standardizedFileURL.path
-        guard proofreadCompanionLPByProjectPath[key] != val else { return }
-        proofreadCompanionLPByProjectPath[key] = val
-        if let encoded = try? JSONEncoder().encode(proofreadCompanionLPByProjectPath) {
-            userDefaults.set(encoded, forKey: proofreadCompanionStorageKey)
-        }
+        historyStore.recordProofreadCompanionLP(projectURL: projectURL, lpURL: lpURL)
     }
 
     func savedProofreadCompanionLP(for projectURL: URL) -> URL? {
-        let key = projectURL.standardizedFileURL.path
-        guard let raw = proofreadCompanionLPByProjectPath[key], !raw.isEmpty else {
-            return nil
-        }
-        return URL(fileURLWithPath: raw)
+        historyStore.savedProofreadCompanionLP(for: projectURL)
     }
 
     func resolvedProofreadCompanionLP(for projectURL: URL) -> URL {
-        if let custom = savedProofreadCompanionLP(for: projectURL) {
-            return custom
-        }
-        return Self.defaultProofreadCompanionLP(for: projectURL)
+        historyStore.resolvedProofreadCompanionLP(for: projectURL)
     }
 
-    // MARK: - Custom Images Directory Bindings
-
     func recordImagesDirectory(_ directoryURL: URL?, for fileURL: URL) {
-        let key = fileURL.standardizedFileURL.path
-        let defaultDirPath = fileURL.deletingLastPathComponent().standardizedFileURL.path
-        let targetPath = directoryURL?.standardizedFileURL.path
-        if let targetPath, !targetPath.isEmpty, targetPath != defaultDirPath {
-            guard imagesDirectoryByFilePath[key] != targetPath else { return }
-            imagesDirectoryByFilePath[key] = targetPath
-        } else {
-            guard imagesDirectoryByFilePath.removeValue(forKey: key) != nil else { return }
-        }
-        if let encoded = try? JSONEncoder().encode(imagesDirectoryByFilePath) {
-            userDefaults.set(encoded, forKey: imagesDirectoryStorageKey)
-        }
+        historyStore.recordImagesDirectory(directoryURL, for: fileURL)
     }
 
     func savedImagesDirectory(for fileURL: URL) -> URL? {
-        let key = fileURL.standardizedFileURL.path
-        guard let raw = imagesDirectoryByFilePath[key], !raw.isEmpty else {
-            return nil
-        }
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: raw, isDirectory: &isDir), isDir.boolValue else {
-            return nil
-        }
-        return URL(fileURLWithPath: raw, isDirectory: true)
+        historyStore.savedImagesDirectory(for: fileURL)
     }
 
     nonisolated static func defaultProofreadCompanionLP(for projectURL: URL) -> URL {
-        let name = projectURL.lastPathComponent
-        let dir = projectURL.deletingLastPathComponent()
-        if name.lowercased().hasSuffix(".proofread.json"), name.count > ".proofread.json".count {
-            let stem = String(name.dropLast(".proofread.json".count))
-            return dir.appendingPathComponent("\(stem).txt")
-        }
-        let stem = projectURL.deletingPathExtension().lastPathComponent
-        return dir.appendingPathComponent("\(stem).txt")
+        WorkspaceHistoryStore.defaultProofreadCompanionLP(for: projectURL)
     }
 
     func t(_ key: String) -> String {
@@ -824,11 +686,7 @@ final class AppSettingsStore: ObservableObject {
             writeSettingsNow()
         }
 
-        progressPersistWorkItem?.cancel()
-        progressPersistWorkItem = nil
-        if hasPendingProgressPersist {
-            writeRecentProgressNow()
-        }
+        historyStore.flushPendingPersistence()
     }
 
     private func persistIfReady() {
@@ -848,23 +706,6 @@ final class AppSettingsStore: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + persistDebounceInterval, execute: workItem)
     }
 
-    private func scheduleProgressPersist() {
-        guard !isInitializing else { return }
-        hasPendingProgressPersist = true
-        guard persistDebounceInterval > 0 else {
-            writeRecentProgressNow()
-            return
-        }
-        progressPersistWorkItem?.cancel()
-        let workItem = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated {
-                self?.writeRecentProgressNow()
-            }
-        }
-        progressPersistWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + persistDebounceInterval, execute: workItem)
-    }
-
     private func writeSettingsNow() {
         hasPendingSettingsPersist = false
         settingsPersistWorkItem = nil
@@ -872,14 +713,6 @@ final class AppSettingsStore: ObservableObject {
         let rawShortcuts = Dictionary(
             uniqueKeysWithValues: shortcuts.map { ($0.key.rawValue, $0.value) }
         )
-        let syncedRecentFiles = recentFiles.map { entry -> RecentFileEntry in
-            var copy = entry
-            if let progress = recentProgressByPath[entry.path] {
-                copy.lastPageIndex = progress.lastPageIndex
-                copy.lastLabelIndex = progress.lastLabelIndex
-            }
-            return copy
-        }
         let payload = PersistedSettingsPayload(
             appLanguage: appLanguage,
             uiTheme: uiTheme,
@@ -894,7 +727,7 @@ final class AppSettingsStore: ObservableObject {
             autoOpenLastFile: autoOpenLastFile,
             autoCheckBackup: autoCheckBackup,
             checkFormatWhenSave: checkFormatWhenSave,
-            recentFiles: syncedRecentFiles,
+            recentFiles: [],
             selectedTranslationAPI: selectedTranslationAPI,
             defaultSaveFormat: defaultSaveFormat,
             editorFontSize: editorFontSize,
@@ -923,15 +756,6 @@ final class AppSettingsStore: ObservableObject {
         }
     }
 
-    private func writeRecentProgressNow() {
-        hasPendingProgressPersist = false
-        progressPersistWorkItem = nil
-
-        if let encoded = try? JSONEncoder().encode(recentProgressByPath) {
-            userDefaults.set(encoded, forKey: progressStorageKey)
-            progressDiskWriteCount += 1
-        }
-    }
 }
 
 private extension Comparable {

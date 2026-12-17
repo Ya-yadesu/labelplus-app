@@ -20,7 +20,15 @@ enum CanvasBlankStartHelper {
 struct CanvasBlankStartView: View {
     @ObservedObject var viewModel: WorkspaceViewModel
     @ObservedObject var settingsStore: AppSettingsStore
+    @ObservedObject private var historyStore: WorkspaceHistoryStore
     @Environment(\.dsAppearance) private var ds
+
+    @MainActor
+    init(viewModel: WorkspaceViewModel, settingsStore: AppSettingsStore) {
+        self._viewModel = ObservedObject(wrappedValue: viewModel)
+        self._settingsStore = ObservedObject(wrappedValue: settingsStore)
+        self._historyStore = ObservedObject(wrappedValue: settingsStore.historyStore)
+    }
 
     @State private var hoveredActionID: String?
     @State private var hoveredRecentPath: String?
@@ -56,7 +64,7 @@ struct CanvasBlankStartView: View {
     }
 
     private var recentEntries: [RecentFileEntry] {
-        CanvasBlankStartHelper.recentEntries(from: settingsStore.recentFiles)
+        CanvasBlankStartHelper.recentEntries(from: historyStore.recentFiles)
     }
 
     var body: some View {
@@ -240,7 +248,7 @@ struct CanvasBlankStartView: View {
 
                 if !recentEntries.isEmpty {
                     Button(L10n.t("canvas.blank.recent.clear", language: language)) {
-                        settingsStore.clearRecentFiles()
+                        historyStore.clearRecentFiles()
                     }
                     .buttonStyle(.plain)
                     .font(DS.Typography.caption)

@@ -48,6 +48,7 @@ struct LabelPlusApp: App {
         .commands {
             AppMenuCommands(
                 settingsStore: settingsStore,
+                historyStore: settingsStore.historyStore,
                 viewModel: viewModel,
                 layoutState: layoutState,
                 searchState: searchState,
