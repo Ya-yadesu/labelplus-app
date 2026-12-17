@@ -27,37 +27,22 @@ struct ImageConflictResolutionSheet: View {
 
     let conflict: PendingImageConflict
     let remainingCount: Int
-    var uiTheme: AppUITheme = .nativeStudio
     let onResolve: (ImageConflictChoice) -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dsAppearance) private var ds
     @State private var selectedSide: SelectionSide = .existing
     @State private var existingPreview: ImagePreviewInfo?
     @State private var incomingPreview: ImagePreviewInfo?
 
     var body: some View {
-        let p = uiTheme.palette(for: colorScheme)
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                ThemeSheetHeader(
-                    icon: "photo.on.rectangle.angled",
-                    tint: .orange,
-                    title: "检测到同名图片冲突：\(conflict.filename)",
-                    subtitle: "请点击选择要保留的图片后点「确认」，或点击「自动重命名」保留两张图片共存。"
-                )
-                if remainingCount > 1 {
-                    Text("还有 \(remainingCount) 项冲突")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(Color.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(p.controlTrayFill))
-                }
-            }
-
-            p.horizontalHairline
-
-            HStack(spacing: 16) {
+        DSSheetLayout(
+            title: "检测到同名图片冲突：\(conflict.filename)",
+            subtitle: remainingCount > 1
+                ? "请点击选择要保留的图片后点「确认」，或点击「自动重命名」保留共存（还有 \(remainingCount) 项冲突）。"
+                : "请点击选择要保留的图片后点「确认」，或点击「自动重命名」保留两张图片共存。",
+            widthTier: .custom(600)
+        ) {
+            HStack(spacing: DS.Spacing.lg) {
                 previewCard(
                     title: "项目目录中已有图片",
                     url: conflict.existingURL,
@@ -77,33 +62,28 @@ struct ImageConflictResolutionSheet: View {
                 }
             }
             .frame(height: 280)
-
-            HStack(spacing: 10) {
-                Button("跳过") {
-                    onResolve(.skip)
-                }
-                .keyboardShortcut(.cancelAction)
-
-                Spacer()
-
-                Button("自动重命名") {
-                    onResolve(.autoRenameIncoming)
-                }
-                .buttonStyle(.bordered)
-                .help("自动将新图片重命名后导入，保留两张图片共存")
-
-                Button(selectedSide == .existing ? "确认（保留已有）" : "确认（替换原图）") {
-                    onResolve(selectedSide == .existing ? .keepExisting : .replaceWithIncoming)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(selectedSide == .existing ? .accentColor : .orange)
-                .keyboardShortcut(.defaultAction)
-                .help(selectedSide == .existing ? "保留目录中的已有图片" : "使用新导入的图片替换目录中的同名文件（不可撤销）")
+        } footer: {
+            Button("跳过") {
+                onResolve(.skip)
             }
+            .keyboardShortcut(.cancelAction)
+
+            Spacer()
+
+            Button("自动重命名") {
+                onResolve(.autoRenameIncoming)
+            }
+            .buttonStyle(.bordered)
+            .help("自动将新图片重命名后导入，保留两张图片共存")
+
+            Button(selectedSide == .existing ? "确认（保留已有）" : "确认（替换原图）") {
+                onResolve(selectedSide == .existing ? .keepExisting : .replaceWithIncoming)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(selectedSide == .existing ? DS.Colors.accent : DS.Colors.warning)
+            .keyboardShortcut(.defaultAction)
+            .help(selectedSide == .existing ? "保留目录中的已有图片" : "使用新导入的图片替换目录中的同名文件（不可撤销）")
         }
-        .padding(20)
-        .frame(width: 600)
-        .background(p.panelBackground)
         .task(id: conflict.id) {
             existingPreview = nil
             incomingPreview = nil

@@ -14,9 +14,61 @@ final class SearchReplaceState: ObservableObject {
     @Published var wrapAround: Bool = true
     @Published var useRegex: Bool = false
     @Published var focusTrigger: Int = 0
-    @Published var matches: [SearchMatch] = []
+    @Published var matches: [SearchMatch] = [] {
+        didSet {
+            rebuildLookupCaches()
+        }
+    }
     @Published var currentMatchIndex: Int?
     @Published var regexError: String?
+
+    /// Cached runtime IDs that contain at least one search match (O(1) lookup for label list rows).
+    private(set) var matchedRuntimeIDs: Set<UInt64> = []
+    /// Cached UTF-16 match ranges grouped by label runtimeId (O(1) lookup for MacTextEditor).
+    private(set) var matchRangesByRuntimeID: [UInt64: [NSRange]] = [:]
+
+    var isHighlightActive: Bool {
+        isShowing && !searchQuery.isEmpty && !matches.isEmpty
+    }
+
+    var currentMatch: SearchMatch? {
+        guard let idx = currentMatchIndex, idx >= 0, idx < matches.count else { return nil }
+        return matches[idx]
+    }
+
+    func containsMatch(runtimeId: UInt64) -> Bool {
+        guard isHighlightActive else { return false }
+        return matchedRuntimeIDs.contains(runtimeId)
+    }
+
+    func isCurrentMatch(runtimeId: UInt64) -> Bool {
+        guard isHighlightActive, let current = currentMatch else { return false }
+        return current.runtimeId == runtimeId
+    }
+
+    func matchRanges(for runtimeId: UInt64) -> [NSRange] {
+        guard isHighlightActive else { return [] }
+        return matchRangesByRuntimeID[runtimeId] ?? []
+    }
+
+    func activeMatchRange(for runtimeId: UInt64) -> NSRange? {
+        guard isHighlightActive, let current = currentMatch, current.runtimeId == runtimeId else {
+            return nil
+        }
+        return current.utf16Range
+    }
+
+    private func rebuildLookupCaches() {
+        var ids = Set<UInt64>()
+        var grouped: [UInt64: [NSRange]] = [:]
+        ids.reserveCapacity(matches.count)
+        for match in matches {
+            ids.insert(match.runtimeId)
+            grouped[match.runtimeId, default: []].append(match.utf16Range)
+        }
+        matchedRuntimeIDs = ids
+        matchRangesByRuntimeID = grouped
+    }
 }
 
 /// Isolated observable state for workspace modal sheets, alerts, and format-checker results.

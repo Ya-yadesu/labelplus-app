@@ -6,148 +6,174 @@ private struct EditableCategory: Identifiable {
     var id: UInt32 { category.index }
 }
 
-/// Horizontal group bar placed directly above the label canvas (matching legacy CGroupBar).
-/// Keeps every group chip and the trailing `+` button in their exact original positions while
-/// rendering theme-aware pills/chips, hover feedback, and soft color halos.
+/// Horizontal category brush bar mounted at the top of the right workspace panel (D4, §6.5).
+/// Controls `viewModel.activeCategoryIndex` (the group assigned to newly placed canvas labels)
+/// without accidentally mutating the currently selected label.
 struct GroupBarView: View {
     @ObservedObject var viewModel: WorkspaceViewModel
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dsAppearance) private var ds
+    @Namespace private var viewModeNamespace
     @State private var isCreatingGroup = false
     @State private var editingCategory: EditableCategory?
     @State private var hoveredCategoryIndex: UInt32?
-    @State private var isHoveringAddButton = false
+    @State private var isHoveringViewMode = false
 
-    private var palette: ThemePalette {
-        viewModel.settingsStore.uiTheme.palette(for: colorScheme)
+    private var settingsStore: AppSettingsStore {
+        viewModel.settingsStore
     }
 
     var body: some View {
-        let p = palette
-        HStack(spacing: 6) {
+        HStack(spacing: DS.Spacing.sm) {
+            // Left: Single-click sliding ViewMode toggle (Index / Group) placed directly above the list
+            Button {
+                withAnimation(ds.reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84)) {
+                    viewModel.toggleViewMode()
+                }
+            } label: {
+                HStack(spacing: DS.Spacing.xxs) {
+                    viewModeIconSegment(mode: .index, systemImage: "list.number")
+                    viewModeIconSegment(mode: .group, systemImage: "folder")
+                }
+                .padding(2)
+                .background(
+                    Capsule()
+                        .fill(isHoveringViewMode ? ds.hoverFill : ds.controlSubtleFill)
+                )
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering in
+                withAnimation(ds.fastAnimation) {
+                    isHoveringViewMode = hovering
+                }
+            }
+            .accessibilityLabel(Text(viewModel.viewMode.localizedName(for: settingsStore.appLanguage)))
+            .help("\(viewModel.viewMode.localizedName(for: settingsStore.appLanguage)) — \(settingsStore.t("panel.toggle_view_mode_help"))")
+
+            DSSeparator(.vertical, weight: .subtle)
+                .frame(height: 14)
+
+            // Center/Right: Category brush chips (shifted right to make room for ViewMode toggle)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(viewModel.snapshot.categories, id: \.index) { cat in
+                HStack(spacing: DS.Spacing.xs) {
+                    ForEach(Array(viewModel.snapshot.categories.enumerated()), id: \.element.index) { offset, cat in
                         let isSelected = viewModel.activeCategoryIndex == cat.index
                         let isHovered = hoveredCategoryIndex == cat.index
-                        let catColor = Color(hex: cat.colorHex)
+                        let resolved = ds.categoryStyle(hex: cat.colorHex, isSelected: false)
+                        let shortcutHint = offset < 9 ? " (\(offset + 1))" : ""
 
                         Button {
-                            withAnimation(.easeOut(duration: 0.14)) {
+                            withAnimation(ds.fastAnimation) {
                                 viewModel.activeCategoryIndex = cat.index
                             }
                         } label: {
-                            HStack(spacing: 6) {
+                            HStack(spacing: DS.Spacing.xs + 2) {
                                 Circle()
-                                    .fill(catColor)
-                                    .frame(width: 8.5, height: 8.5)
-                                    .shadow(color: catColor.opacity(isSelected ? 0.55 : 0.2), radius: isSelected ? 3 : 0)
+                                    .fill(resolved.dotColor)
+                                    .frame(width: 8, height: 8)
                                 Text(cat.name)
-                                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                                    .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.82))
+                                    .font(isSelected ? DS.Typography.calloutMedium : DS.Typography.callout)
+                                    .foregroundStyle(isSelected ? resolved.foreground : DS.Colors.textPrimary.opacity(0.85))
                                     .lineLimit(1)
                             }
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 4.5)
+                            .padding(.horizontal, DS.Spacing.sm + 2)
+                            .padding(.vertical, DS.Spacing.xs)
                             .background(
-                                RoundedRectangle(cornerRadius: p.chipCornerRadius, style: .continuous)
-                                    .fill(
-                                        isSelected
-                                            ? catColor.opacity(p.isDark ? 0.24 : 0.14)
-                                            : (isHovered ? p.rowHoverFill : p.controlTrayFill.opacity(0.55))
-                                    )
+                                Capsule()
+                                    .fill(isSelected ? resolved.background : (isHovered ? ds.hoverFill : Color.clear))
                             )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: p.chipCornerRadius, style: .continuous)
-                                    .strokeBorder(
-                                        isSelected
-                                            ? catColor.opacity(p.isDark ? 0.65 : 0.50)
-                                            : (isHovered ? p.controlTrayStroke : p.hairline),
-                                        lineWidth: isSelected ? 1.15 : 0.75
-                                    )
-                            )
+                            .overlay {
+                                if isSelected, let border = resolved.border ?? (ds.increaseContrast ? resolved.dotColor.opacity(0.55) : nil) {
+                                    Capsule().strokeBorder(border, lineWidth: 0.75)
+                                }
+                            }
+                            .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
+                        .help("\(cat.name)\(shortcutHint)")
                         .onHover { hovering in
-                            hoveredCategoryIndex = hovering ? cat.index : (hoveredCategoryIndex == cat.index ? nil : hoveredCategoryIndex)
+                            withAnimation(ds.fastAnimation) {
+                                hoveredCategoryIndex = hovering ? cat.index : (hoveredCategoryIndex == cat.index ? nil : hoveredCategoryIndex)
+                            }
                         }
                         .contextMenu {
-                            Button(viewModel.settingsStore.t("groupbar.rename_color")) {
+                            Button(settingsStore.t("groupbar.rename_color")) {
                                 editingCategory = EditableCategory(category: cat)
                             }
                             .disabled(!viewModel.capabilities.canEditCategories)
                             Divider()
-                            Button(viewModel.settingsStore.t("groupbar.delete"), role: .destructive) {
+                            Button(settingsStore.t("groupbar.delete"), role: .destructive) {
                                 viewModel.removeCategory(index: cat.index)
                             }
                             .disabled(!viewModel.capabilities.canDeleteCategory)
                         }
                     }
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, DS.Spacing.xxs)
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: DS.Spacing.xs)
 
-            Button {
+            DSIconButton(
+                systemImage: "plus",
+                accessibilityLabel: settingsStore.t("groupbar.add_title"),
+                helpText: settingsStore.t("groupbar.add_help"),
+                size: 24,
+                iconSize: 11.5,
+                isDisabled: !viewModel.capabilities.canEditCategories
+            ) {
                 isCreatingGroup = true
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(isHoveringAddButton ? Color.primary : Color.secondary)
-                    .frame(width: 24, height: 24)
-                    .background(
-                        RoundedRectangle(cornerRadius: min(p.chipCornerRadius, 12), style: .continuous)
-                            .fill(isHoveringAddButton ? p.rowHoverFill : p.controlTrayFill)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: min(p.chipCornerRadius, 12), style: .continuous)
-                            .strokeBorder(p.controlTrayStroke, lineWidth: 0.75)
-                    )
             }
-            .buttonStyle(.plain)
-            .onHover { hovering in
-                isHoveringAddButton = hovering
-            }
-            .disabled(!viewModel.capabilities.canEditCategories)
-            .help(viewModel.settingsStore.t("groupbar.add_help"))
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(p.toolbarSurface)
+        .padding(.horizontal, DS.Spacing.sm)
+        .frame(height: DS.Metrics.subBarHeight)
+        .background(ds.panelBackground)
         .sheet(isPresented: $isCreatingGroup) {
             CategoryEditorSheet(
-                title: viewModel.settingsStore.t("groupbar.add_title"),
-                initialName: viewModel.settingsStore.f("groupbar.new_default_name", viewModel.snapshot.categories.count + 1),
+                title: settingsStore.t("groupbar.add_title"),
+                initialName: settingsStore.f("groupbar.new_default_name", viewModel.snapshot.categories.count + 1),
                 initialColor: Color(hex: "66CCFF"),
-                language: viewModel.settingsStore.appLanguage,
-                uiTheme: viewModel.settingsStore.uiTheme
+                language: settingsStore.appLanguage
             ) { name, colorHex in
                 viewModel.addCategory(name: name, colorHex: colorHex)
             }
         }
         .sheet(item: $editingCategory) { item in
             CategoryEditorSheet(
-                title: viewModel.settingsStore.t("groupbar.edit_title"),
+                title: settingsStore.t("groupbar.edit_title"),
                 initialName: item.category.name,
                 initialColor: Color(hex: item.category.colorHex),
-                language: viewModel.settingsStore.appLanguage,
-                uiTheme: viewModel.settingsStore.uiTheme
+                language: settingsStore.appLanguage
             ) { name, colorHex in
                 viewModel.updateCategory(index: item.category.index, name: name, colorHex: colorHex)
             }
         }
+    }
+
+    private func viewModeIconSegment(mode: ViewMode, systemImage: String) -> some View {
+        let isSelected = viewModel.viewMode == mode
+        return Image(systemName: systemImage)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(isSelected ? DS.Colors.accent : DS.Colors.textSecondary)
+            .frame(width: 24, height: 20)
+            .background {
+                if isSelected {
+                    Capsule()
+                        .fill(DS.Colors.accent.opacity(ds.isDark ? 0.24 : 0.14))
+                        .matchedGeometryEffect(id: "rightPanelViewModeActivePill", in: viewModeNamespace)
+                }
+            }
     }
 }
 
 struct CategoryEditorSheet: View {
     let title: String
     let language: AppLanguage
-    let uiTheme: AppUITheme
     @State var name: String
     @State var color: Color
     let onSave: (String, String) -> Void
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dsAppearance) private var ds
 
     init(
         title: String,
@@ -159,83 +185,71 @@ struct CategoryEditorSheet: View {
     ) {
         self.title = title
         self.language = language
-        self.uiTheme = uiTheme
         self._name = State(initialValue: initialName)
         self._color = State(initialValue: initialColor)
         self.onSave = onSave
     }
 
     var body: some View {
-        let p = uiTheme.palette(for: colorScheme)
-        VStack(alignment: .leading, spacing: 14) {
-            ThemeSheetHeader(
-                icon: "paintpalette.fill",
-                tint: color,
-                title: title,
-                subtitle: L10n.t("settings.group.col_name", language: language)
-            )
-
-            p.horizontalHairline
-
-            VStack(spacing: 10) {
-                HStack(spacing: 10) {
+        DSSheetLayout(
+            title: title,
+            subtitle: L10n.t("settings.group.col_name", language: language),
+            widthTier: .compact
+        ) {
+            VStack(spacing: DS.Spacing.md) {
+                HStack(spacing: DS.Spacing.sm) {
                     Text(L10n.t("settings.group.col_name", language: language))
-                        .font(.subheadline)
-                        .foregroundStyle(Color.secondary)
-                        .frame(width: 76, alignment: .trailing)
+                        .font(DS.Typography.callout)
+                        .foregroundStyle(DS.Colors.textSecondary)
+                        .frame(width: 72, alignment: .trailing)
                     TextField(L10n.t("groupbar.name_placeholder", language: language), text: $name)
                         .textFieldStyle(.roundedBorder)
                 }
 
-                HStack(spacing: 10) {
+                HStack(spacing: DS.Spacing.sm) {
                     Text(L10n.t("settings.group.col_color", language: language))
-                        .font(.subheadline)
-                        .foregroundStyle(Color.secondary)
-                        .frame(width: 76, alignment: .trailing)
+                        .font(DS.Typography.callout)
+                        .foregroundStyle(DS.Colors.textSecondary)
+                        .frame(width: 72, alignment: .trailing)
                     ColorPicker("", selection: $color, supportsOpacity: false)
                         .labelsHidden()
                     Text("#\(color.toHexString())")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(Color.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
+                        .font(DS.Typography.codeCaption)
+                        .foregroundStyle(DS.Colors.textSecondary)
+                        .padding(.horizontal, DS.Metrics.badgeHorizontalInset)
+                        .padding(.vertical, DS.Metrics.badgeVerticalInset)
                         .background(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(p.controlTrayFill)
+                            RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
+                                .fill(ds.controlSubtleFill)
                         )
                     Spacer()
                 }
             }
-            .padding(12)
+            .padding(DS.Spacing.md)
             .background(
-                RoundedRectangle(cornerRadius: p.cardCornerRadius, style: .continuous)
-                    .fill(p.cardBackground)
+                RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
+                    .fill(ds.elevatedBackground)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: p.cardCornerRadius, style: .continuous)
-                    .strokeBorder(p.hairline, lineWidth: 0.8)
+                RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
+                    .strokeBorder(ds.subtleSeparator, lineWidth: 0.75)
             )
-
-            HStack {
-                Spacer()
-                Button(L10n.t("common.cancel", language: language)) {
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-                Button(L10n.t("common.ok", language: language)) {
-                    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty {
-                        onSave(trimmed, color.toHexString())
-                    }
-                    dismiss()
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } footer: {
+            Spacer()
+            Button(L10n.t("common.cancel", language: language)) {
+                dismiss()
             }
+            .keyboardShortcut(.cancelAction)
+            Button(L10n.t("common.ok", language: language)) {
+                let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    onSave(trimmed, color.toHexString())
+                }
+                dismiss()
+            }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
+            .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .padding(20)
-        .frame(width: 340)
-        .background(p.panelBackground)
     }
 }

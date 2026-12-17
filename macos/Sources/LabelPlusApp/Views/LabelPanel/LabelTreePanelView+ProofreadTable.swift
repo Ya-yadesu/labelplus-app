@@ -3,7 +3,7 @@ import LabelPlusEngine
 import SwiftUI
 
 extension LabelTreePanelView {
-    // MARK: - Unified Two-Column Proofread Table ("翻译 | 校对")
+    // MARK: - Unified Two-Column Proofread Table ("原译文 · 只读 | 校对稿", §6.3)
 
     private var activeProofreadSplitRatio: Double {
         liveProofreadSplitRatio ?? proofreadSplitRatio
@@ -19,7 +19,7 @@ extension LabelTreePanelView {
         return (left, right)
     }
 
-    func proofreadDualTable(page: PageSnapshot, palette p: ThemePalette) -> some View {
+    func proofreadDualTable(page: PageSnapshot) -> some View {
         let rows = viewModel.proofreadTableRows(for: page)
         return GeometryReader { geo in
             let totalWidth = max(geo.size.width, 180)
@@ -27,62 +27,63 @@ extension LabelTreePanelView {
 
             ZStack(alignment: .topLeading) {
                 VStack(spacing: 0) {
-                    // Sticky column headers: [翻译] | [校对]
+                    // Sticky 26pt column headers: [原译文 · 只读] | [校对稿]
                     HStack(spacing: 0) {
-                        HStack(spacing: 4) {
-                            Text(settingsStore.t("panel.review.col_translation"))
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.secondary)
+                        HStack(spacing: DS.Spacing.xs) {
+                            Text(settingsStore.t("panel.review.col_translation_readonly"))
+                                .font(DS.Typography.captionMedium)
+                                .foregroundStyle(DS.Colors.textSecondary)
+                                .lineLimit(1)
                             Spacer(minLength: 0)
                         }
-                        .padding(.horizontal, 8)
-                        .frame(width: cols.left, height: 24, alignment: .leading)
+                        .padding(.horizontal, DS.Spacing.sm)
+                        .frame(width: cols.left, height: DS.Metrics.tableHeaderHeight, alignment: .leading)
+                        .background(ds.referenceColumnTint)
 
-                        staticProofreadColumnHairline(palette: p)
+                        staticProofreadColumnHairline()
 
-                        HStack(spacing: 4) {
-                            Text(settingsStore.t("panel.review.col_proofread"))
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.secondary)
+                        HStack(spacing: DS.Spacing.xs) {
+                            Text(settingsStore.t("panel.review.col_proofread_editable"))
+                                .font(DS.Typography.captionMedium)
+                                .foregroundStyle(DS.Colors.textSecondary)
+                                .lineLimit(1)
                             Spacer(minLength: 0)
                         }
-                        .padding(.horizontal, 8)
-                        .frame(width: cols.right, height: 24, alignment: .leading)
+                        .padding(.horizontal, DS.Spacing.sm)
+                        .frame(width: cols.right, height: DS.Metrics.tableHeaderHeight, alignment: .leading)
                     }
-                    .frame(height: 24)
-                    .background(p.subHeaderFill)
+                    .frame(height: DS.Metrics.tableHeaderHeight)
+                    .background(ds.subHeaderFill)
 
-                    p.horizontalHairline
+                    DSSeparator(.horizontal, weight: .subtle)
 
                     ScrollViewReader { proxy in
                         ScrollView {
                             LazyVStack(spacing: 0) {
                                 if rows.isEmpty {
                                     Text(settingsStore.t("proofread.table.empty_filtered"))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .font(DS.Typography.caption)
+                                        .foregroundStyle(DS.Colors.textSecondary)
                                         .frame(maxWidth: .infinity, alignment: .center)
-                                        .padding(.vertical, 24)
+                                        .padding(.vertical, DS.Spacing.xxl)
                                 } else if viewModel.viewMode == .index {
                                     ForEach(rows) { row in
                                         proofreadTableRowView(
                                             row: row,
                                             leftWidth: cols.left,
-                                            rightWidth: cols.right,
-                                            palette: p
+                                            rightWidth: cols.right
                                         )
                                     }
                                 } else {
                                     proofreadGroupTableContent(
                                         rows: rows,
                                         leftWidth: cols.left,
-                                        rightWidth: cols.right,
-                                        palette: p
+                                        rightWidth: cols.right
                                     )
                                 }
                             }
                         }
-                        .background(p.panelBackground)
+                        .background(ds.panelBackground)
                         .onChange(of: viewModel.selectedLabelIndex) { newIdx in
                             guard let newIdx else { return }
                             let targetRow = rows.first { row in
@@ -93,7 +94,7 @@ extension LabelTreePanelView {
                                 return false
                             }
                             if let targetID = targetRow?.id {
-                                withAnimation(.easeOut(duration: 0.16)) {
+                                withAnimation(ds.fastAnimation) {
                                     proxy.scrollTo(targetID, anchor: .center)
                                 }
                             }
@@ -107,7 +108,7 @@ extension LabelTreePanelView {
                                 return row.isDeleted && row.diffEntry?.referenceIndex == deletedEntry.referenceIndex
                             }
                             if let targetID = targetRow?.id {
-                                withAnimation(.easeOut(duration: 0.16)) {
+                                withAnimation(ds.fastAnimation) {
                                     proxy.scrollTo(targetID, anchor: .center)
                                 }
                             }
@@ -115,20 +116,19 @@ extension LabelTreePanelView {
                     }
                 }
 
-                // Single full-height column resize handle spanning header + rows (zero per-row AppKit views, zero hover flicker).
+                // Single full-height column resize handle spanning header + rows
                 proofreadTableDividerHandle(totalWidth: totalWidth, leftWidth: cols.left, height: geo.size.height)
             }
             .coordinateSpace(name: Self.proofreadTableCoordinateSpace)
         }
-        .background(p.panelBackground)
+        .background(ds.panelBackground)
     }
 
     @ViewBuilder
     private func proofreadGroupTableContent(
         rows: [ProofreadTableRow],
         leftWidth: CGFloat,
-        rightWidth: CGFloat,
-        palette p: ThemePalette
+        rightWidth: CGFloat
     ) -> some View {
         ForEach(viewModel.snapshot.categories, id: \.index) { cat in
             let matching = rows.filter { $0.groupCategoryIndex == cat.index }
@@ -139,7 +139,7 @@ extension LabelTreePanelView {
 
             VStack(spacing: 0) {
                 Button {
-                    withAnimation(.easeOut(duration: 0.16)) {
+                    withAnimation(ds.standardAnimation) {
                         if isExpanded {
                             expandedGroups.remove(cat.index)
                         } else {
@@ -147,59 +147,58 @@ extension LabelTreePanelView {
                         }
                     }
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: DS.Spacing.xs + 2) {
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                             .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(Color.secondary)
+                            .foregroundStyle(DS.Colors.textSecondary)
                             .frame(width: 12)
                         Circle()
                             .fill(catColor)
-                            .frame(width: 8.5, height: 8.5)
+                            .frame(width: 8, height: 8)
                         Text(cat.name)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Color.primary)
+                            .font(DS.Typography.sectionTitle)
+                            .foregroundStyle(DS.Colors.textPrimary)
                         Spacer()
                         if deletedCount > 0 {
                             Text(settingsStore.f("proofread.table.group_count_deleted", activeCount, deletedCount))
-                                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                                .foregroundStyle(Color.secondary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1)
-                                .background(Capsule().fill(p.controlTrayFill))
+                                .font(DS.Typography.microDigits)
+                                .foregroundStyle(DS.Colors.textSecondary)
+                                .padding(.horizontal, DS.Metrics.badgeHorizontalInset)
+                                .padding(.vertical, DS.Metrics.badgeVerticalInset)
+                                .background(Capsule().fill(ds.controlSubtleFill))
                         } else {
                             Text("\(activeCount)")
-                                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                                .foregroundStyle(Color.secondary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1)
-                                .background(Capsule().fill(p.controlTrayFill))
+                                .font(DS.Typography.microDigits)
+                                .foregroundStyle(DS.Colors.textSecondary)
+                                .padding(.horizontal, DS.Metrics.badgeHorizontalInset)
+                                .padding(.vertical, DS.Metrics.badgeVerticalInset)
+                                .background(Capsule().fill(ds.controlSubtleFill))
                         }
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(p.subHeaderFill)
+                    .padding(.horizontal, DS.Spacing.sm)
+                    .padding(.vertical, DS.Spacing.xs + 1)
+                    .background(ds.subHeaderFill)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
 
-                p.horizontalHairline
+                DSSeparator(.horizontal, weight: .subtle)
 
                 if isExpanded {
                     if matching.isEmpty {
                         Text(settingsStore.t("proofread.table.group_empty"))
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
+                            .font(DS.Typography.caption)
+                            .foregroundStyle(DS.Colors.textTertiary)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.leading, 24)
-                            .padding(.vertical, 6)
-                        p.horizontalHairline
+                            .padding(.leading, DS.Spacing.xxl)
+                            .padding(.vertical, DS.Spacing.xs + 2)
+                        DSSeparator(.horizontal, weight: .subtle)
                     } else {
                         ForEach(matching) { row in
                             proofreadTableRowView(
                                 row: row,
                                 leftWidth: leftWidth,
-                                rightWidth: rightWidth,
-                                palette: p
+                                rightWidth: rightWidth
                             )
                         }
                     }
@@ -208,10 +207,10 @@ extension LabelTreePanelView {
         }
     }
 
-    private func staticProofreadColumnHairline(palette p: ThemePalette) -> some View {
+    private func staticProofreadColumnHairline() -> some View {
         let isActive = isHoveringSplitDivider || isDraggingSplitDivider
         return Rectangle()
-            .fill(isActive ? Color.accentColor.opacity(0.75) : p.hairline)
+            .fill(isActive ? DS.Colors.accent.opacity(0.75) : ds.subtleSeparator)
             .frame(width: 1)
             .frame(maxHeight: .infinity)
     }
@@ -226,7 +225,7 @@ extension LabelTreePanelView {
         return ZStack {
             if isActive {
                 Rectangle()
-                    .fill(Color.accentColor.opacity(0.75))
+                    .fill(DS.Colors.accent.opacity(0.75))
                     .frame(width: 1.5)
             }
             ColumnResizeCursorView()
@@ -237,7 +236,7 @@ extension LabelTreePanelView {
             isHoveringSplitDivider = hovering
         }
         .onTapGesture(count: 2) {
-            withAnimation(.easeOut(duration: 0.14)) {
+            withAnimation(ds.fastAnimation) {
                 liveProofreadSplitRatio = nil
                 proofreadSplitRatio = 0.45
             }
@@ -252,7 +251,6 @@ extension LabelTreePanelView {
                     let base = dragStartSplitRatio ?? 0.45
                     let usable = max(totalWidth - 1, 140)
                     let deltaRatio = Double(value.translation.width / usable)
-                    // Update transient @State during drag to avoid 60fps UserDefaults writes.
                     liveProofreadSplitRatio = min(max(base + deltaRatio, 0.22), 0.78)
                 }
                 .onEnded { _ in
@@ -272,47 +270,69 @@ extension LabelTreePanelView {
     private func proofreadTableRowView(
         row: ProofreadTableRow,
         leftWidth: CGFloat,
-        rightWidth: CGFloat,
-        palette p: ThemePalette
+        rightWidth: CGFloat
     ) -> some View {
         let isSelected = viewModel.isProofreadRowSelected(row)
         let isHovered = hoveredProofreadRowID == row.id
+        let isSearchMatch: Bool = {
+            guard !row.isDeleted, let rid = row.proofreadRuntimeId else { return false }
+            return searchState.containsMatch(runtimeId: rid)
+        }()
+        let isActiveSearchMatch: Bool = {
+            guard !row.isDeleted, let rid = row.proofreadRuntimeId else { return false }
+            return searchState.isCurrentMatch(runtimeId: rid)
+        }()
 
+        // State priority (§6.6): selected > search match overlay > hover > soft-deleted subtle tint
         let rowBackground: Color = {
-            if row.isDeleted {
-                if isSelected { return Color.red.opacity(0.16) }
-                if isHovered { return Color.red.opacity(0.08) }
-                return Color.red.opacity(0.03)
+            if isSelected {
+                if row.isDeleted {
+                    return DS.Colors.destructive.opacity(ds.isDark ? 0.22 : 0.14)
+                }
+                return isSearchMatch ? ds.searchActiveMatchRowOverlay : ds.selectionFill
             }
-            if isSelected { return p.rowSelectedFill }
-            if isHovered { return p.rowHoverFill }
+            if isSearchMatch {
+                return isActiveSearchMatch ? ds.searchActiveMatchRowOverlay : ds.searchMatchRowOverlay
+            }
+            if isHovered {
+                return row.isDeleted ? DS.Colors.destructive.opacity(0.08) : ds.hoverFill
+            }
+            if row.isDeleted {
+                return DS.Colors.destructive.opacity(0.03)
+            }
             return Color.clear
         }()
 
         return VStack(spacing: 0) {
             HStack(spacing: 0) {
-                // Left cell: Translation baseline
-                proofreadTranslationCell(row: row, palette: p)
+                // Left cell: Original read-only translation baseline
+                proofreadTranslationCell(row: row)
                     .frame(width: leftWidth, alignment: .leading)
+                    .background((isSelected || isSearchMatch) ? Color.clear : ds.referenceColumnTint)
 
-                staticProofreadColumnHairline(palette: p)
+                staticProofreadColumnHairline()
 
-                // Right cell: Proofread editable layer (empty when deleted)
-                proofreadCandidateCell(row: row, isSelected: isSelected, isHovered: isHovered, palette: p)
+                // Right cell: Editable proofread layer
+                proofreadCandidateCell(row: row, isSelected: isSelected, isHovered: isHovered)
                     .frame(width: rightWidth, alignment: .leading)
             }
-            .frame(minHeight: 28)
+            .frame(minHeight: ds.rowMinHeight)
             .fixedSize(horizontal: false, vertical: true)
-            .background(rowBackground)
-            .overlay(
-                Rectangle()
-                    .strokeBorder(
-                        isSelected
-                            ? (row.isDeleted ? Color.red.opacity(0.45) : p.rowSelectedStroke)
-                            : Color.clear,
-                        lineWidth: 1
-                    )
-            )
+            .background {
+                ZStack {
+                    if isHovered && isSearchMatch && !isSelected {
+                        ds.hoverFill
+                    }
+                    rowBackground
+                }
+            }
+            .overlay {
+                if isSearchMatch && (isActiveSearchMatch || isSelected) {
+                    Rectangle().strokeBorder(ds.searchMatchRowBorder, lineWidth: 1)
+                } else if isSelected, let border = ds.selectionBorder {
+                    Rectangle().strokeBorder(border, lineWidth: 1)
+                }
+            }
             .contentShape(Rectangle())
             .onHover { hovering in
                 hoveredProofreadRowID = hovering ? row.id : (hoveredProofreadRowID == row.id ? nil : hoveredProofreadRowID)
@@ -324,48 +344,45 @@ extension LabelTreePanelView {
                 proofreadRowContextMenu(for: row)
             }
 
-            Rectangle()
-                .fill(p.hairline.opacity(0.65))
-                .frame(height: 0.75)
+            DSSeparator(.horizontal, weight: .subtle)
         }
     }
 
     @ViewBuilder
-    private func proofreadTranslationCell(row: ProofreadTableRow, palette p: ThemePalette) -> some View {
+    private func proofreadTranslationCell(row: ProofreadTableRow) -> some View {
         if let transNum = row.translationNumber {
             let previewText = row.translationText ?? ""
-            HStack(spacing: 6) {
+            HStack(spacing: DS.Spacing.xs + 2) {
                 Text("\(transNum)")
-                    .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                    .strikethrough(row.isDeleted, color: Color.red.opacity(0.85))
-                    .foregroundStyle(row.isDeleted ? Color.red.opacity(0.85) : Color.secondary)
-                    .frame(minWidth: 20, minHeight: 17)
-                    .padding(.horizontal, 3)
+                    .font(DS.Typography.microDigits)
+                    .strikethrough(row.isDeleted, color: DS.Colors.destructive.opacity(0.85))
+                    .foregroundStyle(row.isDeleted ? DS.Colors.destructive : DS.Colors.textSecondary)
+                    .frame(minWidth: DS.Metrics.badgeMinWidth - 2, minHeight: DS.Metrics.badgeMinHeight - 1)
+                    .padding(.horizontal, DS.Spacing.xs)
                     .background(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(row.isDeleted ? Color.red.opacity(0.12) : p.controlTrayFill)
+                        RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
+                            .fill(row.isDeleted ? DS.Colors.destructive.opacity(0.12) : ds.controlSubtleFill)
                     )
 
                 Text(previewText.isEmpty ? settingsStore.t("proofread.table.empty_text") : Self.singleLinePreview(previewText))
-                    .font(previewText.isEmpty ? .system(size: 12).italic() : .system(size: 12.5))
-                    .strikethrough(row.isDeleted, color: Color.red.opacity(0.85))
+                    .font(previewText.isEmpty ? ds.rowItalicFont : ds.rowFont)
+                    .strikethrough(row.isDeleted, color: DS.Colors.destructive.opacity(0.85))
                     .foregroundStyle(
                         row.isDeleted
-                            ? Color.secondary.opacity(0.75)
-                            : (previewText.isEmpty ? Color.secondary.opacity(0.55) : Color.primary.opacity(0.82))
+                            ? DS.Colors.textSecondary
+                            : (previewText.isEmpty ? DS.Colors.textTertiary : DS.Colors.textPrimary.opacity(0.88))
                     )
                     .lineLimit(1)
 
-                Spacer(minLength: 2)
+                Spacer(minLength: DS.Spacing.xxs)
             }
-            .padding(.horizontal, 7)
-            .padding(.vertical, max(p.rowVerticalPadding, 4))
+            .padding(.horizontal, DS.Spacing.sm)
+            .padding(.vertical, ds.rowVerticalInset)
         } else {
-            // Proofread-added label: translation column stays blank
             Color.clear
                 .frame(height: 1)
-                .padding(.horizontal, 7)
-                .padding(.vertical, max(p.rowVerticalPadding, 4))
+                .padding(.horizontal, DS.Spacing.sm)
+                .padding(.vertical, ds.rowVerticalInset)
         }
     }
 
@@ -373,12 +390,10 @@ extension LabelTreePanelView {
     private func proofreadCandidateCell(
         row: ProofreadTableRow,
         isSelected: Bool,
-        isHovered: Bool,
-        palette p: ThemePalette
+        isHovered: Bool
     ) -> some View {
         if row.isDeleted {
-            // Deleted translation entry: proofread cell stays blank (subtle restore action on hover/select)
-            HStack(spacing: 4) {
+            HStack(spacing: DS.Spacing.xs) {
                 Spacer(minLength: 0)
                 if isHovered || isSelected {
                     Button(settingsStore.t("proofread.table.restore_short")) {
@@ -388,57 +403,54 @@ extension LabelTreePanelView {
                     .controlSize(.mini)
                 }
             }
-            .padding(.horizontal, 7)
-            .padding(.vertical, max(p.rowVerticalPadding, 4))
+            .padding(.horizontal, DS.Spacing.sm)
+            .padding(.vertical, ds.rowVerticalInset)
         } else if let displayNum = row.proofreadDisplayNumber,
                   let runtimeId = row.proofreadRuntimeId,
                   let catIdx = row.proofreadCategoryIndex {
-            let catColor = viewModel.color(forCategoryIndex: catIdx)
+            let categoryHex = categoryHexString(forIndex: catIdx)
             let previewText = row.proofreadText ?? ""
-            HStack(spacing: 6) {
+            HStack(spacing: DS.Spacing.xs + 2) {
                 Button {
                     viewModel.toggleReviewCompleted(runtimeID: runtimeId)
                 } label: {
                     Image(systemName: row.isConfirmed ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 13))
-                        .foregroundStyle(row.isConfirmed ? Color.green : Color.secondary.opacity(0.7))
+                        .foregroundStyle(row.isConfirmed ? DS.Colors.confirmed : DS.Colors.textTertiary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(Text(row.isConfirmed ? settingsStore.t("proofread.menu.untoggle_done") : settingsStore.t("proofread.menu.toggle_done")))
                 .help(row.isConfirmed ? settingsStore.t("proofread.menu.untoggle_done") : settingsStore.t("proofread.menu.toggle_done"))
 
-                Text("\(displayNum)")
-                    .font(.system(size: 10.5, weight: .bold).monospacedDigit())
-                    .foregroundStyle(isSelected ? Color.white : catColor)
-                    .frame(minWidth: 20, minHeight: 17)
-                    .padding(.horizontal, 3)
-                    .background(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(isSelected ? catColor : catColor.opacity(p.isDark ? 0.22 : 0.13))
-                    )
+                DSNumberBadge(
+                    text: "\(displayNum)",
+                    categoryHex: categoryHex,
+                    isSelected: isSelected
+                )
 
                 if row.isMarked {
                     Image(systemName: "bookmark.fill")
                         .font(.system(size: 9.5))
-                        .foregroundStyle(Color.orange)
+                        .foregroundStyle(DS.Colors.bookmark)
                         .help(settingsStore.t("proofread.table.marked_help"))
                 }
 
                 Text(previewText.isEmpty ? settingsStore.t("proofread.table.empty_text") : Self.singleLinePreview(previewText))
-                    .font(previewText.isEmpty ? .system(size: 12).italic() : .system(size: 12.5))
-                    .foregroundStyle(previewText.isEmpty ? Color.secondary.opacity(0.55) : Color.primary)
+                    .font(previewText.isEmpty ? ds.rowItalicFont : ds.rowFont)
+                    .foregroundStyle(previewText.isEmpty ? DS.Colors.textTertiary : DS.Colors.textPrimary)
                     .lineLimit(1)
 
-                Spacer(minLength: 2)
+                Spacer(minLength: DS.Spacing.xxs)
 
                 proofreadRowMiniBadge(for: row)
             }
-            .padding(.horizontal, 7)
-            .padding(.vertical, max(p.rowVerticalPadding, 4))
+            .padding(.horizontal, DS.Spacing.sm)
+            .padding(.vertical, ds.rowVerticalInset)
         } else {
             Color.clear
                 .frame(height: 1)
-                .padding(.horizontal, 7)
-                .padding(.vertical, max(p.rowVerticalPadding, 4))
+                .padding(.horizontal, DS.Spacing.sm)
+                .padding(.vertical, ds.rowVerticalInset)
         }
     }
 
@@ -448,23 +460,20 @@ extension LabelTreePanelView {
         case .unchanged, .deleted:
             EmptyView()
         case .added:
-            Text(settingsStore.t("proofread.table.badge_added"))
-                .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(.teal)
-                .padding(.horizontal, 4)
-                .padding(.vertical, 1)
-                .background(Capsule().fill(Color.teal.opacity(0.14)))
+            DSStatusIndicator(
+                title: settingsStore.t("proofread.table.badge_added"),
+                systemImage: "plus",
+                tint: DS.Colors.diffAdded
+            )
         case .modified(let textChanged, let positionChanged, _):
             let label = textChanged
                 ? settingsStore.t("proofread.table.badge_modified")
                 : (positionChanged ? settingsStore.t("proofread.table.badge_moved") : settingsStore.t("proofread.table.badge_category"))
-            let tint: Color = textChanged ? .orange : (positionChanged ? .purple : .blue)
-            Text(label)
-                .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(tint)
-                .padding(.horizontal, 4)
-                .padding(.vertical, 1)
-                .background(Capsule().fill(tint.opacity(0.14)))
+            let icon = textChanged
+                ? "pencil"
+                : (positionChanged ? "arrow.up.and.down.and.arrow.left.and.right" : "folder")
+            let tint: Color = textChanged ? DS.Colors.diffModified : DS.Colors.diffMeta
+            DSStatusIndicator(title: label, systemImage: icon, tint: tint)
         }
     }
 
@@ -551,7 +560,6 @@ extension LabelTreePanelView {
             }
         }
     }
-
 }
 
 /// Native AppKit cursor-rect helper for the draggable column divider in the proofread table.

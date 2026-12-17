@@ -374,18 +374,14 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     var windowTitle: String {
-        let defaultExt = settingsStore.defaultSaveFormat == .lpText ? "txt" : "json"
-        let name = currentFileURL?.lastPathComponent ?? "未命名翻译.\(defaultExt)"
-        let prefix: String
-        switch reviewMode {
-        case .translation:
-            prefix = ""
-        case .proofreadDual:
-            prefix = "[校对模式] "
-        case .proofreadSingleHidden:
-            prefix = "[校对中·单栏] "
+        if let fileURL = currentFileURL {
+            return fileURL.lastPathComponent
         }
-        return snapshot.isDirty ? "\(prefix)\(name) * - LabelPlus" : "\(prefix)\(name) - LabelPlus"
+        if snapshot.pages.isEmpty {
+            return "LabelPlus"
+        }
+        let defaultExt = settingsStore.defaultSaveFormat == .lpText ? "txt" : "json"
+        return "未命名翻译.\(defaultExt)"
     }
 
     var capabilities: WorkspaceCapabilities {

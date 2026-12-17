@@ -153,8 +153,8 @@ enum ShortcutHelpCatalog {
 struct ShortcutHelpInfoButton: View {
     @ObservedObject var settingsStore: AppSettingsStore
     let isProofreadMode: Bool
-    let palette: ThemePalette
 
+    @Environment(\.dsAppearance) private var ds
     @State private var isPopoverPresented = false
     @State private var isPinned = false
     @State private var isHoveringTrigger = false
@@ -177,13 +177,13 @@ struct ShortcutHelpInfoButton: View {
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(
                     isPopoverPresented
-                        ? Color.accentColor
-                        : (isHoveringTrigger ? Color.primary : Color.secondary)
+                        ? DS.Colors.accent
+                        : (isHoveringTrigger ? DS.Colors.textPrimary : DS.Colors.textSecondary)
                 )
                 .frame(width: 22, height: 22)
                 .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill((isHoveringTrigger || isPopoverPresented) ? palette.rowHoverFill : Color.clear)
+                    RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                        .fill((isHoveringTrigger || isPopoverPresented) ? ds.hoverFill : Color.clear)
                 )
                 .contentShape(Rectangle())
         }
@@ -208,8 +208,7 @@ struct ShortcutHelpInfoButton: View {
         .popover(isPresented: $isPopoverPresented, arrowEdge: .leading) {
             ShortcutHelpPopoverContent(
                 settingsStore: settingsStore,
-                isProofreadMode: isProofreadMode,
-                palette: palette
+                isProofreadMode: isProofreadMode
             )
             .onHover { hovering in
                 isHoveringPopover = hovering
@@ -262,7 +261,7 @@ struct ShortcutHelpInfoButton: View {
 private struct ShortcutHelpPopoverContent: View {
     @ObservedObject var settingsStore: AppSettingsStore
     let isProofreadMode: Bool
-    let palette: ThemePalette
+    @Environment(\.dsAppearance) private var ds
 
     var body: some View {
         let sections = ShortcutHelpCatalog.sections(
@@ -270,54 +269,50 @@ private struct ShortcutHelpPopoverContent: View {
             isProofreadMode: isProofreadMode
         )
 
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: DS.Spacing.sm + 2) {
+            HStack(spacing: DS.Spacing.xs + 2) {
                 Image(systemName: "keyboard")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(DS.Colors.accent)
                 Text(settingsStore.t("shortcut.help.title"))
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(DS.Typography.sectionTitle)
                 Spacer()
             }
 
-            palette.horizontalHairline
+            DSSeparator(.horizontal, weight: .subtle)
 
             ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: DS.Spacing.md) {
                     ForEach(sections) { section in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 5) {
+                        VStack(alignment: .leading, spacing: DS.Spacing.xs + 2) {
+                            HStack(spacing: DS.Spacing.xs) {
                                 if section.isHighlighted {
                                     Circle()
-                                        .fill(Color.purple)
+                                        .fill(DS.Colors.proofread)
                                         .frame(width: 6, height: 6)
                                 }
                                 Text(section.title)
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(section.isHighlighted ? Color.purple : Color.secondary)
+                                    .font(DS.Typography.captionMedium)
+                                    .foregroundStyle(section.isHighlighted ? DS.Colors.proofread : DS.Colors.textSecondary)
                             }
 
-                            VStack(alignment: .leading, spacing: 5) {
+                            VStack(alignment: .leading, spacing: DS.Spacing.xs) {
                                 ForEach(section.items) { item in
-                                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                    HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.sm) {
                                         Text(item.keys)
-                                            .font(.system(size: 10.5, weight: .medium).monospaced())
-                                            .foregroundStyle(Color.primary.opacity(0.9))
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
+                                            .font(DS.Typography.keycap)
+                                            .foregroundStyle(DS.Colors.textPrimary)
+                                            .padding(.horizontal, DS.Metrics.badgeHorizontalInset)
+                                            .padding(.vertical, DS.Metrics.badgeVerticalInset)
                                             .background(
-                                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                                    .fill(palette.controlTrayFill)
-                                            )
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                                    .strokeBorder(palette.controlTrayStroke, lineWidth: 0.6)
+                                                RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
+                                                    .fill(ds.controlSubtleFill)
                                             )
                                             .fixedSize(horizontal: true, vertical: false)
 
                                         Text(item.description)
-                                            .font(.system(size: 11.5))
-                                            .foregroundStyle(Color.secondary)
+                                            .font(DS.Typography.callout)
+                                            .foregroundStyle(DS.Colors.textSecondary)
                                             .fixedSize(horizontal: false, vertical: true)
 
                                         Spacer(minLength: 0)
@@ -327,22 +322,22 @@ private struct ShortcutHelpPopoverContent: View {
                         }
                     }
                 }
-                .padding(.trailing, 4)
+                .padding(.trailing, DS.Spacing.xs)
             }
             .frame(maxHeight: 360)
 
-            palette.horizontalHairline
+            DSSeparator(.horizontal, weight: .subtle)
 
-            HStack(spacing: 5) {
+            HStack(spacing: DS.Spacing.xs) {
                 Image(systemName: "gearshape")
                     .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(DS.Colors.textTertiary)
                 Text(settingsStore.t("shortcut.help.customize_hint"))
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Colors.textSecondary)
             }
         }
-        .padding(14)
+        .padding(DS.Spacing.md + 2)
         .frame(width: 348)
     }
 }

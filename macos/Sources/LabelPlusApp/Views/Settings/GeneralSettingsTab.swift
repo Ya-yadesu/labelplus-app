@@ -4,11 +4,11 @@ import SwiftUI
 struct GeneralSettingsTab: View {
     @ObservedObject var settingsStore: AppSettingsStore
     @ObservedObject var viewModel: WorkspaceViewModel
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dsAppearance) private var ds
 
     private var previewCanvasDimOpacity: Double {
         AppSettingsStore.effectiveCanvasDimOpacity(
-            isDarkMode: colorScheme == .dark,
+            isDarkMode: ds.isDark,
             isEnabled: settingsStore.darkModeCanvasDimEnabled,
             intensity: settingsStore.darkModeCanvasDimOpacity
         )
@@ -26,8 +26,8 @@ struct GeneralSettingsTab: View {
                 .frame(maxWidth: 340)
 
                 Text(settingsStore.t("settings.general.language_hint"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Colors.textSecondary)
 
                 HStack {
                     Toggle(settingsStore.t("settings.general.auto_update"), isOn: $settingsStore.autoCheckUpdate)
@@ -61,25 +61,54 @@ struct GeneralSettingsTab: View {
             }
 
             Section(settingsStore.t("settings.general.sec_editor")) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(settingsStore.t("settings.general.ui_theme"))
-                        .font(.subheadline.weight(.medium))
-                    UIThemePickerView(
-                        selectedTheme: $settingsStore.uiTheme,
+                // D1: Native macOS Appearance override (System / Light / Dark)
+                Picker(
+                    settingsStore.t("settings.general.ui_theme"),
+                    selection: $settingsStore.appAppearancePreference
+                ) {
+                    ForEach(DSAppAppearancePreference.allCases) { pref in
+                        Text(pref.localizedName(for: settingsStore.appLanguage)).tag(pref)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                // D1: Independent Canvas Stage Style (Default / Darkroom / Warm Paper)
+                VStack(alignment: .leading, spacing: DS.Spacing.sm) {
+                    Text(settingsStore.t("menu.view.canvas_stage"))
+                        .font(DS.Typography.bodyMedium)
+                    CanvasStageStylePickerView(
+                        selectedStage: $settingsStore.canvasStageStyle,
                         language: settingsStore.appLanguage,
                         canvasDimOpacity: previewCanvasDimOpacity
                     )
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, DS.Spacing.xxs)
+
+                Toggle(
+                    settingsStore.t("ds.stage.warm_editor_toggle"),
+                    isOn: $settingsStore.warmPaperEditorEnabled
+                )
+                .disabled(settingsStore.canvasStageStyle != .warmPaper)
+
+                // D2: Unified List & Proofread Table Density (Standard / Compact)
+                Picker(
+                    settingsStore.t("ds.density.label"),
+                    selection: $settingsStore.listDensity
+                ) {
+                    ForEach(DSListDensity.allCases) { density in
+                        Text(density.localizedName(for: settingsStore.appLanguage)).tag(density)
+                    }
+                }
+                .pickerStyle(.segmented)
 
                 Toggle(
                     settingsStore.t("settings.general.canvas_dim_enabled"),
                     isOn: $settingsStore.darkModeCanvasDimEnabled
                 )
 
-                HStack(spacing: 12) {
+                HStack(spacing: DS.Spacing.md) {
                     Text(settingsStore.t("settings.general.canvas_dim_opacity"))
-                        .foregroundStyle(settingsStore.darkModeCanvasDimEnabled ? .primary : .secondary)
+                        .foregroundStyle(settingsStore.darkModeCanvasDimEnabled ? DS.Colors.textPrimary : DS.Colors.textSecondary)
                     Slider(
                         value: $settingsStore.darkModeCanvasDimOpacity,
                         in: AppSettingsStore.darkModeCanvasDimOpacityRange,
@@ -88,8 +117,8 @@ struct GeneralSettingsTab: View {
                     .frame(width: 200)
                     .disabled(!settingsStore.darkModeCanvasDimEnabled)
                     Text("\(Int(round(settingsStore.darkModeCanvasDimOpacity * 100)))%")
-                        .font(.body.monospacedDigit())
-                        .foregroundStyle(settingsStore.darkModeCanvasDimEnabled ? .primary : .secondary)
+                        .font(DS.Typography.bodyDigits)
+                        .foregroundStyle(settingsStore.darkModeCanvasDimEnabled ? DS.Colors.textPrimary : DS.Colors.textSecondary)
                         .frame(width: 48, alignment: .trailing)
                     Button(settingsStore.t("settings.general.reset")) {
                         settingsStore.darkModeCanvasDimOpacity = AppSettingsStore.defaultDarkModeCanvasDimOpacity
@@ -99,25 +128,29 @@ struct GeneralSettingsTab: View {
                 }
 
                 Text(settingsStore.t("settings.general.canvas_dim_hint"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Colors.textSecondary)
 
-                HStack(spacing: 12) {
+                HStack(spacing: DS.Spacing.md) {
                     Text(settingsStore.t("settings.general.font_size"))
-                    Slider(value: $settingsStore.editorFontSize, in: 12...36, step: 1)
-                        .frame(width: 200)
+                    Slider(
+                        value: $settingsStore.editorFontSize,
+                        in: DS.ContentTypography.editorFontSizeRange,
+                        step: 1
+                    )
+                    .frame(width: 200)
                     Text("\(Int(round(settingsStore.editorFontSize))) pt")
-                        .font(.body.monospacedDigit())
+                        .font(DS.Typography.bodyDigits)
                         .frame(width: 48, alignment: .trailing)
                     Button(settingsStore.t("settings.general.reset")) {
-                        settingsStore.editorFontSize = 16.0
+                        settingsStore.editorFontSize = DS.ContentTypography.defaultEditorFontSize
                     }
                     .controlSize(.small)
                 }
 
                 Text(settingsStore.t("settings.general.font_hint"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Colors.textSecondary)
 
                 Toggle(settingsStore.t("settings.general.show_stats_bar"), isOn: $settingsStore.showStatsBar)
             }
@@ -126,134 +159,90 @@ struct GeneralSettingsTab: View {
     }
 }
 
-// MARK: - 2. Group Presets Tab
-
-
-struct UIThemePickerView: View {
-    @Binding var selectedTheme: AppUITheme
+/// Live mini-canvas swatch picker for the three independent Canvas Stage styles (D1, §2.5).
+struct CanvasStageStylePickerView: View {
+    @Binding var selectedStage: DSCanvasStageStyle
     let language: AppLanguage
     var canvasDimOpacity: Double = 0.0
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var hoveredTheme: AppUITheme?
+
+    @Environment(\.dsAppearance) private var ds
+    @State private var hoveredStage: DSCanvasStageStyle?
 
     var body: some View {
-        HStack(spacing: 10) {
-            ForEach(AppUITheme.allCases) { theme in
-                let isSelected = (selectedTheme == theme)
-                let isHovered = (hoveredTheme == theme)
-                let preview = theme.palette(for: colorScheme)
+        HStack(spacing: DS.Spacing.sm + 2) {
+            ForEach(DSCanvasStageStyle.allCases) { stage in
+                let isSelected = (selectedStage == stage)
+                let isHovered = (hoveredStage == stage)
+                let stageBG = Color(nsColor: DS.Surface.canvasStageNSColor(style: stage, colorScheme: ds.colorScheme))
+                let pageShadow = DS.Surface.pageShadowOpacity(stageStyle: stage, colorScheme: ds.colorScheme)
 
                 Button {
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        selectedTheme = theme
+                    withAnimation(ds.fastAnimation) {
+                        selectedStage = stage
                     }
                 } label: {
-                    VStack(alignment: .leading, spacing: 7) {
-                        // Mini live workspace preview swatch
-                        VStack(spacing: 0) {
-                            // Mini top bar
-                            HStack(spacing: 3) {
-                                Capsule()
-                                    .fill(Color.accentColor.opacity(0.75))
-                                    .frame(width: 18, height: 5)
-                                Capsule()
-                                    .fill(Color.secondary.opacity(0.35))
-                                    .frame(width: 14, height: 5)
-                                Spacer()
-                            }
-                            .padding(.horizontal, 6)
-                            .frame(height: 12)
-                            .background(preview.toolbarFill)
-
-                            // Mini split: canvas stage + sidebar
-                            HStack(spacing: 0) {
-                                ZStack {
-                                    Color(nsColor: preview.canvasStageNSColor)
-                                    RoundedRectangle(cornerRadius: 2)
-                                        .fill(Color.white)
-                                        .frame(width: 24, height: 30)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 2)
-                                                .fill(Color.black.opacity(canvasDimOpacity))
-                                        )
-                                        .overlay(
-                                            Circle()
-                                                .fill(Color.red.opacity(0.85))
-                                                .frame(width: 6, height: 6)
-                                                .offset(x: -4, y: -5)
-                                        )
-                                        .shadow(color: .black.opacity(preview.pageShadowOpacity), radius: 2, y: 1)
-                                }
-                                .frame(maxWidth: .infinity)
-
-                                Rectangle()
-                                    .fill(preview.hairline)
-                                    .frame(width: 1)
-
-                                VStack(spacing: 3) {
-                                    RoundedRectangle(cornerRadius: 2)
-                                        .fill(preview.rowSelectedFill)
-                                        .frame(height: 7)
-                                    RoundedRectangle(cornerRadius: 2)
-                                        .fill(Color.secondary.opacity(0.16))
-                                        .frame(height: 5)
-                                    Spacer()
-                                    RoundedRectangle(cornerRadius: 2)
-                                        .fill(Color(nsColor: preview.editorBackgroundNSColor))
-                                        .frame(height: 12)
-                                }
-                                .padding(4)
-                                .frame(width: 44)
-                                .background(preview.panelBackground)
-                            }
-                            .frame(height: 44)
+                    VStack(alignment: .leading, spacing: DS.Spacing.xs + 2) {
+                        ZStack {
+                            stageBG
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .fill(Color.white)
+                                .frame(width: 28, height: 34)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                        .fill(Color.black.opacity(canvasDimOpacity))
+                                )
+                                .overlay(
+                                    Circle()
+                                        .fill(DS.Colors.destructive)
+                                        .frame(width: 6, height: 6)
+                                        .offset(x: -5, y: -6)
+                                )
+                                .shadow(color: .black.opacity(pageShadow), radius: 3, y: 1.5)
                         }
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .frame(height: 50)
+                        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(preview.hairline, lineWidth: 0.8)
+                            RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                                .strokeBorder(ds.subtleSeparator, lineWidth: 0.75)
                         )
 
-                        HStack(spacing: 4) {
-                            Text(theme.localizedName(for: language))
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(Color.primary)
+                        HStack(spacing: DS.Spacing.xs) {
+                            Text(stage.localizedName(for: language))
+                                .font(DS.Typography.calloutMedium)
+                                .foregroundStyle(DS.Colors.textPrimary)
                                 .lineLimit(1)
-                            Spacer(minLength: 2)
+                            Spacer(minLength: DS.Spacing.xxs)
                             if isSelected {
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(.system(size: 12))
-                                    .foregroundStyle(Color.accentColor)
+                                    .foregroundStyle(DS.Colors.accent)
                             }
                         }
 
-                        Text(theme.localizedSubtitle(for: language))
-                            .font(.system(size: 10))
-                            .foregroundStyle(Color.secondary)
+                        Text(stage.localizedSubtitle(for: language))
+                            .font(DS.Typography.caption)
+                            .foregroundStyle(DS.Colors.textSecondary)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(9)
+                    .padding(DS.Spacing.sm)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .background(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(
-                                isSelected
-                                    ? Color.accentColor.opacity(0.10)
-                                    : (isHovered ? Color.secondary.opacity(0.07) : Color(nsColor: .controlBackgroundColor))
-                            )
+                        RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
+                            .fill(isSelected ? ds.selectionFill : (isHovered ? ds.hoverFill : ds.elevatedBackground))
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
                             .strokeBorder(
-                                isSelected ? Color.accentColor : Color.secondary.opacity(isHovered ? 0.35 : 0.20),
-                                lineWidth: isSelected ? 1.5 : 0.8
+                                isSelected ? DS.Colors.accent : ds.subtleSeparator,
+                                lineWidth: isSelected ? 1.5 : 0.75
                             )
                     )
+                    .contentShape(RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .onHover { hovering in
-                    hoveredTheme = hovering ? theme : (hoveredTheme == theme ? nil : hoveredTheme)
+                    hoveredStage = hovering ? stage : (hoveredStage == stage ? nil : hoveredStage)
                 }
             }
         }

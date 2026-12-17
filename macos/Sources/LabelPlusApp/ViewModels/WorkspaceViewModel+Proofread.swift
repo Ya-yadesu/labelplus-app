@@ -160,8 +160,9 @@ extension WorkspaceViewModel {
         return (completed, total)
     }
 
-    var currentPageReviewStats: (completed: Int, total: Int) {
-        guard let page = currentPage else { return (0, 0) }
+    /// Per-page proofread completion counts shared by both `reviewStatsStrip` and thumbnail subtitles (C4).
+    /// Soft-deleted labels are excluded from both `completed` and `total`; empty pages yield `(0, 0)`.
+    func reviewStats(for page: PageSnapshot) -> (completed: Int, total: Int) {
         var total = 0
         var completed = 0
         for label in page.labels where !label.isDeleted {
@@ -174,6 +175,11 @@ extension WorkspaceViewModel {
             }
         }
         return (completed, total)
+    }
+
+    var currentPageReviewStats: (completed: Int, total: Int) {
+        guard let page = currentPage else { return (0, 0) }
+        return reviewStats(for: page)
     }
 
     func syncCompletedIDsFromV2Snapshot() {

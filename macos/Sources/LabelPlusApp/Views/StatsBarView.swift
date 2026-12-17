@@ -1,112 +1,162 @@
 import SwiftUI
 
-/// Bottom status bar matching legacy LabelPlusFX statsBar order while replacing dated
-/// vertical grid dividers with crisp status dots, subtle icons, and clean tabular readouts.
+/// Compact 24pt frameless status bar positioned beneath the right translation editor (D4, §2.4, §4.3).
+/// Adapts gracefully to narrow right panels (260–480pt) without intruding under the edge-to-edge canvas.
+/// Removes the permanent green "Saved" pill per §2.4; document dirty state uses native window chrome
+/// and subtle low-glare text readouts.
 struct StatsBarView: View {
     @ObservedObject var viewModel: WorkspaceViewModel
     @ObservedObject var hudState: WorkspaceHUDState
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dsAppearance) private var ds
+    @State private var isShowingTransientStatus: Bool = true
 
-    private var palette: ThemePalette {
-        viewModel.settingsStore.uiTheme.palette(for: colorScheme)
+    private var settingsStore: AppSettingsStore {
+        viewModel.settingsStore
+    }
+
+    /// Errors, save failures, and path/companion conflicts must never auto-dismiss (C2).
+    private var isPersistentAlertMessage: Bool {
+        if viewModel.pendingAmbiguousCompanion != nil {
+            return true
+        }
+        let msg = viewModel.statusMessage
+        let persistentKeywords = ["错误", "錯誤", "失败", "失敗", "Error", "Failed", "请先确认", "請先確認", "冲突", "衝突", "未保存", "按 ⌘S"]
+        return persistentKeywords.contains { msg.localizedCaseInsensitiveContains($0) }
+    }
+
+    private var isErrorStatusMessage: Bool {
+        let msg = viewModel.statusMessage
+        let errorKeywords = ["错误", "錯誤", "失败", "失敗", "Error", "Failed"]
+        return errorKeywords.contains { msg.localizedCaseInsensitiveContains($0) }
+    }
+
+    private var restingStatusLabel: String {
+        if viewModel.snapshot.isDirty {
+            return settingsStore.t("stats.dirty")
+        }
+        if let fileURL = viewModel.currentFileURL {
+            return fileURL.lastPathComponent
+        }
+        return settingsStore.t("stats.ready")
+    }
+
+    private var displayedStatusText: String {
+        if isPersistentAlertMessage || isShowingTransientStatus {
+            return viewModel.statusMessage
+        }
+        return restingStatusLabel
+    }
+
+    private var statusForegroundColor: Color {
+        if isErrorStatusMessage {
+            return DS.Colors.destructive
+        }
+        if isPersistentAlertMessage {
+            return DS.Colors.warning
+        }
+        return DS.Colors.textSecondary
     }
 
     var body: some View {
-        let p = palette
-        let isDirty = viewModel.snapshot.isDirty
+        GeometryReader { geo in
+            let width = geo.size.width
+            HStack(spacing: DS.Spacing.sm) {
+                // Left: transient success message / persistent alert / resting file status (C2)
+                Text(displayedStatusText)
+                    .font(isPersistentAlertMessage || viewModel.snapshot.isDirty ? DS.Typography.captionMedium : DS.Typography.caption)
+                    .foregroundStyle(statusForegroundColor)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(viewModel.statusMessage)
 
-        HStack(spacing: 10) {
-            Text(viewModel.statusMessage)
-                .font(.system(size: 11))
-                .foregroundStyle(Color.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
+                Spacer(minLength: DS.Spacing.xs)
 
-            Spacer(minLength: 8)
+                // Right: single authoritative coordinate readout + backup, timer, char count (C2)
+                if width >= 390 {
+                    metricItem(
+                        icon: "scope",
+                        text: coordinateText,
+                        help: coordinateText
+                    )
+                }
 
-            // Coordinates (cursor or selected label)
-            statChip(
-                icon: "scope",
-                text: coordinateText,
-                palette: p,
-                minWidth: 96
-            )
+                if width >= 330 {
+                    metricItem(
+                        icon: "clock.arrow.circlepath",
+                        text: compactBackupText,
+                        help: fullBackupText
+                    )
+                }
 
-            // Save state pill with glowing dot
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(isDirty ? Color.orange : Color.green.opacity(0.85))
-                    .frame(width: 6, height: 6)
-                Text(isDirty ? viewModel.settingsStore.t("stats.dirty") : viewModel.settingsStore.t("stats.saved"))
-                    .font(.system(size: 11, weight: isDirty ? .medium : .regular))
-                    .foregroundStyle(isDirty ? Color.orange : Color.secondary)
+                metricItem(
+                    icon: "timer",
+                    text: hudState.formattedElapsedTime,
+                    help: "\(settingsStore.t("stats.elapsed"))\(hudState.formattedElapsedTime)"
+                )
+
+                metricItem(
+                    icon: "character.cursor.ibeam",
+                    text: settingsStore.f("stats.chars_short", viewModel.totalCharCount),
+                    help: "\(settingsStore.t("stats.char_count"))\(viewModel.totalCharCount)"
+                )
             }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(
-                Capsule()
-                    .fill(isDirty ? Color.orange.opacity(0.12) : p.controlTrayFill)
-            )
-
-            // Backup state
-            statChip(
-                icon: "clock.arrow.circlepath",
-                text: backupText,
-                palette: p
-            )
-
-            // Accumulated editing time
-            statChip(
-                icon: "timer",
-                text: "\(viewModel.settingsStore.t("stats.elapsed"))\(hudState.formattedElapsedTime)",
-                palette: p
-            )
-
-            // File character count
-            statChip(
-                icon: "character.cursor.ibeam",
-                text: "\(viewModel.settingsStore.t("stats.char_count"))\(viewModel.totalCharCount)",
-                palette: p
-            )
+            .padding(.horizontal, DS.Spacing.md)
+            .frame(width: geo.size.width, height: DS.Metrics.statusBarHeight)
         }
-        .padding(.horizontal, 12)
-        .frame(height: 26)
-        .background(p.toolbarSurface)
+        .frame(height: DS.Metrics.statusBarHeight)
+        .background(ds.panelBackground)
+        .task(id: viewModel.statusMessage) {
+            isShowingTransientStatus = true
+            guard !isPersistentAlertMessage else { return }
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(ds.fastAnimation) {
+                isShowingTransientStatus = false
+            }
+        }
     }
 
-    private func statChip(
-        icon: String,
-        text: String,
-        palette: ThemePalette,
-        minWidth: CGFloat? = nil
-    ) -> some View {
-        HStack(spacing: 4) {
+    private func metricItem(icon: String, text: String, help: String) -> some View {
+        HStack(spacing: DS.Spacing.xxs + 1) {
             Image(systemName: icon)
                 .font(.system(size: 9.5, weight: .medium))
-                .foregroundStyle(Color.secondary.opacity(0.75))
+                .foregroundStyle(DS.Colors.textTertiary)
             Text(text)
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(Color.secondary)
+                .font(DS.Typography.captionDigits)
+                .foregroundStyle(DS.Colors.textSecondary)
                 .lineLimit(1)
         }
-        .frame(minWidth: minWidth, alignment: .leading)
+        .fixedSize(horizontal: true, vertical: false)
+        .help(help)
     }
 
-    private var backupText: String {
-        if !viewModel.capabilities.canAutoBackup { return viewModel.settingsStore.t("stats.proofread_no_backup") }
-        if let timeStr = hudState.formattedLastBackupTime {
-            return "\(viewModel.settingsStore.t("stats.last_backup"))\(timeStr)"
+    private var compactBackupText: String {
+        if !viewModel.capabilities.canAutoBackup {
+            return "—"
         }
-        return viewModel.settingsStore.t("stats.not_backed")
+        if let timeStr = hudState.formattedLastBackupTime {
+            return settingsStore.f("stats.backup_short", timeStr)
+        }
+        return settingsStore.t("stats.not_backed")
+    }
+
+    private var fullBackupText: String {
+        if !viewModel.capabilities.canAutoBackup {
+            return settingsStore.t("stats.proofread_no_backup")
+        }
+        if let timeStr = hudState.formattedLastBackupTime {
+            return "\(settingsStore.t("stats.last_backup"))\(timeStr)"
+        }
+        return settingsStore.t("stats.not_backed")
     }
 
     private var coordinateText: String {
         if let coords = hudState.cursorCoords {
-            return String(format: "%.3f : %.3f", coords.x, coords.y)
+            return String(format: "%.3f, %.3f", coords.x, coords.y)
         }
         if let label = viewModel.currentLabel {
-            return String(format: "%.3f : %.3f", label.x, label.y)
+            return String(format: "%.3f, %.3f", label.x, label.y)
         }
-        return "-- : --"
+        return "--, --"
     }
 }

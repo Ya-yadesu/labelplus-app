@@ -7,11 +7,7 @@ import SwiftUI
 struct PictureRemapSheet: View {
     @ObservedObject var viewModel: WorkspaceViewModel
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
-
-    private var palette: ThemePalette {
-        viewModel.settingsStore.uiTheme.palette(for: colorScheme)
-    }
+    @Environment(\.dsAppearance) private var ds
 
     @State private var availableImages: [String] = []
     @State private var targetByPageIndex: [Int: String] = [:]
@@ -57,172 +53,168 @@ struct PictureRemapSheet: View {
     }
 
     var body: some View {
-        let p = palette
-        VStack(alignment: .leading, spacing: 14) {
-            ThemeSheetHeader(
-                icon: "wand.and.stars",
-                tint: .accentColor,
-                title: "匹配项目图片文件名",
-                subtitle: "修复翻译文件中记录的图片名与文件夹内实际文件名不一致的问题（如 002.jpg ↔ 02.jpg 或扩展名不同），保留全部标号与译文。"
-            )
-
-            p.horizontalHairline
-
-            HStack(spacing: 8) {
-                Button {
-                    runSmartAutoMatch()
-                } label: {
-                    Label("智能自动匹配", systemImage: "sparkles")
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .disabled(availableImages.isEmpty)
-
-                Button("清空全部修改") {
-                    targetByPageIndex.removeAll()
-                    confidenceByPageIndex.removeAll()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(targetByPageIndex.isEmpty)
-
-                Spacer()
-
-                Toggle("显示全部页面", isOn: $showAllPages)
-                    .toggleStyle(.checkbox)
+        DSSheetLayout(
+            title: "匹配项目图片文件名",
+            subtitle: "修复翻译文件中记录的图片名与文件夹内实际文件名不一致的问题（如 002.jpg ↔ 02.jpg 或扩展名不同），保留全部标号与译文。",
+            widthTier: .wide
+        ) {
+            VStack(alignment: .leading, spacing: DS.Spacing.md) {
+                HStack(spacing: DS.Spacing.sm) {
+                    Button {
+                        runSmartAutoMatch()
+                    } label: {
+                        Label("智能自动匹配", systemImage: "sparkles")
+                    }
+                    .buttonStyle(.borderedProminent)
                     .controlSize(.small)
-            }
+                    .disabled(availableImages.isEmpty)
 
-            if visiblePageIndices.isEmpty {
-                VStack(spacing: 8) {
+                    Button("清空全部修改") {
+                        targetByPageIndex.removeAll()
+                        confidenceByPageIndex.removeAll()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(targetByPageIndex.isEmpty)
+
                     Spacer()
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.largeTitle)
-                        .foregroundStyle(.green)
-                    Text("当前项目中的所有页面图片均已在目录中精准匹配，无需修复。")
-                        .font(.subheadline)
-                    Spacer()
+
+                    Toggle("显示全部页面", isOn: $showAllPages)
+                        .toggleStyle(.checkbox)
+                        .controlSize(.small)
                 }
-                .frame(maxWidth: .infinity, minHeight: 240)
-            } else {
-                List {
-                    ForEach(visiblePageIndices, id: \.self) { idx in
-                        let page = viewModel.snapshot.pages[idx]
-                        let isMissing = isPageMissingOnDisk(page.name)
-                        let chosen = targetByPageIndex[idx] ?? ""
-                        let effectiveTarget = chosen.isEmpty ? page.name : chosen
-                        let hasDup = duplicateTargetNames.contains(effectiveTarget)
 
-                        HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 5) {
-                                    Image(systemName: isMissing ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                                        .font(.caption)
-                                        .foregroundStyle(isMissing ? Color.orange : Color.green)
-                                    Text(page.name)
-                                        .font(.system(size: 13, weight: .medium))
-                                        .lineLimit(1)
-                                }
-                                Text("第 \(idx + 1) 页 · \(page.labels.count) 条标号")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .frame(width: 190, alignment: .leading)
+                if visiblePageIndices.isEmpty {
+                    VStack(spacing: DS.Spacing.sm) {
+                        Spacer()
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.largeTitle)
+                            .foregroundStyle(DS.Colors.confirmed)
+                        Text("当前项目中的所有页面图片均已在目录中精准匹配，无需修复。")
+                            .font(DS.Typography.callout)
+                            .foregroundStyle(DS.Colors.textSecondary)
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 240)
+                } else {
+                    List {
+                        ForEach(visiblePageIndices, id: \.self) { idx in
+                            let page = viewModel.snapshot.pages[idx]
+                            let isMissing = isPageMissingOnDisk(page.name)
+                            let chosen = targetByPageIndex[idx] ?? ""
+                            let effectiveTarget = chosen.isEmpty ? page.name : chosen
+                            let hasDup = duplicateTargetNames.contains(effectiveTarget)
 
-                            Image(systemName: "arrow.right")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-
-                            Picker(
-                                "",
-                                selection: Binding(
-                                    get: { targetByPageIndex[idx] ?? "" },
-                                    set: { newVal in
-                                        if newVal.isEmpty || newVal == page.name {
-                                            targetByPageIndex.removeValue(forKey: idx)
-                                            confidenceByPageIndex.removeValue(forKey: idx)
-                                        } else {
-                                            targetByPageIndex[idx] = newVal
-                                            confidenceByPageIndex.removeValue(forKey: idx)
-                                        }
+                            HStack(spacing: DS.Spacing.sm + 2) {
+                                VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                                    HStack(spacing: DS.Spacing.xs) {
+                                        Image(systemName: isMissing ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                                            .font(DS.Typography.caption)
+                                            .foregroundStyle(isMissing ? DS.Colors.warning : DS.Colors.confirmed)
+                                        Text(page.name)
+                                            .font(DS.Typography.bodyMedium)
+                                            .lineLimit(1)
                                     }
-                                )
-                            ) {
-                                Text("（保持不变：\(page.name)）").tag("")
-                                ForEach(availableImages, id: \.self) { imgName in
-                                    Text(imgName).tag(imgName)
+                                    Text("第 \(idx + 1) 页 · \(page.labels.count) 条标号")
+                                        .font(DS.Typography.captionDigits)
+                                        .foregroundStyle(DS.Colors.textSecondary)
+                                }
+                                .frame(width: 190, alignment: .leading)
+
+                                Image(systemName: "arrow.right")
+                                    .font(DS.Typography.caption)
+                                    .foregroundStyle(DS.Colors.textSecondary)
+
+                                Picker(
+                                    "",
+                                    selection: Binding(
+                                        get: { targetByPageIndex[idx] ?? "" },
+                                        set: { newVal in
+                                            if newVal.isEmpty || newVal == page.name {
+                                                targetByPageIndex.removeValue(forKey: idx)
+                                                confidenceByPageIndex.removeValue(forKey: idx)
+                                            } else {
+                                                targetByPageIndex[idx] = newVal
+                                                confidenceByPageIndex.removeValue(forKey: idx)
+                                            }
+                                        }
+                                    )
+                                ) {
+                                    Text("（保持不变：\(page.name)）").tag("")
+                                    ForEach(availableImages, id: \.self) { imgName in
+                                        Text(imgName).tag(imgName)
+                                    }
+                                }
+                                .labelsHidden()
+                                .frame(maxWidth: .infinity)
+
+                                if let conf = confidenceByPageIndex[idx] {
+                                    confidenceBadge(conf)
+                                }
+                                if hasDup {
+                                    Text("重复")
+                                        .font(DS.Typography.micro)
+                                        .foregroundStyle(DS.Colors.destructive)
+                                }
+
+                                Group {
+                                    if let thumb = thumbnails[effectiveTarget] {
+                                        Image(nsImage: thumb)
+                                            .resizable()
+                                            .aspectRatio(contentMode: .fit)
+                                    } else {
+                                        Image(systemName: "photo")
+                                            .font(DS.Typography.caption)
+                                            .foregroundStyle(DS.Colors.textTertiary)
+                                    }
+                                }
+                                .frame(width: 34, height: 34)
+                                .background(ds.canvasStageColor)
+                                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous))
+                                .task(id: effectiveTarget) {
+                                    await loadThumbnailIfNeeded(for: effectiveTarget)
                                 }
                             }
-                            .labelsHidden()
-                            .frame(maxWidth: .infinity)
-
-                            if let conf = confidenceByPageIndex[idx] {
-                                confidenceBadge(conf)
-                            }
-                            if hasDup {
-                                Text("重复")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.red)
-                            }
-
-                            // Compact thumbnail preview of target file
-                            Group {
-                                if let thumb = thumbnails[effectiveTarget] {
-                                    Image(nsImage: thumb)
-                                        .resizable()
-                                        .aspectRatio(contentMode: .fit)
-                                } else {
-                                    Image(systemName: "photo")
-                                        .font(.caption)
-                                        .foregroundStyle(.tertiary)
-                                }
-                            }
-                            .frame(width: 34, height: 34)
-                            .background(Color(nsColor: .underPageBackgroundColor))
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                            .task(id: effectiveTarget) {
-                                await loadThumbnailIfNeeded(for: effectiveTarget)
-                            }
+                            .padding(.vertical, DS.Spacing.xxs)
                         }
-                        .padding(.vertical, 3)
+                    }
+                    .listStyle(.inset)
+                    .frame(minHeight: 260, maxHeight: 320)
+                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                            .strokeBorder(ds.subtleSeparator, lineWidth: 0.75)
+                    )
+                }
+
+                if !duplicateTargetNames.isEmpty {
+                    HStack(spacing: DS.Spacing.xs + 2) {
+                        Image(systemName: "exclamationmark.octagon.fill")
+                            .foregroundStyle(DS.Colors.destructive)
+                        Text("存在多个页面映射到同一文件名（\(duplicateTargetNames.sorted().joined(separator: "、"))），请先调整避免重复。")
+                            .font(DS.Typography.caption)
+                            .foregroundStyle(DS.Colors.destructive)
                     }
                 }
-                .listStyle(.inset)
-                .frame(minHeight: 260)
             }
-
-            if !duplicateTargetNames.isEmpty {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.octagon.fill")
-                        .foregroundStyle(.red)
-                    Text("存在多个页面映射到同一文件名（\(duplicateTargetNames.sorted().joined(separator: "、"))），请先调整避免重复。")
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
+        } footer: {
+            Text("目录内共 \(availableImages.count) 张图片 · 将更新 \(effectiveChangeCount) 页名称")
+                .font(DS.Typography.captionDigits)
+                .foregroundStyle(DS.Colors.textSecondary)
+            Spacer()
+            Button("取消") {
+                dismiss()
             }
+            .keyboardShortcut(.cancelAction)
 
-            HStack {
-                Text("目录内共 \(availableImages.count) 张图片 · 将更新 \(effectiveChangeCount) 页名称")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("取消") {
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-
-                Button("应用匹配") {
-                    viewModel.applyPictureRemaps(targetNamesByPageIndex: targetByPageIndex)
-                    dismiss()
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(effectiveChangeCount == 0 || !duplicateTargetNames.isEmpty)
+            Button("应用匹配") {
+                viewModel.applyPictureRemaps(targetNamesByPageIndex: targetByPageIndex)
+                dismiss()
             }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
+            .disabled(effectiveChangeCount == 0 || !duplicateTargetNames.isEmpty)
         }
-        .padding(20)
-        .frame(width: 680, height: 480)
-        .background(p.panelBackground)
         .onAppear {
             if let dir = viewModel.imagesDirectoryURL {
                 availableImages = ProjectImageScanner.scanImageFilenames(in: dir)

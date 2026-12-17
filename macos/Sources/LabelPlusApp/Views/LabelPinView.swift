@@ -78,13 +78,88 @@ struct SelectedLabelRippleTimeline {
         )
     }
 
+    /// Single lock-on pulse used by the corner-bracket focus frame:
+    /// emits only Phase 1a (`0...burst1Duration`) and stops cleanly once the single burst ends.
+    static func sampleOneShot(
+        elapsed: TimeInterval,
+        colorOpacity: Double,
+        pinRadius: CGFloat
+    ) -> Frame? {
+        guard elapsed >= 0, elapsed <= burst1Duration else { return nil }
+        return sample(elapsed: elapsed, colorOpacity: colorOpacity, pinRadius: pinRadius)
+    }
+
     static func staticFallbackOpacity(colorOpacity: Double) -> Double {
         let clampedAlpha = min(max(colorOpacity, 0.05), 1.0)
         return min(max(clampedAlpha * 0.60, 0.34), 0.52)
     }
 }
 
-/// Isolated animated ripple ring so TimelineView ticks only re-evaluate the selected pin's halo.
+/// Camera viewfinder-style four corner brackets framing the selected pin while leaving
+/// top, bottom, left, and right cardinal edges open so adjacent manga text stays unobstructed.
+private struct LabelSelectionCornerBracketsShape: Shape {
+    let cornerRadius: CGFloat
+    let armLength: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let r = min(cornerRadius, rect.width * 0.25, rect.height * 0.25)
+        let arm = max(armLength, r + 1.5)
+        var path = Path()
+
+        // Top-left bracket
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY + arm))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + r))
+        path.addArc(
+            center: CGPoint(x: rect.minX + r, y: rect.minY + r),
+            radius: r,
+            startAngle: .degrees(180),
+            endAngle: .degrees(270),
+            clockwise: false
+        )
+        path.addLine(to: CGPoint(x: rect.minX + arm, y: rect.minY))
+
+        // Top-right bracket
+        path.move(to: CGPoint(x: rect.maxX - arm, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
+        path.addArc(
+            center: CGPoint(x: rect.maxX - r, y: rect.minY + r),
+            radius: r,
+            startAngle: .degrees(270),
+            endAngle: .degrees(0),
+            clockwise: false
+        )
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + arm))
+
+        // Bottom-right bracket
+        path.move(to: CGPoint(x: rect.maxX, y: rect.maxY - arm))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - r))
+        path.addArc(
+            center: CGPoint(x: rect.maxX - r, y: rect.maxY - r),
+            radius: r,
+            startAngle: .degrees(0),
+            endAngle: .degrees(90),
+            clockwise: false
+        )
+        path.addLine(to: CGPoint(x: rect.maxX - arm, y: rect.maxY))
+
+        // Bottom-left bracket
+        path.move(to: CGPoint(x: rect.minX + arm, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX + r, y: rect.maxY))
+        path.addArc(
+            center: CGPoint(x: rect.minX + r, y: rect.maxY - r),
+            radius: r,
+            startAngle: .degrees(90),
+            endAngle: .degrees(180),
+            clockwise: false
+        )
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - arm))
+
+        return path
+    }
+}
+
+/// Non-occluding selection indicator pairing persistent camera-style corner brackets with a
+/// single crisp lock-on ripple on selection change (skipped when Reduce Motion is enabled).
 private struct LabelSelectionRippleView: View {
     let color: Color
     let diameter: CGFloat
@@ -95,17 +170,70 @@ private struct LabelSelectionRippleView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlActiveState) private var controlActiveState
     @State private var startDate = Date()
+    @State private var isBurstActive = false
 
     private var shouldAnimate: Bool {
-        !reduceMotion && controlActiveState != .inactive
+        !reduceMotion && controlActiveState != .inactive && isBurstActive
+    }
+
+    private var bracketBoxSide: CGFloat {
+        let gap = max(pinRadius * 0.24, 3.5)
+        return diameter + gap * 2.0
+    }
+
+    private var bracketStrokeWidth: CGFloat {
+        min(max(pinRadius * 0.13, 1.8), 2.4)
+    }
+
+    private var bracketCornerRadius: CGFloat {
+        min(max(pinRadius * 0.30, 4.0), 7.0)
+    }
+
+    private var bracketArmLength: CGFloat {
+        min(max(bracketBoxSide * 0.22, 5.5), 10.0)
+    }
+
+    /// Independent legibility floor so selected pins remain easy to spot even when user pin opacity is low.
+    private var bracketOpacity: Double {
+        let floorOpacity = controlActiveState == .inactive ? 0.50 : 0.80
+        return min(max(colorOpacity, floorOpacity), 0.96)
     }
 
     var body: some View {
-        Group {
+        ZStack {
+            // 1. Persistent non-occluding four-corner focus brackets (open N/S/E/W)
+            let brackets = LabelSelectionCornerBracketsShape(
+                cornerRadius: bracketCornerRadius,
+                armLength: bracketArmLength
+            )
+            brackets
+                .stroke(
+                    Color.white.opacity(controlActiveState == .inactive ? 0.55 : 0.86),
+                    style: StrokeStyle(
+                        lineWidth: bracketStrokeWidth + 1.5,
+                        lineCap: .round,
+                        lineJoin: .round
+                    )
+                )
+                .shadow(color: .black.opacity(0.42), radius: 1.5, x: 0, y: 0)
+                .frame(width: bracketBoxSide, height: bracketBoxSide)
+
+            brackets
+                .stroke(
+                    color.opacity(bracketOpacity),
+                    style: StrokeStyle(
+                        lineWidth: bracketStrokeWidth,
+                        lineCap: .round,
+                        lineJoin: .round
+                    )
+                )
+                .frame(width: bracketBoxSide, height: bracketBoxSide)
+
+            // 2. Single lock-on ripple pulse on selection/jump, then stops completely (0 idle ticks)
             if shouldAnimate {
                 TimelineView(.animation) { context in
                     let elapsed = max(0, context.date.timeIntervalSince(startDate))
-                    if let frame = SelectedLabelRippleTimeline.sample(
+                    if let frame = SelectedLabelRippleTimeline.sampleOneShot(
                         elapsed: elapsed,
                         colorOpacity: colorOpacity,
                         pinRadius: pinRadius
@@ -115,23 +243,20 @@ private struct LabelSelectionRippleView: View {
                             .frame(width: diameter * frame.scale, height: diameter * frame.scale)
                     }
                 }
-            } else {
-                // Static non-occluding detached halo when Reduce Motion is enabled or window is inactive
-                let haloDiameter = diameter + max(pinRadius * 0.45, 6.0)
-                Circle()
-                    .stroke(
-                        color.opacity(SelectedLabelRippleTimeline.staticFallbackOpacity(colorOpacity: colorOpacity)),
-                        lineWidth: 1.4
-                    )
-                    .frame(width: haloDiameter, height: haloDiameter)
             }
         }
         .allowsHitTesting(false)
-        .onAppear {
+        .task(id: replayTrigger) {
+            guard !reduceMotion, controlActiveState != .inactive else {
+                isBurstActive = false
+                return
+            }
             startDate = Date()
-        }
-        .onChange(of: replayTrigger) { _ in
-            startDate = Date()
+            isBurstActive = true
+            let burstNanos = UInt64(SelectedLabelRippleTimeline.burst1Duration * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: burstNanos)
+            guard !Task.isCancelled else { return }
+            isBurstActive = false
         }
     }
 }

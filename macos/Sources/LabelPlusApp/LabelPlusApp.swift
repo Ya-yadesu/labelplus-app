@@ -252,6 +252,7 @@ struct LabelPlusApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var settingsStore: AppSettingsStore
     @StateObject private var viewModel: WorkspaceViewModel
+    @StateObject private var layoutState = WorkspaceLayoutState()
     @ObservedObject private var searchState: SearchReplaceState
     @State private var isEditingComment = false
 
@@ -269,12 +270,19 @@ struct LabelPlusApp: App {
         Window("LabelPlus", id: "main-workspace") {
             ContentView(
                 viewModel: viewModel,
+                layoutState: layoutState,
                 isEditingComment: $isEditingComment,
                 onWorkspaceWindowAttached: { window in
                     appDelegate.registerWorkspaceWindow(window)
                 }
             )
-                .frame(minWidth: 880, minHeight: 580)
+                .frame(minWidth: DS.Metrics.windowMinWidth, minHeight: DS.Metrics.windowMinHeight)
+                .dsAppearanceProvider(
+                    appearancePreference: settingsStore.appAppearancePreference,
+                    stageStyle: settingsStore.canvasStageStyle,
+                    warmPaperEditorEnabled: settingsStore.warmPaperEditorEnabled,
+                    listDensity: settingsStore.listDensity
+                )
                 .onAppear {
                     appDelegate.bind(to: viewModel)
                 }
@@ -282,7 +290,8 @@ struct LabelPlusApp: App {
                     appDelegate.scheduleMenuLocalization()
                 }
         }
-        .defaultSize(width: 1180, height: 760)
+        .windowToolbarStyle(.unified)
+        .defaultSize(width: DS.Metrics.windowDefaultWidth, height: DS.Metrics.windowDefaultHeight)
         .commands {
             // 应用菜单「检查更新…」
             CommandGroup(after: .appInfo) {
@@ -469,6 +478,63 @@ struct LabelPlusApp: App {
                 }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
                 .disabled(searchState.matches.isEmpty)
+            }
+
+            // 原生「显示 (View)」菜单：侧栏、右侧工作区、密度、画布舞台、缩放与状态栏
+            CommandGroup(replacing: .sidebar) {
+                Button(
+                    layoutState.isThumbnailSidebarVisible
+                        ? settingsStore.t("menu.view.hide_thumbnails")
+                        : settingsStore.t("menu.view.toggle_thumbnails")
+                ) {
+                    layoutState.toggleThumbnailSidebar()
+                }
+                .keyboardShortcut("s", modifiers: [.control, .command])
+
+                Button(
+                    layoutState.isRightPanelVisible
+                        ? settingsStore.t("menu.view.hide_inspector")
+                        : settingsStore.t("menu.view.toggle_inspector")
+                ) {
+                    layoutState.toggleRightPanel()
+                }
+                .keyboardShortcut("s", modifiers: [.option, .command])
+
+                Button(settingsStore.t("menu.view.reset_layout")) {
+                    layoutState.resetToDefaultLayout()
+                }
+
+                Divider()
+
+                Picker(settingsStore.t("menu.view.list_density"), selection: $settingsStore.listDensity) {
+                    ForEach(DSListDensity.allCases) { density in
+                        Text(density.localizedName(for: settingsStore.appLanguage)).tag(density)
+                    }
+                }
+
+                Picker(settingsStore.t("menu.view.canvas_stage"), selection: $settingsStore.canvasStageStyle) {
+                    ForEach(DSCanvasStageStyle.allCases) { style in
+                        Text(style.localizedName(for: settingsStore.appLanguage)).tag(style)
+                    }
+                }
+
+                Divider()
+
+                Button(settingsStore.t("menu.view.zoom_100")) {
+                    viewModel.canvasScale = 1.0
+                }
+                .keyboardShortcut("0", modifiers: .command)
+                .disabled(viewModel.currentPage == nil)
+
+                Button(settingsStore.t("menu.view.zoom_fit")) {
+                    viewModel.fitCurrentPageToWindow()
+                }
+                .keyboardShortcut("9", modifiers: .command)
+                .disabled(viewModel.currentPage == nil)
+
+                Divider()
+
+                Toggle(settingsStore.t("menu.tools.stats_bar"), isOn: $settingsStore.showStatsBar)
             }
 
             // 导出菜单
@@ -659,6 +725,12 @@ struct LabelPlusApp: App {
                 onSettingsWindowAttached: { window in
                     appDelegate.registerSettingsWindow(window)
                 }
+            )
+            .dsAppearanceProvider(
+                appearancePreference: settingsStore.appAppearancePreference,
+                stageStyle: settingsStore.canvasStageStyle,
+                warmPaperEditorEnabled: settingsStore.warmPaperEditorEnabled,
+                listDensity: settingsStore.listDensity
             )
         }
     }
