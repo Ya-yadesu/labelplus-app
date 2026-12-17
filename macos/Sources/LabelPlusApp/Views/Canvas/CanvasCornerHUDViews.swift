@@ -1,12 +1,12 @@
 import LabelPlusEngine
 import SwiftUI
 
-/// Corner frosted-glass floating HUD capsules overlaid on the edge-to-edge canvas:
+/// Corner frosted-glass floating HUD capsules overlaid on the edge-to-edge canvas (B4):
 /// - Top-Right: Single-click sliding WorkMode switcher (`标号 | 输入`)
 /// - Bottom-Left: Zoom controls (`−`, optional slider, `+`, clickable `%`, `适窗`)
 /// - Bottom-Right: Page switcher (`‹`, borderless page menu `001.jpg (6) ⌄`, `›`)
-/// When idle, outer chrome and secondary buttons fade gently while both the zoom percentage
-/// and current filename share the exact same crisp native frosted legibility styling.
+/// Decouples material backdrop, primary readouts, secondary interactive controls, and disabled
+/// states so idle HUDs stay legible (especially in Dark Mode) without obscuring the manga canvas.
 struct CanvasCornerHUDLayer: View {
     @ObservedObject var viewModel: WorkspaceViewModel
     let viewportWidth: CGFloat
@@ -17,14 +17,30 @@ struct CanvasCornerHUDLayer: View {
     @State private var isHoveringZoomHUD = false
     @State private var isHoveringPageHUD = false
 
-    private static let idleChromeOpacity: Double = 0.42
-
     private var settingsStore: AppSettingsStore {
         viewModel.settingsStore
     }
 
     private var showsZoomSlider: Bool {
         viewportWidth >= 560
+    }
+
+    // MARK: - 4-Tier Decoupled Opacity Model (B4)
+
+    private func materialOpacity(isHovered: Bool) -> Double {
+        if isHovered { return 1.0 }
+        return ds.isDark ? 0.64 : 0.52
+    }
+
+    private func primaryReadoutOpacity(isHovered: Bool) -> Double {
+        isHovered ? 1.0 : 0.90
+    }
+
+    private func secondaryControlOpacity(isHovered: Bool, isDisabled: Bool = false) -> Double {
+        // Disabled DSIconButtons already render with `textQuaternary` (~25-28%); avoid double-dimming.
+        if isDisabled { return 1.0 }
+        if isHovered { return 1.0 }
+        return ds.isDark ? 0.72 : 0.62
     }
 
     var body: some View {
@@ -77,7 +93,6 @@ struct CanvasCornerHUDLayer: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .opacity(isHoveringModeHUD ? 1.0 : 0.50)
         .fixedSize()
         .onHover { hovering in
             withAnimation(ds.fastAnimation) {
@@ -94,6 +109,13 @@ struct CanvasCornerHUDLayer: View {
 
     private func workModeSegment(mode: WorkMode, icon: String, title: String) -> some View {
         let isSelected = viewModel.workMode == mode
+        let contentOpacity = isSelected
+            ? primaryReadoutOpacity(isHovered: isHoveringModeHUD)
+            : secondaryControlOpacity(isHovered: isHoveringModeHUD)
+        let activePillOpacity: Double = isHoveringModeHUD
+            ? (ds.isDark ? 0.26 : 0.16)
+            : (ds.isDark ? 0.20 : 0.12)
+
         return HStack(spacing: DS.Spacing.xs) {
             Image(systemName: icon)
                 .font(.system(size: 11, weight: .medium))
@@ -102,64 +124,71 @@ struct CanvasCornerHUDLayer: View {
                 .lineLimit(1)
         }
         .foregroundStyle(isSelected ? DS.Colors.accent : DS.Colors.textSecondary)
+        .opacity(contentOpacity)
         .padding(.horizontal, DS.Spacing.sm + 2)
         .padding(.vertical, DS.Spacing.xs)
         .background {
             if isSelected {
                 Capsule()
-                    .fill(DS.Colors.accent.opacity(ds.isDark ? 0.24 : 0.14))
+                    .fill(DS.Colors.accent.opacity(activePillOpacity))
                     .matchedGeometryEffect(id: "canvasWorkModeActivePill", in: workModeNamespace)
             }
         }
     }
 
-    // MARK: - Bottom-Left Zoom Capsule (Unified Crisp Readout Matching Filename)
+    // MARK: - Bottom-Left Zoom Capsule (Decoupled Readout & Controls)
 
     private var zoomCornerCapsule: some View {
         let isAt100 = abs(viewModel.canvasScale - 1.0) < 0.01
-        let chromeOpacity = isHoveringZoomHUD ? 1.0 : Self.idleChromeOpacity
+        let isAtMinScale = viewModel.canvasScale <= CanvasViewportMath.minScale + 0.001
+        let isAtMaxScale = viewModel.canvasScale >= CanvasViewportMath.maxScale - 0.001
+        let controlOpacity = secondaryControlOpacity(isHovered: isHoveringZoomHUD)
 
         return HStack(spacing: DS.Spacing.xs) {
-            Group {
-                DSIconButton(
-                    systemImage: "minus",
-                    accessibilityLabel: "Zoom Out",
-                    size: 22,
-                    iconSize: 10.5
-                ) {
-                    viewModel.canvasScale = max(CanvasViewportMath.minScale, viewModel.canvasScale - 0.1)
-                }
-
-                if showsZoomSlider {
-                    Slider(
-                        value: $viewModel.canvasScale,
-                        in: CanvasViewportMath.minScale...CanvasViewportMath.maxScale
-                    )
-                    .controlSize(.small)
-                    .frame(width: 76)
-                }
-
-                DSIconButton(
-                    systemImage: "plus",
-                    accessibilityLabel: "Zoom In",
-                    size: 22,
-                    iconSize: 10.5
-                ) {
-                    viewModel.canvasScale = min(CanvasViewportMath.maxScale, viewModel.canvasScale + 0.1)
-                }
-
-                DSSeparator(.vertical, weight: .subtle)
-                    .frame(height: 14)
+            DSIconButton(
+                systemImage: "minus",
+                accessibilityLabel: "Zoom Out",
+                size: 22,
+                iconSize: 10.5,
+                isDisabled: isAtMinScale
+            ) {
+                viewModel.canvasScale = max(CanvasViewportMath.minScale, viewModel.canvasScale - 0.1)
             }
-            .opacity(chromeOpacity)
+            .opacity(secondaryControlOpacity(isHovered: isHoveringZoomHUD, isDisabled: isAtMinScale))
 
-            // Crisp zoom percentage unified identically with bottom-right filename (plain text at full opacity)
+            if showsZoomSlider {
+                Slider(
+                    value: $viewModel.canvasScale,
+                    in: CanvasViewportMath.minScale...CanvasViewportMath.maxScale
+                )
+                .controlSize(.small)
+                .frame(width: 76)
+                .opacity(controlOpacity)
+            }
+
+            DSIconButton(
+                systemImage: "plus",
+                accessibilityLabel: "Zoom In",
+                size: 22,
+                iconSize: 10.5,
+                isDisabled: isAtMaxScale
+            ) {
+                viewModel.canvasScale = min(CanvasViewportMath.maxScale, viewModel.canvasScale + 0.1)
+            }
+            .opacity(secondaryControlOpacity(isHovered: isHoveringZoomHUD, isDisabled: isAtMaxScale))
+
+            DSSeparator(.vertical, weight: .subtle)
+                .frame(height: 14)
+                .opacity(controlOpacity)
+
+            // Primary zoom percentage readout
             Button {
                 viewModel.canvasScale = 1.0
             } label: {
                 Text("\(Int(round(viewModel.canvasScale * 100)))%")
                     .font(DS.Typography.captionMediumDigits)
                     .foregroundStyle(isAt100 && isHoveringZoomHUD ? DS.Colors.accent : DS.Colors.textPrimary)
+                    .opacity(primaryReadoutOpacity(isHovered: isHoveringZoomHUD))
                     .frame(minWidth: 38)
                     .padding(.horizontal, DS.Spacing.xs + 2)
                     .padding(.vertical, 3)
@@ -187,7 +216,7 @@ struct CanvasCornerHUDLayer: View {
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .opacity(chromeOpacity)
+            .opacity(controlOpacity)
             .help(settingsStore.t("canvas.fit_help"))
         }
         .padding(.horizontal, DS.Spacing.sm + 2)
@@ -203,11 +232,12 @@ struct CanvasCornerHUDLayer: View {
         }
     }
 
-    // MARK: - Bottom-Right Page Switcher Capsule (Unified Crisp Readout)
+    // MARK: - Bottom-Right Page Switcher Capsule (Decoupled Readout & Controls)
 
     private var pageSwitcherCornerCapsule: some View {
         let hasMultiplePages = viewModel.snapshot.pages.count > 1
-        let chromeOpacity = isHoveringPageHUD ? 1.0 : Self.idleChromeOpacity
+        let controlOpacity = secondaryControlOpacity(isHovered: isHoveringPageHUD)
+        let arrowOpacity = secondaryControlOpacity(isHovered: isHoveringPageHUD, isDisabled: !hasMultiplePages)
         let currentTitle: String = {
             if let page = viewModel.currentPage {
                 let count = page.labels.filter { !$0.isDeleted }.count
@@ -230,7 +260,7 @@ struct CanvasCornerHUDLayer: View {
             ) {
                 viewModel.selectPreviousPage()
             }
-            .opacity(chromeOpacity)
+            .opacity(arrowOpacity)
 
             Menu {
                 if viewModel.snapshot.pages.isEmpty {
@@ -255,12 +285,13 @@ struct CanvasCornerHUDLayer: View {
                     Text(currentTitle)
                         .font(DS.Typography.captionMediumDigits)
                         .foregroundStyle(DS.Colors.textPrimary)
+                        .opacity(primaryReadoutOpacity(isHovered: isHoveringPageHUD))
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 8.5, weight: .semibold))
                         .foregroundStyle(DS.Colors.textSecondary)
-                        .opacity(chromeOpacity)
+                        .opacity(controlOpacity)
                 }
                 .frame(maxWidth: viewportWidth >= 560 ? 168 : 124)
                 .padding(.horizontal, DS.Spacing.xs + 2)
@@ -284,7 +315,7 @@ struct CanvasCornerHUDLayer: View {
             ) {
                 viewModel.selectNextPage()
             }
-            .opacity(chromeOpacity)
+            .opacity(arrowOpacity)
         }
         .padding(.horizontal, DS.Spacing.sm + 2)
         .padding(.vertical, DS.Spacing.xs)
@@ -302,7 +333,7 @@ struct CanvasCornerHUDLayer: View {
     // MARK: - Idle-Aware Capsule Surface
 
     private func idleAwareCapsuleBackground(isHovered: Bool) -> some View {
-        let surfaceOpacity = isHovered ? 1.0 : Self.idleChromeOpacity
+        let surfaceOpacity = materialOpacity(isHovered: isHovered)
         return Group {
             if ds.reduceTransparency {
                 Capsule().fill(ds.elevatedBackground)
@@ -315,7 +346,7 @@ struct CanvasCornerHUDLayer: View {
                 .strokeBorder(ds.floatingHUDBorder, lineWidth: 0.75)
         )
         .shadow(
-            color: ds.floatingHUDShadow.opacity(isHovered ? 1.0 : 0.40),
+            color: ds.floatingHUDShadow.opacity(isHovered ? 1.0 : 0.45),
             radius: isHovered ? 12 : 6,
             x: 0,
             y: isHovered ? 4 : 2

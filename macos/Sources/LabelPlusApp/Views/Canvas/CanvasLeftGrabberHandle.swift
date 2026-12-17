@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Subtle Apple-style frosted-glass vertical grabber placed at the far-left edge of the canvas
@@ -55,11 +56,24 @@ struct CanvasLeftGrabberHandle: View {
             .padding(.leading, DS.Spacing.xs + 2)
             .offset(x: min(max(dragOffset * 0.35, 0), 12))
         }
-        .frame(width: isHovered ? 42 : DS.Metrics.grabberHitWidth, height: DS.Metrics.grabberHeight + 36, alignment: .leading)
+        .frame(width: isHovered ? 42 : max(DS.Metrics.grabberHitWidth, 24), height: DS.Metrics.grabberHeight + 48, alignment: .leading)
         .contentShape(Rectangle())
         .onHover { hovering in
+            if hovering != isHovered {
+                if hovering {
+                    NSCursor.pointingHand.push()
+                } else {
+                    NSCursor.pop()
+                }
+            }
             withAnimation(ds.fastAnimation) {
                 isHovered = hovering
+            }
+        }
+        .onDisappear {
+            if isHovered {
+                isHovered = false
+                NSCursor.pop()
             }
         }
         .onTapGesture {
@@ -148,8 +162,21 @@ struct CanvasLeftCollapseHandle: View {
         .frame(width: isHovered ? 44 : 20, height: DS.Metrics.grabberHeight + 48, alignment: .leading)
         .contentShape(Rectangle())
         .onHover { hovering in
+            if hovering != isHovered {
+                if hovering {
+                    NSCursor.pointingHand.push()
+                } else {
+                    NSCursor.pop()
+                }
+            }
             withAnimation(ds.fastAnimation) {
                 isHovered = hovering
+            }
+        }
+        .onDisappear {
+            if isHovered {
+                isHovered = false
+                NSCursor.pop()
             }
         }
         .onTapGesture {

@@ -612,5 +612,10 @@ extension L10n {
         "panel.review.diff.position_changed": "位置移動",
         "panel.review.diff.category_changed": "分組變更",
         "panel.review.diff.unchanged": "無變動",
+        "panel.editor.confirm_next_help_fmt": "標記目前標號為已完成並跳至下一條未完成 (%@)",
+        "stats.ready": "就緒",
+        "sidebar.pages.proofread_progress": "已校 %d/%d",
+        "sidebar.pages.proofread_empty": "0/0",
+        "sidebar.pages.proofread_done": "已完成",
     ]
 }

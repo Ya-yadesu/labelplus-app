@@ -8,33 +8,71 @@ struct StatsBarView: View {
     @ObservedObject var viewModel: WorkspaceViewModel
     @ObservedObject var hudState: WorkspaceHUDState
     @Environment(\.dsAppearance) private var ds
+    @State private var isShowingTransientStatus: Bool = true
 
     private var settingsStore: AppSettingsStore {
         viewModel.settingsStore
+    }
+
+    /// Errors, save failures, and path/companion conflicts must never auto-dismiss (C2).
+    private var isPersistentAlertMessage: Bool {
+        if viewModel.pendingAmbiguousCompanion != nil {
+            return true
+        }
+        let msg = viewModel.statusMessage
+        let persistentKeywords = ["错误", "錯誤", "失败", "失敗", "Error", "Failed", "请先确认", "請先確認", "冲突", "衝突", "未保存", "按 ⌘S"]
+        return persistentKeywords.contains { msg.localizedCaseInsensitiveContains($0) }
+    }
+
+    private var isErrorStatusMessage: Bool {
+        let msg = viewModel.statusMessage
+        let errorKeywords = ["错误", "錯誤", "失败", "失敗", "Error", "Failed"]
+        return errorKeywords.contains { msg.localizedCaseInsensitiveContains($0) }
+    }
+
+    private var restingStatusLabel: String {
+        if viewModel.snapshot.isDirty {
+            return settingsStore.t("stats.dirty")
+        }
+        if let fileURL = viewModel.currentFileURL {
+            return fileURL.lastPathComponent
+        }
+        return settingsStore.t("stats.ready")
+    }
+
+    private var displayedStatusText: String {
+        if isPersistentAlertMessage || isShowingTransientStatus {
+            return viewModel.statusMessage
+        }
+        return restingStatusLabel
+    }
+
+    private var statusForegroundColor: Color {
+        if isErrorStatusMessage {
+            return DS.Colors.destructive
+        }
+        if isPersistentAlertMessage {
+            return DS.Colors.warning
+        }
+        return DS.Colors.textSecondary
     }
 
     var body: some View {
         GeometryReader { geo in
             let width = geo.size.width
             HStack(spacing: DS.Spacing.sm) {
-                // Left: subtle status / unsaved indicator
-                if viewModel.snapshot.isDirty {
-                    Text(settingsStore.t("stats.dirty"))
-                        .font(DS.Typography.captionMedium)
-                        .foregroundStyle(DS.Colors.textSecondary)
-                        .lineLimit(1)
-                } else {
-                    Text(viewModel.statusMessage)
-                        .font(DS.Typography.caption)
-                        .foregroundStyle(DS.Colors.textSecondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
+                // Left: transient success message / persistent alert / resting file status (C2)
+                Text(displayedStatusText)
+                    .font(isPersistentAlertMessage || viewModel.snapshot.isDirty ? DS.Typography.captionMedium : DS.Typography.caption)
+                    .foregroundStyle(statusForegroundColor)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(viewModel.statusMessage)
 
                 Spacer(minLength: DS.Spacing.xs)
 
-                // Right: compact tabular readouts prioritized by available width
-                if width >= 430 {
+                // Right: single authoritative coordinate readout + backup, timer, char count (C2)
+                if width >= 390 {
                     metricItem(
                         icon: "scope",
                         text: coordinateText,
@@ -67,6 +105,15 @@ struct StatsBarView: View {
         }
         .frame(height: DS.Metrics.statusBarHeight)
         .background(ds.panelBackground)
+        .task(id: viewModel.statusMessage) {
+            isShowingTransientStatus = true
+            guard !isPersistentAlertMessage else { return }
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(ds.fastAnimation) {
+                isShowingTransientStatus = false
+            }
+        }
     }
 
     private func metricItem(icon: String, text: String, help: String) -> some View {

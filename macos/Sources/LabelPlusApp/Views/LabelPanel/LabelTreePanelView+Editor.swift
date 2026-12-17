@@ -87,18 +87,6 @@ extension LabelTreePanelView {
 
             Spacer(minLength: DS.Spacing.xs)
 
-            if let label = viewModel.currentLabel, !label.isDeleted {
-                Text(String(format: "%.3f, %.3f", label.x, label.y))
-                    .font(DS.Typography.captionDigits)
-                    .foregroundStyle(DS.Colors.textSecondary)
-                    .padding(.horizontal, DS.Metrics.badgeHorizontalInset)
-                    .padding(.vertical, DS.Metrics.badgeVerticalInset)
-                    .background(
-                        RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
-                            .fill(ds.controlSubtleFill)
-                    )
-            }
-
             ShortcutHelpInfoButton(
                 settingsStore: settingsStore,
                 isProofreadMode: viewModel.reviewMode.isInProofreadSession
@@ -231,7 +219,12 @@ extension LabelTreePanelView {
                                 .buttonStyle(.borderedProminent)
                                 .tint(DS.Colors.confirmed)
                                 .controlSize(.small)
-                                .help(settingsStore.t("panel.editor.confirm_next_help"))
+                                .help(
+                                    settingsStore.f(
+                                        "panel.editor.confirm_next_help_fmt",
+                                        settingsStore.binding(for: .labelNextCross).displayString
+                                    )
+                                )
 
                                 Button(isDone ? settingsStore.t("panel.editor.unmark_done") : settingsStore.t("panel.editor.mark_done")) {
                                     viewModel.toggleReviewCompletedOnSelectedLabel()

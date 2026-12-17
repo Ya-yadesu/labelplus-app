@@ -289,9 +289,30 @@ struct PageThumbnailSidebarView: View {
                         .truncationMode(.middle)
 
                     HStack(spacing: DS.Spacing.xs) {
-                        Text(settingsStore.f("panel.label_count", activeLabelCount))
-                            .font(DS.Typography.microDigits)
-                            .foregroundStyle(DS.Colors.textSecondary)
+                        if viewModel.reviewMode.isInProofreadSession {
+                            let pageStats = viewModel.reviewStats(for: page)
+                            if pageStats.total == 0 {
+                                Text(settingsStore.t("sidebar.pages.proofread_empty"))
+                                    .font(DS.Typography.microDigits)
+                                    .foregroundStyle(DS.Colors.textTertiary)
+                            } else if pageStats.completed == pageStats.total {
+                                HStack(spacing: 2.5) {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                    Text(settingsStore.t("sidebar.pages.proofread_done"))
+                                        .font(DS.Typography.microDigits)
+                                }
+                                .foregroundStyle(DS.Colors.confirmed)
+                            } else {
+                                Text(settingsStore.f("sidebar.pages.proofread_progress", pageStats.completed, pageStats.total))
+                                    .font(DS.Typography.microDigits)
+                                    .foregroundStyle(pageStats.completed > 0 ? DS.Colors.proofread : DS.Colors.textSecondary)
+                            }
+                        } else {
+                            Text(settingsStore.f("panel.label_count", activeLabelCount))
+                                .font(DS.Typography.microDigits)
+                                .foregroundStyle(DS.Colors.textSecondary)
+                        }
 
                         if diffChanges > 0 {
                             DSStatusIndicator(

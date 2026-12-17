@@ -612,5 +612,10 @@ extension L10n {
         "panel.review.diff.position_changed": "Moved",
         "panel.review.diff.category_changed": "Group Changed",
         "panel.review.diff.unchanged": "Unchanged",
+        "panel.editor.confirm_next_help_fmt": "Mark completed and jump to next unreviewed label (%@)",
+        "stats.ready": "Ready",
+        "sidebar.pages.proofread_progress": "%d/%d done",
+        "sidebar.pages.proofread_empty": "0/0",
+        "sidebar.pages.proofread_done": "Done",
     ]
 }
