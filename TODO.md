@@ -6,8 +6,9 @@
 
 ## 当前工作清单｜合并后专题
 
-> 原生 UI 精修与合并验收已全部完成并归档至下方 `macos-native-ui-v1`。
+> 原生 UI 精修（`macos-native-ui-v1`）与 5 轮架构解耦重构已全部合并至 `main` 并归档至下方。
 
+- [ ] **校对双轨状态机收敛与画布交互收窄（延后专项，合并排期）**：待彻底厘清「旧双文件校对（`.txt` + `.review.json`）」与「v2 `.proofread.json` 工程」的产品语义与任务流后，再开专项分支一并重构：① 将 `WorkspaceViewModel+Proofread.swift` 与 `WorkspaceViewModel+FileIO.swift` 中缠绕的两套校对状态收敛到统一的校对会话控制器/后端协议；② 按收敛后的校对动作边界，将 `CanvasAppKitViewport` Coordinator 对 `WorkspaceViewModel` 的直接依赖收窄为 `CanvasInteractionDelegate`（保留 FFI `DocumentSnapshot` 直读，不做无收益的全量 DTO 拷贝）。
 - [ ] **性能与体积**：Release 实测大图、长条图、多话工程、密集标号、长时间内存与文件增长；按采样结果决定优化对象。
 - [ ] **备份策略**：评估 `.bak` 格式、跨工程总占用、重复快照和保留周期。现有实现要求文件路径与脏状态，按源目录保留最近 20 份普通备份或校对备份组；先核实实际清理与孤立文件，再评估替代方案。工程当前状态不能替代历史恢复点。
 - [ ] **校对增强（按需）**：跨层分组与删页同步、更新译稿重新挂基、SDK 工程显示名、分组颜色持久化。先收集真实阻塞案例再排期。
@@ -15,6 +16,14 @@
 ---
 
 ## 已完成归档
+
+### 架构解耦与可测试性重构（`bd05771`）
+
+- [x] **状态广播隔离（`refactor/workspace-state-isolation`）**：抽出 `UpdateCheckState`、`ExportPreviewContextState`、`SettingsActions` 解除设置页对 `WorkspaceViewModel` 的直接依赖；将 `statusMessage` 迁入 `WorkspaceHUDState`；抽出 `CanvasViewportState`（`scale`、`viewportSize`、`centerRequest`）由画布与角落 HUD 直接观察；新增 `WorkspaceStateIsolationTests` 以 Combine 断言隔离边界。
+- [x] **系统弹窗依赖注入与数据安全回归（`refactor/workspace-dialog-injection`）**：抽象 `@MainActor protocol WorkspaceDialogPresenting`（以独立 `present*` 需求 + 协议扩展默认参数消除同名转发风险），将 `WorkspaceDialogService` 转为无状态结构体并注入 `WorkspaceViewModel`；全量替换 ViewModel 与 Sheet 中的弹窗调用点；新增可脚本化替身 `StubWorkspaceDialogs`（默认拦截未预期信息弹窗）及 `WorkspaceDialogWorkflowTests` 覆盖未保存确认与写盘失败等核心数据安全流程。
+- [x] **重量级向导 Sheet 业务下沉（`refactor/sheet-workflow-models`）**：为两个重型向导抽出临时 `@StateObject` 工作流模型——`MultiTranslationMergeSheetModel`（解耦 `MultiTranslationMergeService` 磁盘扫描并缓存 `diskImages`，`updatingSelection` 建下标映射实现 O(1) 定点更新，补齐刷新目录按钮）与 `EnterProofreadSheetModel`（消除 `canConfirm` 等视图求值期的 `FileManager.default.fileExists` 同步 I/O，清零残留原生 `NSSavePanel`）；同步补齐两个向导全部弹窗/错误文案的三语本地化（三语 583 键 100% 对齐），新增 `MultiTranslationMergeSheetModelTests` 与 `EnterProofreadSheetModelTests`。
+- [x] **应用入口拆分与 Rust 引擎测试外迁（`refactor/app-entry-and-engine-tests`）**：从 `LabelPlusApp.swift` 拆出 `AppDelegate.swift` 与 `Views/AppMenuCommands.swift`；将 `engine/src/lib.rs` 中近两千行集成测试迁移至 `engine/tests/proofread_v2.rs` 与 `engine/tests/session_and_format.rs`（单元测试归位至 `format.rs` / `proofread_meta.rs`）。
+- [x] **工作区历史存储解耦（`refactor/workspace-history-store`）**：从 `AppSettingsStore` 抽出独立 `WorkspaceHistoryStore` 管理最近文件与历史记录，隔离高频历史写入对全局设置观察者的广播，并补齐隔离单元测试。
 
 ### 原生 UI 精修与合并验收（`macos-native-ui-v1`）
 
