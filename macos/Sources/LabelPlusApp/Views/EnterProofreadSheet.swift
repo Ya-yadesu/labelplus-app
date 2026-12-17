@@ -1,174 +1,26 @@
-import AppKit
-import LabelPlusEngine
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// One-page entry dialog for Dual-File Proofread / Review Mode.
 ///
-/// The page always shows both sides of the pair: a read-only translation reference and the
-/// editable proofread file. When a document is already open the user tells us which role that
-/// document plays, so its slot is filled without browsing the disk again. When only the
-/// translation side is known, a copy button creates the _校对 sibling and starts the session.
+/// Pure presentation layer backed by an ephemeral `EnterProofreadSheetModel`.
 struct EnterProofreadSheet: View {
-    private enum CurrentFileRole: String, CaseIterable, Identifiable, Hashable {
-        case translation
-        case proofread
-
-        var id: String { rawValue }
-
-        func localizedTitle(for language: AppLanguage) -> String {
-            switch self {
-            case .translation: return L10n.t("enter_proofread.role.translation", language: language)
-            case .proofread: return L10n.t("enter_proofread.role.proofread", language: language)
-            }
-        }
-    }
-
-    private enum LowerSlotStage: Equatable {
-        case error(String)
-        case createProject
-        case readyV2Project
-        case readyLegacyPair
-        case guidance(String)
-    }
-
-    @ObservedObject var viewModel: WorkspaceViewModel
+    @ObservedObject private var settingsStore: AppSettingsStore
+    @StateObject private var model: EnterProofreadSheetModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dsAppearance) private var ds
 
-    private func t(_ key: String) -> String {
-        viewModel.settingsStore.t(key)
-    }
-
-    @State private var selectedReferenceURL: URL?
-    @State private var selectedProofreadURL: URL?
-    @State private var autoFilledReferenceFromHistory: Bool
-    @State private var currentFileRole: CurrentFileRole
-    @State private var inlineErrorMessage: String? = nil
-    @State private var selectedProofreadIsProject: Bool
-    @State private var customProofreadStem: String
-    @State private var useIndependentProjectName: Bool = false
-    @State private var customProjectStem: String
-
     @MainActor
     init(viewModel: WorkspaceViewModel) {
-        self.viewModel = viewModel
-
-        var role: CurrentFileRole = .translation
-        var refURL: URL? = nil
-        var proofURL: URL? = nil
-        var proofIsProject = false
-        var autoFilled = false
-
-        if let openURL = viewModel.currentFileURL {
-            if isProofreadProjectFile(path: openURL.path) {
-                role = .proofread
-                proofURL = openURL
-                proofIsProject = true
-            } else if let savedRef = ReviewProgressStore.peekSavedReferenceURL(for: openURL) {
-                role = .proofread
-                proofURL = openURL
-                refURL = savedRef
-                autoFilled = true
-            } else {
-                role = .translation
-                refURL = openURL
-            }
-        }
-
-        let suggestedStem: String
-        if let ref = refURL {
-            suggestedStem = ReviewProgressStore.suggestedProofreadCopyURL(for: ref)
-                .deletingPathExtension()
-                .lastPathComponent
-        } else {
-            suggestedStem = "未命名翻译_校对"
-        }
-
-        self._currentFileRole = State(initialValue: role)
-        self._selectedReferenceURL = State(initialValue: refURL)
-        self._selectedProofreadURL = State(initialValue: proofURL)
-        self._selectedProofreadIsProject = State(initialValue: proofIsProject)
-        self._autoFilledReferenceFromHistory = State(initialValue: autoFilled)
-        self._customProofreadStem = State(initialValue: suggestedStem)
-        self._customProjectStem = State(initialValue: suggestedStem)
+        self._settingsStore = ObservedObject(wrappedValue: viewModel.settingsStore)
+        self._model = StateObject(wrappedValue: EnterProofreadSheetModel(workspace: viewModel))
     }
 
-    // MARK: - Derived state
-
-    private var openDocumentURL: URL? {
-        viewModel.currentFileURL
-    }
-
-    private var untitledDocumentCanProvideCopy: Bool {
-        openDocumentURL == nil && viewModel.hasOpenDocumentForProofread
-    }
-
-    private var isSameFileSelected: Bool {
-        guard let ref = selectedReferenceURL, let proof = selectedProofreadURL else {
-            return false
-        }
-        return ref.standardizedFileURL == proof.standardizedFileURL
-    }
-
-    private var proofreadIsProject: Bool {
-        selectedProofreadIsProject
-    }
-
-    private var canConfirm: Bool {
-        guard let proof = selectedProofreadURL else { return false }
-        if proofreadIsProject {
-            return FileManager.default.fileExists(atPath: proof.path)
-        }
-        guard let ref = selectedReferenceURL else { return false }
-        return ref.standardizedFileURL != proof.standardizedFileURL
-            && FileManager.default.fileExists(atPath: ref.path)
-            && FileManager.default.fileExists(atPath: proof.path)
-    }
-
-    private var canCreateCopy: Bool {
-        selectedProofreadURL == nil && (selectedReferenceURL != nil || untitledDocumentCanProvideCopy)
-    }
-
-    private var referenceHelperText: String? {
-        if autoFilledReferenceFromHistory {
-            return t("enter_proofread.ref_auto_history")
-        }
-        if let ref = selectedReferenceURL,
-           ref.standardizedFileURL == openDocumentURL?.standardizedFileURL {
-            return t("enter_proofread.ref_auto_current")
-        }
-        return nil
-    }
-
-    private var canUpgradeLegacyPairToV2: Bool {
-        canConfirm
-            && !proofreadIsProject
-            && selectedReferenceURL != nil
-            && selectedProofreadURL?.pathExtension.lowercased() == "txt"
+    private func t(_ key: String) -> String {
+        settingsStore.t(key)
     }
 
     private var crossfadeAnimation: Animation? {
         ds.reduceMotion ? nil : .easeInOut(duration: 0.18)
-    }
-
-    private var lowerSlotStage: LowerSlotStage {
-        if isSameFileSelected {
-            return .error(t("enter_proofread.error_same_file"))
-        }
-        if let message = inlineErrorMessage, !message.isEmpty {
-            return .error(message)
-        }
-        if canCreateCopy {
-            return .createProject
-        }
-        if canConfirm {
-            return proofreadIsProject ? .readyV2Project : .readyLegacyPair
-        }
-        if selectedReferenceURL == nil && selectedProofreadURL != nil && !proofreadIsProject {
-            return .guidance(t("enter_proofread.need_ref_hint"))
-        }
-        return .guidance(t("enter_proofread.need_proofread_hint"))
     }
 
     // MARK: - Body
@@ -182,7 +34,7 @@ struct EnterProofreadSheet: View {
             VStack(alignment: .leading, spacing: DS.Spacing.md) {
                 // Grouped native macOS form card: Role + Reference + Proofread slots
                 VStack(spacing: 0) {
-                    if openDocumentURL != nil {
+                    if model.openDocumentURL != nil {
                         HStack(spacing: DS.Spacing.md) {
                             Text(t("enter_proofread.current_role_label"))
                                 .font(DS.Typography.callout)
@@ -190,27 +42,31 @@ struct EnterProofreadSheet: View {
 
                             Spacer()
 
-                            Picker("", selection: $currentFileRole) {
-                                ForEach(CurrentFileRole.allCases) { role in
-                                    Text(role.localizedTitle(for: viewModel.settingsStore.appLanguage)).tag(role)
+                            Picker(
+                                "",
+                                selection: Binding(
+                                    get: { model.currentFileRole },
+                                    set: { next in
+                                        withAnimation(crossfadeAnimation) {
+                                            model.setCurrentFileRole(next)
+                                        }
+                                    }
+                                )
+                            ) {
+                                ForEach(EnterProofreadSheetModel.CurrentFileRole.allCases) { role in
+                                    Text(role.localizedTitle(for: settingsStore.appLanguage)).tag(role)
                                 }
                             }
                             .labelsHidden()
                             .pickerStyle(.segmented)
                             .frame(width: 210)
-                            .onChange(of: currentFileRole) { _ in
-                                withAnimation(crossfadeAnimation) {
-                                    applyCurrentFileRole()
-                                    inlineErrorMessage = nil
-                                }
-                            }
                         }
                         .padding(.horizontal, DS.Spacing.md)
                         .padding(.vertical, DS.Spacing.sm + 2)
 
                         DSSeparator(.horizontal, weight: .subtle)
                             .padding(.leading, DS.Spacing.md)
-                    } else if untitledDocumentCanProvideCopy {
+                    } else if model.untitledDocumentCanProvideCopy {
                         HStack(spacing: DS.Spacing.sm) {
                             Image(systemName: "info.circle")
                                 .font(.system(size: 12))
@@ -233,23 +89,12 @@ struct EnterProofreadSheet: View {
                         badgeColor: DS.Colors.accent,
                         icon: "doc.text",
                         placeholder: t("enter_proofread.ref_placeholder"),
-                        selectedURL: selectedReferenceURL,
-                        helperText: referenceHelperText,
+                        selectedURL: model.selectedReferenceURL,
+                        helperText: model.referenceHelperText,
                         trailingSecondaryAction: nil
                     ) {
-                        if let url = pickTranslationOrProofreadFile(
-                            title: t("enter_proofread.ref_placeholder"),
-                            initialDirectory: selectedReferenceURL?.deletingLastPathComponent()
-                                ?? selectedProofreadURL?.deletingLastPathComponent()
-                                ?? openDocumentURL?.deletingLastPathComponent()
-                                ?? viewModel.imagesDirectoryURL
-                        ) {
-                            withAnimation(crossfadeAnimation) {
-                                selectedReferenceURL = url
-                                autoFilledReferenceFromHistory = false
-                                inlineErrorMessage = nil
-                                refreshDefaultCustomNames()
-                            }
+                        withAnimation(crossfadeAnimation) {
+                            model.pickReferenceFile()
                         }
                     }
 
@@ -262,39 +107,19 @@ struct EnterProofreadSheet: View {
                         badgeColor: DS.Colors.proofread,
                         icon: "doc.text.magnifyingglass",
                         placeholder: t("enter_proofread.proof_placeholder"),
-                        selectedURL: selectedProofreadURL,
-                        helperText: selectedProofreadIsProject ? t("enter_proofread.v2_detected") : nil,
+                        selectedURL: model.selectedProofreadURL,
+                        helperText: model.selectedProofreadIsProject ? t("enter_proofread.v2_detected") : nil,
                         trailingSecondaryAction: (
                             title: t("enter_proofread.import_project"),
                             action: {
-                                if let url = pickProofreadProjectFile() {
-                                    withAnimation(crossfadeAnimation) {
-                                        selectedProofreadURL = url
-                                        selectedProofreadIsProject = true
-                                        autoFilledReferenceFromHistory = false
-                                        inlineErrorMessage = nil
-                                    }
+                                withAnimation(crossfadeAnimation) {
+                                    model.importProofreadProject()
                                 }
                             }
                         )
                     ) {
-                        if let url = pickTranslationOrProofreadFile(
-                            title: t("enter_proofread.proof_placeholder"),
-                            initialDirectory: selectedProofreadURL?.deletingLastPathComponent()
-                                ?? selectedReferenceURL?.deletingLastPathComponent()
-                                ?? openDocumentURL?.deletingLastPathComponent()
-                                ?? viewModel.imagesDirectoryURL
-                        ) {
-                            withAnimation(crossfadeAnimation) {
-                                selectedProofreadURL = url
-                                selectedProofreadIsProject = isProofreadProjectFile(path: url.path)
-                                inlineErrorMessage = nil
-                                if selectedReferenceURL == nil,
-                                   let savedRef = ReviewProgressStore.peekSavedReferenceURL(for: url) {
-                                    selectedReferenceURL = savedRef
-                                    autoFilledReferenceFromHistory = true
-                                }
-                            }
+                        withAnimation(crossfadeAnimation) {
+                            model.pickProofreadFile()
                         }
                     }
                 }
@@ -309,7 +134,7 @@ struct EnterProofreadSheet: View {
 
                 // Stable-height lower slot: smoothly crossfades in-place with zero Sheet window jump
                 ZStack(alignment: .topLeading) {
-                    switch lowerSlotStage {
+                    switch model.lowerSlotStage {
                     case .createProject:
                         createProjectNamingCard
                             .transition(.opacity)
@@ -348,7 +173,7 @@ struct EnterProofreadSheet: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 168, alignment: .top)
                 .clipped()
-                .animation(crossfadeAnimation, value: lowerSlotStage)
+                .animation(crossfadeAnimation, value: model.lowerSlotStage)
             }
         } footer: {
             Button(t("common.cancel")) {
@@ -359,33 +184,39 @@ struct EnterProofreadSheet: View {
             Spacer()
 
             HStack(spacing: DS.Spacing.sm) {
-                if canUpgradeLegacyPairToV2 {
+                if model.canUpgradeLegacyPairToV2 {
                     Button(t("proofread.upgrade.short")) {
-                        upgradeLegacyPairToV2()
+                        if model.upgradeLegacyPairToV2() {
+                            dismiss()
+                        }
                     }
                     .buttonStyle(.bordered)
                     .transition(.opacity)
                 }
 
-                if canCreateCopy {
+                if model.canCreateCopy {
                     Button(t("enter_proofread.create_and_start")) {
-                        createProofreadCopy()
+                        if model.createProofreadCopy() {
+                            dismiss()
+                        }
                     }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .transition(.opacity)
                 } else {
                     Button(t("enter_proofread.start")) {
-                        confirmSelection()
+                        if model.confirmSelection() {
+                            dismiss()
+                        }
                     }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!canConfirm)
+                    .disabled(!model.canConfirm)
                     .transition(.opacity)
                 }
             }
-            .animation(crossfadeAnimation, value: canUpgradeLegacyPairToV2)
-            .animation(crossfadeAnimation, value: canCreateCopy)
+            .animation(crossfadeAnimation, value: model.canUpgradeLegacyPairToV2)
+            .animation(crossfadeAnimation, value: model.canCreateCopy)
         }
     }
 
@@ -396,9 +227,9 @@ struct EnterProofreadSheet: View {
                     .font(DS.Typography.captionMedium)
                     .foregroundStyle(DS.Colors.textSecondary)
                 Spacer()
-                if viewModel.settingsStore.useExportNameTemplate {
+                if settingsStore.useExportNameTemplate {
                     Button(t("enter_proofread.apply_template")) {
-                        applyExportTemplateToCustomName()
+                        model.applyExportTemplateToCustomName()
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
@@ -416,7 +247,7 @@ struct EnterProofreadSheet: View {
                         .font(DS.Typography.callout)
                         .foregroundStyle(DS.Colors.textSecondary)
                         .frame(width: 92, alignment: .trailing)
-                    TextField(t("enter_proofread.proof_lp_placeholder"), text: $customProofreadStem)
+                    TextField(t("enter_proofread.proof_lp_placeholder"), text: $model.customProofreadStem)
                         .textFieldStyle(.roundedBorder)
                     Text(".txt")
                         .font(DS.Typography.codeCaption)
@@ -426,10 +257,10 @@ struct EnterProofreadSheet: View {
                 Toggle(
                     t("enter_proofread.independent_project_toggle"),
                     isOn: Binding(
-                        get: { useIndependentProjectName },
+                        get: { model.useIndependentProjectName },
                         set: { next in
                             withAnimation(crossfadeAnimation) {
-                                useIndependentProjectName = next
+                                model.useIndependentProjectName = next
                             }
                         }
                     )
@@ -440,16 +271,16 @@ struct EnterProofreadSheet: View {
                 HStack(spacing: DS.Spacing.sm) {
                     Text(t("enter_proofread.project_label"))
                         .font(DS.Typography.callout)
-                        .foregroundStyle(useIndependentProjectName ? DS.Colors.textSecondary : DS.Colors.textTertiary)
+                        .foregroundStyle(model.useIndependentProjectName ? DS.Colors.textSecondary : DS.Colors.textTertiary)
                         .frame(width: 92, alignment: .trailing)
-                    TextField(t("enter_proofread.project_placeholder"), text: $customProjectStem)
+                    TextField(t("enter_proofread.project_placeholder"), text: $model.customProjectStem)
                         .textFieldStyle(.roundedBorder)
-                        .disabled(!useIndependentProjectName)
+                        .disabled(!model.useIndependentProjectName)
                     Text(".proofread.json")
                         .font(DS.Typography.codeCaption)
-                        .foregroundStyle(useIndependentProjectName ? DS.Colors.textSecondary : DS.Colors.textTertiary)
+                        .foregroundStyle(model.useIndependentProjectName ? DS.Colors.textSecondary : DS.Colors.textTertiary)
                 }
-                .opacity(useIndependentProjectName ? 1.0 : 0.42)
+                .opacity(model.useIndependentProjectName ? 1.0 : 0.42)
             }
             .padding(DS.Spacing.md)
         }
@@ -517,236 +348,6 @@ struct EnterProofreadSheet: View {
                     tint == DS.Colors.destructive ? DS.Colors.destructive.opacity(0.35) : ds.subtleSeparator,
                     lineWidth: 0.75
                 )
-        )
-    }
-
-    // MARK: - Actions
-
-    private func refreshDefaultCustomNames() {
-        let suggested: String
-        if let ref = selectedReferenceURL {
-            suggested = ReviewProgressStore.suggestedProofreadCopyURL(for: ref)
-                .deletingPathExtension()
-                .lastPathComponent
-        } else {
-            suggested = "未命名翻译_校对"
-        }
-        customProofreadStem = suggested
-        if customProjectStem.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            customProjectStem = suggested
-        }
-    }
-
-    private func applyExportTemplateToCustomName() {
-        let refDir = selectedReferenceURL?.deletingLastPathComponent() ?? viewModel.imagesDirectoryURL
-        let resolved = ExportTemplateFormatter.resolveBaseName(
-            useTemplate: true,
-            template: viewModel.settingsStore.exportNameTemplate,
-            currentFileURL: selectedReferenceURL ?? openDocumentURL,
-            imagesDirectoryURL: refDir
-        )
-        customProofreadStem = resolved
-    }
-
-    private func applyCurrentFileRole() {
-        guard let url = openDocumentURL else { return }
-        if selectedReferenceURL?.standardizedFileURL == url.standardizedFileURL {
-            selectedReferenceURL = nil
-        }
-        if selectedProofreadURL?.standardizedFileURL == url.standardizedFileURL {
-            selectedProofreadURL = nil
-            selectedProofreadIsProject = false
-        }
-
-        switch currentFileRole {
-        case .translation:
-            selectedReferenceURL = url
-            autoFilledReferenceFromHistory = false
-            refreshDefaultCustomNames()
-        case .proofread:
-            selectedProofreadURL = url
-            selectedProofreadIsProject = isProofreadProjectFile(path: url.path)
-            if selectedReferenceURL == nil,
-               let savedRef = ReviewProgressStore.peekSavedReferenceURL(for: url) {
-                selectedReferenceURL = savedRef
-                autoFilledReferenceFromHistory = true
-            }
-        }
-    }
-
-    private func upgradeLegacyPairToV2() {
-        guard let ref = selectedReferenceURL,
-              let proof = selectedProofreadURL,
-              !proofreadIsProject else { return }
-        inlineErrorMessage = nil
-        let defaultName = "\(proof.deletingPathExtension().lastPathComponent).proofread.json"
-        let panel = NSSavePanel()
-        panel.title = t("proofread.upgrade.panel_title")
-        panel.message = t("proofread.upgrade.panel_message")
-        panel.nameFieldStringValue = defaultName
-        panel.directoryURL = proof.deletingLastPathComponent()
-        panel.allowedContentTypes = [.json]
-        panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let rawURL = panel.url else { return }
-
-        let projectURL = rawURL.lastPathComponent.lowercased().hasSuffix(".proofread.json")
-            ? rawURL
-            : rawURL.deletingPathExtension().appendingPathExtension("proofread.json")
-        let overwrite = FileManager.default.fileExists(atPath: projectURL.path)
-        if viewModel.upgradeLegacyDualFileToV2ProofreadProject(
-            referenceURL: ref,
-            proofreadURL: proof,
-            projectURL: projectURL,
-            overwrite: overwrite
-        ) {
-            dismiss()
-        } else if let message = viewModel.lastErrorMessage, !message.isEmpty {
-            inlineErrorMessage = message
-        }
-    }
-
-    private func confirmSelection() {
-        guard let proof = selectedProofreadURL else { return }
-        inlineErrorMessage = nil
-
-        if proofreadIsProject {
-            if viewModel.openProofreadProject(url: proof) {
-                dismiss()
-            } else if let message = viewModel.lastErrorMessage, !message.isEmpty {
-                inlineErrorMessage = message
-            }
-            return
-        }
-
-        guard let ref = selectedReferenceURL else { return }
-        let projectURL = proof.deletingPathExtension().appendingPathExtension("proofread.json")
-        if FileManager.default.fileExists(atPath: projectURL.path) {
-            inlineErrorMessage = "发现同名校对工程「" + projectURL.lastPathComponent + "」，请直接打开工程。"
-            return
-        }
-
-        let entered: Bool
-        if proof.standardizedFileURL == openDocumentURL?.standardizedFileURL {
-            entered = viewModel.enterProofreadModeWithReference(referenceURL: ref)
-        } else {
-            entered = viewModel.enterProofreadModeWithPair(referenceURL: ref, proofreadURL: proof)
-        }
-
-        if entered {
-            dismiss()
-        } else if let message = viewModel.lastErrorMessage, !message.isEmpty {
-            inlineErrorMessage = message
-        }
-    }
-
-    private func createProofreadCopy() {
-        inlineErrorMessage = nil
-
-        let sanitizedProofStem = ExportTemplateFormatter
-            .sanitizeTemplate(customProofreadStem)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: ".txt", with: "", options: [.caseInsensitive, .anchored, .backwards])
-        let defaultDirectory: URL
-        let fallbackStem: String
-        if let ref = selectedReferenceURL {
-            let suggested = ReviewProgressStore.suggestedProofreadCopyURL(for: ref)
-            defaultDirectory = suggested.deletingLastPathComponent()
-            fallbackStem = suggested.deletingPathExtension().lastPathComponent
-        } else {
-            defaultDirectory = viewModel.imagesDirectoryURL
-                ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-            fallbackStem = "未命名翻译_校对"
-        }
-        let chosenStem = sanitizedProofStem.isEmpty ? fallbackStem : sanitizedProofStem
-
-        guard let destination = viewModel.dialogs.chooseSaveFile(
-            title: "创建校对工程（选择校对稿 .txt 位置）",
-            prompt: "创建校对工程",
-            defaultName: "\(chosenStem).txt",
-            initialDirectory: defaultDirectory,
-            allowedContentTypes: [.plainText],
-            message: "可自由指定校对稿文件名；工程 .proofread.json 将保存在同目录。已有文件不会被覆盖。"
-        ) else { return }
-
-        let projectURL: URL?
-        if useIndependentProjectName {
-            let rawProj = ExportTemplateFormatter
-                .sanitizeTemplate(customProjectStem)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let strippedProj: String
-            if rawProj.lowercased().hasSuffix(".proofread.json") {
-                strippedProj = String(rawProj.dropLast(".proofread.json".count))
-            } else if rawProj.lowercased().hasSuffix(".json") {
-                strippedProj = String(rawProj.dropLast(".json".count))
-            } else {
-                strippedProj = rawProj
-            }
-            if !strippedProj.isEmpty {
-                projectURL = destination
-                    .deletingLastPathComponent()
-                    .appendingPathComponent("\(strippedProj).proofread.json")
-            } else {
-                projectURL = nil
-            }
-        } else {
-            projectURL = nil
-        }
-
-        let lpText: String
-        if let ref = selectedReferenceURL {
-            guard ref.pathExtension.lowercased() != "json" else {
-                inlineErrorMessage = "校对工程以 LP 文本为基准，请先把 MEO 翻译导出为 .txt。"
-                return
-            }
-            if ref.standardizedFileURL == openDocumentURL?.standardizedFileURL {
-                lpText = viewModel.currentLpText()
-            } else {
-                do {
-                    lpText = try String(contentsOf: ref, encoding: .utf8)
-                } catch {
-                    inlineErrorMessage = error.localizedDescription
-                    return
-                }
-            }
-        } else if untitledDocumentCanProvideCopy {
-            lpText = viewModel.currentLpText()
-        } else {
-            return
-        }
-
-        if viewModel.createProofreadProject(
-            lpText: lpText,
-            proofreadURL: destination,
-            projectURL: projectURL,
-            referenceURL: selectedReferenceURL
-        ) {
-            dismiss()
-        } else if let message = viewModel.lastErrorMessage, !message.isEmpty {
-            inlineErrorMessage = message
-        }
-    }
-
-    private func pickProofreadProjectFile() -> URL? {
-        let dir = selectedProofreadURL?.deletingLastPathComponent()
-            ?? openDocumentURL?.deletingLastPathComponent()
-            ?? viewModel.imagesDirectoryURL
-        guard let url = viewModel.dialogs.chooseOpenFile(
-            title: "选择校对工程（.proofread.json）",
-            allowedContentTypes: [.json],
-            initialDirectory: dir
-        ) else { return nil }
-        guard isProofreadProjectFile(path: url.path) else {
-            inlineErrorMessage = "「" + url.lastPathComponent + "」不是 v2 校对工程（schema_version 2）。"
-            return nil
-        }
-        return url
-    }
-
-    private func pickTranslationOrProofreadFile(title: String, initialDirectory: URL?) -> URL? {
-        viewModel.dialogs.chooseOpenFile(
-            title: title,
-            allowedContentTypes: [.plainText, .json],
-            initialDirectory: initialDirectory
         )
     }
 
@@ -821,7 +422,7 @@ struct EnterProofreadSheet: View {
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                 }
-                Button(selectedURL == nil ? "选择…" : "更改…", action: onPick)
+                Button(selectedURL == nil ? t("enter_proofread.action.choose") : t("enter_proofread.action.change"), action: onPick)
                     .buttonStyle(.bordered)
                     .controlSize(.small)
             }
