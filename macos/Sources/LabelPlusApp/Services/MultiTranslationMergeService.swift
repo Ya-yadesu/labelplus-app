@@ -84,11 +84,79 @@ struct MultiTranslationMergePlan {
     let sources: [LoadedTranslationSource]
     var diskSlots: [ImageMergeSlot]
     var extraSlots: [ImageMergeSlot]
+    private let diskSlotIndexByImageName: [String: Int]
+    private let extraSlotIndexByImageName: [String: Int]
+
+    init(
+        imagesDirectory: URL,
+        sources: [LoadedTranslationSource],
+        diskSlots: [ImageMergeSlot],
+        extraSlots: [ImageMergeSlot],
+        diskSlotIndexByImageName: [String: Int]? = nil,
+        extraSlotIndexByImageName: [String: Int]? = nil
+    ) {
+        self.imagesDirectory = imagesDirectory
+        self.sources = sources
+        self.diskSlots = diskSlots
+        self.extraSlots = extraSlots
+        self.diskSlotIndexByImageName = diskSlotIndexByImageName
+            ?? Dictionary(
+                diskSlots.enumerated().map { ($0.element.imageName, $0.offset) },
+                uniquingKeysWith: { first, _ in first }
+            )
+        self.extraSlotIndexByImageName = extraSlotIndexByImageName
+            ?? Dictionary(
+                extraSlots.enumerated().map { ($0.element.imageName, $0.offset) },
+                uniquingKeysWith: { first, _ in first }
+            )
+    }
 
     var totalDiskImages: Int { diskSlots.count }
     var matchedDiskImages: Int { diskSlots.filter(\.isMatched).count }
     var unmatchedDiskImages: Int { diskSlots.filter { !$0.isMatched }.count }
     var conflictDiskImages: Int { diskSlots.filter(\.hasConflict).count }
+
+    /// Returns a new plan with only the target slot's `selectedCandidateID` updated in O(1),
+    /// reusing precomputed image-name-to-index maps without rescanning disk or traversing all slots.
+    func updatingSelection(
+        _ candidateID: TranslationCandidateID?,
+        for imageName: String
+    ) -> MultiTranslationMergePlan {
+        var updatedDisk = diskSlots
+        var updatedExtra = extraSlots
+        var changed = false
+
+        if let idx = diskSlotIndexByImageName[imageName], idx < updatedDisk.count {
+            let slot = updatedDisk[idx]
+            updatedDisk[idx] = ImageMergeSlot(
+                imageName: slot.imageName,
+                isOnDisk: slot.isOnDisk,
+                candidates: slot.candidates,
+                selectedCandidateID: candidateID
+            )
+            changed = true
+        }
+        if let idx = extraSlotIndexByImageName[imageName], idx < updatedExtra.count {
+            let slot = updatedExtra[idx]
+            updatedExtra[idx] = ImageMergeSlot(
+                imageName: slot.imageName,
+                isOnDisk: slot.isOnDisk,
+                candidates: slot.candidates,
+                selectedCandidateID: candidateID
+            )
+            changed = true
+        }
+        guard changed else { return self }
+
+        return MultiTranslationMergePlan(
+            imagesDirectory: imagesDirectory,
+            sources: sources,
+            diskSlots: updatedDisk,
+            extraSlots: updatedExtra,
+            diskSlotIndexByImageName: diskSlotIndexByImageName,
+            extraSlotIndexByImageName: extraSlotIndexByImageName
+        )
+    }
 }
 
 enum MultiTranslationMergeError: LocalizedError {
@@ -142,6 +210,22 @@ enum MultiTranslationMergeService {
         existingSelections: [String: TranslationCandidateID?] = [:]
     ) -> MultiTranslationMergePlan {
         let diskImages = ProjectImageScanner.scanImageFilenames(in: imagesDirectory)
+        return buildPlan(
+            imagesDirectory: imagesDirectory,
+            diskImages: diskImages,
+            sources: sources,
+            existingSelections: existingSelections
+        )
+    }
+
+    /// Pure alignment plan builder using a pre-scanned list of disk image names,
+    /// allowing callers to reuse cached directory listings across source edits and UI updates.
+    static func buildPlan(
+        imagesDirectory: URL,
+        diskImages: [String],
+        sources: [LoadedTranslationSource],
+        existingSelections: [String: TranslationCandidateID?] = [:]
+    ) -> MultiTranslationMergePlan {
         let diskRelKeys = Set(diskImages.map { normalizedRelativePathKey(for: $0) })
         let diskBaseKeys = Set(diskImages.map { normalizedMatchKey(for: $0) })
 
