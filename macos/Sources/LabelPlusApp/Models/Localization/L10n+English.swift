@@ -517,7 +517,7 @@ extension L10n {
         "merge.extra.header": "Pages present in translation files but missing from folder (%d)",
         "merge.extra.keep_toggle": "Keep these pages when merging",
         "merge.keep_unmatched_toggle": "Keep unmatched disk images as blank pages",
-        "merge.action.edit": "Merge & Edit",
+        "merge.action.edit": "Merge & Edit…",
         "merge.action.proofread": "Merge & Create Proofread Project…",
         "merge.slot.unmatched": "Unmatched",
         "merge.slot.label_count": "%d labels",

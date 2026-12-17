@@ -517,7 +517,7 @@ extension L10n {
         "merge.extra.header": "翻譯檔案中存在、但目前目錄未找到對應圖片的頁面（%d 頁）",
         "merge.extra.keep_toggle": "合併時保留這些頁面",
         "merge.keep_unmatched_toggle": "在合併結果中保留未比對到翻譯的圖片頁（空白頁）",
-        "merge.action.edit": "合併並進入編輯",
+        "merge.action.edit": "合併並進入編輯…",
         "merge.action.proofread": "合併並建立校對工程…",
         "merge.slot.unmatched": "未比對到翻譯",
         "merge.slot.label_count": "%d 條標號",

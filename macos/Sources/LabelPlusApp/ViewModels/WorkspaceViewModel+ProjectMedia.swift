@@ -377,17 +377,26 @@ extension WorkspaceViewModel {
 
     func applyMergedTranslationSession(
         _ merged: DocumentSession,
+        fileURL: URL? = nil,
         imagesDirectory: URL,
         sourceCount: Int,
         matchedCount: Int
     ) {
-        replaceSession(merged, fileURL: nil)
+        persistCurrentFileProgress()
+        replaceSession(merged, fileURL: fileURL)
         imagesDirectoryURL = imagesDirectory
-        recoveredSuggestedBaseName = "\(imagesDirectory.lastPathComponent)_合并"
+        recoveredSuggestedBaseName = fileURL == nil ? "\(imagesDirectory.lastPathComponent)_合并" : nil
         hudState.elapsedSeconds = 0
         hudState.lastBackupDate = nil
+        if let fileURL {
+            settingsStore.recordRecentFile(url: fileURL, pageIndex: 0, labelIndex: -1)
+        }
         applyPageSwitchScaleStrategy()
-        statusMessage = "已合并 \(sourceCount) 份翻译文件（匹配 \(matchedCount) 张图片，共 \(snapshot.pages.count) 页；未保存，按 ⌘S 保存）"
+        if let fileURL {
+            statusMessage = "已合并 \(sourceCount) 份翻译文件并保存至「\(fileURL.lastPathComponent)」（匹配 \(matchedCount) 张图片，共 \(snapshot.pages.count) 页）"
+        } else {
+            statusMessage = "已合并 \(sourceCount) 份翻译文件（匹配 \(matchedCount) 张图片，共 \(snapshot.pages.count) 页；未保存，按 ⌘S 保存）"
+        }
     }
 
     func handleDroppedFileURLs(_ urls: [URL]) {

@@ -89,11 +89,18 @@ enum WorkspaceDialogService {
 
     static func chooseNewTranslationDestination(
         initialFormat: DefaultSaveFormat,
-        initialDirectory: URL?
+        initialDirectory: URL?,
+        title: String = "新建翻译文件",
+        prompt: String = "下一步",
+        suggestedStem: String? = nil,
+        message: String? = nil
     ) -> (rawURL: URL, finalURL: URL, format: DefaultSaveFormat)? {
         let panel = NSSavePanel()
-        panel.title = "新建翻译文件"
-        panel.prompt = "下一步"
+        panel.title = title
+        panel.prompt = prompt
+        if let message {
+            panel.message = message
+        }
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
 
@@ -102,7 +109,10 @@ enum WorkspaceDialogService {
         }
 
         let defaultExt = initialFormat == .lpText ? "txt" : "json"
-        let folderStem = initialDirectory?.lastPathComponent ?? "未命名翻译"
+        let rawStem = suggestedStem?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let folderStem = (rawStem?.isEmpty == false ? rawStem : nil)
+            ?? initialDirectory?.lastPathComponent
+            ?? "未命名翻译"
         panel.nameFieldStringValue = "\(folderStem).\(defaultExt)"
         panel.allowedContentTypes = [initialFormat == .lpText ? .plainText : .json]
         panel.allowsOtherFileTypes = false
