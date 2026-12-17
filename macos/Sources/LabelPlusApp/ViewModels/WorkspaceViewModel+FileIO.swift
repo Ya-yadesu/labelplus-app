@@ -16,7 +16,7 @@ extension WorkspaceViewModel {
         let defaultExt = settingsStore.defaultSaveFormat == .lpText ? "txt" : "json"
         let fileName = currentFileURL?.lastPathComponent ?? "未命名翻译.\(defaultExt)"
 
-        switch WorkspaceDialogService.confirmUnsavedChanges(
+        switch dialogs.confirmUnsavedChanges(
             actionDescription: actionDescription,
             documentName: fileName
         ) {
@@ -48,7 +48,7 @@ extension WorkspaceViewModel {
 
     func openDocumentPanel() {
         guard confirmDiscardUnsavedChanges(actionDescription: "打开其他翻译文件") else { return }
-        let urls = WorkspaceDialogService.chooseOpenFiles(
+        let urls = dialogs.chooseOpenFiles(
             title: "打开翻译文件（支持多选合并多个 .txt / .json）",
             allowedContentTypes: [.plainText, .json],
             initialDirectory: currentFileURL?.deletingLastPathComponent() ?? imagesDirectoryURL,
@@ -67,13 +67,13 @@ extension WorkspaceViewModel {
 
     func openMultipleTranslationFilesPanel() {
         guard confirmDiscardUnsavedChanges(actionDescription: "打开并合并多个翻译文件") else { return }
-        let initialDir = WorkspaceDialogService.chooseDirectory(
+        let initialDir = dialogs.chooseDirectory(
             title: "选择项目图片目录（第一步）",
             prompt: "选择图片目录",
             initialDirectory: imagesDirectoryURL ?? currentFileURL?.deletingLastPathComponent()
         )
         guard let initialDir else { return }
-        let files = WorkspaceDialogService.chooseOpenFiles(
+        let files = dialogs.chooseOpenFiles(
             title: "选择多个翻译文件（第二步，可多选 .txt / .json）",
             prompt: "加载翻译文件",
             allowedContentTypes: [.plainText, .json],
@@ -112,7 +112,7 @@ extension WorkspaceViewModel {
                !isV2Project,
                url.pathExtension.lowercased() == "txt",
                let companionProject = Self.detectCompanionProofreadProject(forTextURL: url) {
-                if WorkspaceDialogService.confirmBinary(
+                if dialogs.confirmBinary(
                     title: settingsStore.t("proofread.detect.title"),
                     message: settingsStore.f(
                         "proofread.detect.message",
@@ -148,7 +148,7 @@ extension WorkspaceViewModel {
                     let pairHint = newerPair.lpURL != nil
                         ? "检测到成对的较新校对备份（工程 JSON + 配套 LP，时间：\(newerPair.timestampName)），内容与当前工程存在差异。"
                         : "检测到较新的校对工程备份（\(newerPair.jsonURL.lastPathComponent)，缺少配套 LP 备份，恢复后将自动从 JSON 重建压平 LP）。"
-                    if WorkspaceDialogService.confirmBinary(
+                    if dialogs.confirmBinary(
                         title: "检测到更新的校对工程备份",
                         message: "\(pairHint)是否按对恢复？（恢复后工程标记为未保存，按 ⌘S 将同时写回工程与校对稿）",
                         primaryTitle: "从备份恢复",
@@ -169,7 +169,7 @@ extension WorkspaceViewModel {
                           for: url,
                           currentSnapshot: loaded.snapshot()
                       ) {
-                if WorkspaceDialogService.confirmBinary(
+                if dialogs.confirmBinary(
                     title: "检测到更新的自动备份",
                     message: "备份文件「\(newerBackup.lastPathComponent)」比当前翻译文件更新且内容存在差异，是否加载该备份内容？（加载后文档标记为未保存，按 ⌘S 将按原文件格式保存覆盖）",
                     primaryTitle: "从备份恢复",
@@ -325,7 +325,7 @@ extension WorkspaceViewModel {
                 let pairHint = newerPair.lpURL != nil
                     ? "检测到成对的较新校对备份（\(newerPair.timestampName)），是否按对恢复？"
                     : "检测到较新的校对工程 JSON 备份（\(newerPair.timestampName)，将自动重建压平 LP），是否恢复？"
-                if WorkspaceDialogService.confirmBinary(
+                if dialogs.confirmBinary(
                     title: "检测到更新的校对工程备份",
                     message: pairHint,
                     primaryTitle: "从备份恢复",
@@ -515,14 +515,14 @@ extension WorkspaceViewModel {
             return
         }
         let defaultProjectName = "\(proofURL.deletingPathExtension().lastPathComponent).proofread.json"
-        let panel = NSSavePanel()
-        panel.title = settingsStore.t("proofread.upgrade.panel_title")
-        panel.message = settingsStore.t("proofread.upgrade.panel_message")
-        panel.nameFieldStringValue = defaultProjectName
-        panel.directoryURL = proofURL.deletingLastPathComponent()
-        panel.allowedContentTypes = [.json]
-        panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let rawURL = panel.url else { return }
+        guard let rawURL = dialogs.chooseSaveFile(
+            title: settingsStore.t("proofread.upgrade.panel_title"),
+            defaultName: defaultProjectName,
+            initialDirectory: proofURL.deletingLastPathComponent(),
+            allowedContentTypes: [.json],
+            message: settingsStore.t("proofread.upgrade.panel_message"),
+            canCreateDirectories: true
+        ) else { return }
 
         let projectURL: URL
         if rawURL.lastPathComponent.lowercased().hasSuffix(".proofread.json") {
@@ -718,7 +718,7 @@ extension WorkspaceViewModel {
         } else {
             defaultName = currentLP.lastPathComponent
         }
-        guard let picked = WorkspaceDialogService.chooseSaveFile(
+        guard let picked = dialogs.chooseSaveFile(
             title: "设置校对工程配套输出文件名（.txt）",
             prompt: "设为配套校对稿",
             defaultName: defaultName,
@@ -773,7 +773,7 @@ extension WorkspaceViewModel {
                 initialDir = url.deletingLastPathComponent()
             }
         }
-        guard let bakURL = WorkspaceDialogService.chooseOpenFile(
+        guard let bakURL = dialogs.chooseOpenFile(
             title: "选择要恢复的备份文件（.bak）",
             initialDirectory: initialDir
         ) else { return }
@@ -917,7 +917,7 @@ extension WorkspaceViewModel {
                 baseName = resolved
             }
         }
-        if let url = WorkspaceDialogService.chooseSaveFile(
+        if let url = dialogs.chooseSaveFile(
             title: useExportTemplate ? "导出为 \(formatName(format))" : "保存为 \(formatName(format))",
             defaultName: "\(baseName).\(ext)",
             initialDirectory: currentFileURL?.deletingLastPathComponent() ?? imagesDirectoryURL,
@@ -1014,7 +1014,7 @@ extension WorkspaceViewModel {
         }
         let pageStem = (page.name as NSString).deletingPathExtension
         let safeStem = pageStem.isEmpty ? page.name : pageStem
-        if let url = WorkspaceDialogService.chooseSaveFile(
+        if let url = dialogs.chooseSaveFile(
             title: "导出当前页（\(page.name)）为 LP 文件",
             defaultName: "\(safeStem).txt",
             initialDirectory: imagesDirectoryURL ?? currentFileURL?.deletingLastPathComponent()

@@ -2,23 +2,199 @@ import AppKit
 import Foundation
 import UniformTypeIdentifiers
 
-/// Centralized AppKit modal dialog & file panel adapter so ViewModels and Views
-/// do not construct raw `NSAlert` / `NSOpenPanel` / `NSSavePanel` instances inline.
+enum UnsavedChangesDecision: Equatable {
+    case save
+    case discard
+    case cancel
+}
+
+enum UpdatePromptDecision: Equatable {
+    case download
+    case remindLater
+    case close
+}
+
+enum DialogAlertStyle: Equatable {
+    case warning
+    case informational
+    case critical
+
+    fileprivate var nsAlertStyle: NSAlert.Style {
+        switch self {
+        case .warning: return .warning
+        case .informational: return .informational
+        case .critical: return .critical
+        }
+    }
+}
+
+/// Protocol abstracting synchronous modal dialogs and file panels so workspace workflows
+/// can be deterministically unit-tested with scriptable stubs without launching AppKit panels.
 @MainActor
-enum WorkspaceDialogService {
-    enum UnsavedChangesDecision {
-        case save
-        case discard
-        case cancel
+protocol WorkspaceDialogPresenting {
+    func confirmUnsavedChanges(
+        actionDescription: String,
+        documentName: String
+    ) -> UnsavedChangesDecision
+
+    func presentBinaryConfirmation(
+        title: String,
+        message: String,
+        primaryTitle: String,
+        secondaryTitle: String,
+        style: DialogAlertStyle
+    ) -> Bool
+
+    func showInfoAlert(title: String, message: String)
+
+    func presentUpdateAvailable(
+        latestVersion: String,
+        currentVersion: String
+    ) -> UpdatePromptDecision
+
+    func presentNewTranslationDestination(
+        initialFormat: DefaultSaveFormat,
+        initialDirectory: URL?,
+        title: String,
+        prompt: String,
+        suggestedStem: String?,
+        message: String?
+    ) -> (rawURL: URL, finalURL: URL, format: DefaultSaveFormat)?
+
+    func presentOpenFile(
+        title: String?,
+        allowedContentTypes: [UTType]?,
+        initialDirectory: URL?
+    ) -> URL?
+
+    func presentOpenFiles(
+        title: String?,
+        prompt: String?,
+        allowedContentTypes: [UTType]?,
+        initialDirectory: URL?,
+        allowsMultipleSelection: Bool
+    ) -> [URL]
+
+    func presentDirectoryPicker(
+        title: String,
+        prompt: String,
+        initialDirectory: URL?
+    ) -> URL?
+
+    func chooseExternalImages(initialDirectory: URL?) -> [URL]
+
+    func presentSaveFile(
+        title: String,
+        prompt: String?,
+        defaultName: String,
+        initialDirectory: URL?,
+        allowedContentTypes: [UTType]?,
+        message: String?,
+        canCreateDirectories: Bool
+    ) -> URL?
+}
+
+@MainActor
+extension WorkspaceDialogPresenting {
+    func confirmBinary(
+        title: String,
+        message: String,
+        primaryTitle: String,
+        secondaryTitle: String,
+        style: DialogAlertStyle = .informational
+    ) -> Bool {
+        presentBinaryConfirmation(
+            title: title,
+            message: message,
+            primaryTitle: primaryTitle,
+            secondaryTitle: secondaryTitle,
+            style: style
+        )
     }
 
-    enum UpdatePromptDecision {
-        case download
-        case remindLater
-        case close
+    func chooseNewTranslationDestination(
+        initialFormat: DefaultSaveFormat,
+        initialDirectory: URL?,
+        title: String = "新建翻译文件",
+        prompt: String = "下一步",
+        suggestedStem: String? = nil,
+        message: String? = nil
+    ) -> (rawURL: URL, finalURL: URL, format: DefaultSaveFormat)? {
+        presentNewTranslationDestination(
+            initialFormat: initialFormat,
+            initialDirectory: initialDirectory,
+            title: title,
+            prompt: prompt,
+            suggestedStem: suggestedStem,
+            message: message
+        )
     }
 
-    static func confirmUnsavedChanges(
+    func chooseOpenFile(
+        title: String? = nil,
+        allowedContentTypes: [UTType]? = nil,
+        initialDirectory: URL? = nil
+    ) -> URL? {
+        presentOpenFile(
+            title: title,
+            allowedContentTypes: allowedContentTypes,
+            initialDirectory: initialDirectory
+        )
+    }
+
+    func chooseOpenFiles(
+        title: String? = nil,
+        prompt: String? = nil,
+        allowedContentTypes: [UTType]? = nil,
+        initialDirectory: URL? = nil,
+        allowsMultipleSelection: Bool = true
+    ) -> [URL] {
+        presentOpenFiles(
+            title: title,
+            prompt: prompt,
+            allowedContentTypes: allowedContentTypes,
+            initialDirectory: initialDirectory,
+            allowsMultipleSelection: allowsMultipleSelection
+        )
+    }
+
+    func chooseDirectory(
+        title: String,
+        prompt: String = "选择目录",
+        initialDirectory: URL? = nil
+    ) -> URL? {
+        presentDirectoryPicker(
+            title: title,
+            prompt: prompt,
+            initialDirectory: initialDirectory
+        )
+    }
+
+    func chooseSaveFile(
+        title: String,
+        prompt: String? = nil,
+        defaultName: String,
+        initialDirectory: URL?,
+        allowedContentTypes: [UTType]? = nil,
+        message: String? = nil,
+        canCreateDirectories: Bool = false
+    ) -> URL? {
+        presentSaveFile(
+            title: title,
+            prompt: prompt,
+            defaultName: defaultName,
+            initialDirectory: initialDirectory,
+            allowedContentTypes: allowedContentTypes,
+            message: message,
+            canCreateDirectories: canCreateDirectories
+        )
+    }
+}
+
+/// Default AppKit modal dialog & file panel implementation of `WorkspaceDialogPresenting`.
+@MainActor
+struct WorkspaceDialogService: WorkspaceDialogPresenting {
+    func confirmUnsavedChanges(
         actionDescription: String,
         documentName: String
     ) -> UnsavedChangesDecision {
@@ -40,15 +216,15 @@ enum WorkspaceDialogService {
         }
     }
 
-    static func confirmBinary(
+    func presentBinaryConfirmation(
         title: String,
         message: String,
         primaryTitle: String,
         secondaryTitle: String,
-        style: NSAlert.Style = .informational
+        style: DialogAlertStyle
     ) -> Bool {
         let alert = NSAlert()
-        alert.alertStyle = style
+        alert.alertStyle = style.nsAlertStyle
         alert.messageText = title
         alert.informativeText = message
         alert.addButton(withTitle: primaryTitle)
@@ -56,7 +232,7 @@ enum WorkspaceDialogService {
         return alert.runModal() == .alertFirstButtonReturn
     }
 
-    static func showInfoAlert(title: String, message: String) {
+    func showInfoAlert(title: String, message: String) {
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = title
@@ -65,7 +241,7 @@ enum WorkspaceDialogService {
         alert.runModal()
     }
 
-    static func presentUpdateAvailable(
+    func presentUpdateAvailable(
         latestVersion: String,
         currentVersion: String
     ) -> UpdatePromptDecision {
@@ -87,13 +263,13 @@ enum WorkspaceDialogService {
         }
     }
 
-    static func chooseNewTranslationDestination(
+    func presentNewTranslationDestination(
         initialFormat: DefaultSaveFormat,
         initialDirectory: URL?,
-        title: String = "新建翻译文件",
-        prompt: String = "下一步",
-        suggestedStem: String? = nil,
-        message: String? = nil
+        title: String,
+        prompt: String,
+        suggestedStem: String?,
+        message: String?
     ) -> (rawURL: URL, finalURL: URL, format: DefaultSaveFormat)? {
         let panel = NSSavePanel()
         panel.title = title
@@ -135,25 +311,26 @@ enum WorkspaceDialogService {
         return (rawURL, finalURL, chosenFormat)
     }
 
-    static func chooseOpenFile(
-        title: String? = nil,
-        allowedContentTypes: [UTType]? = nil,
-        initialDirectory: URL? = nil
+    func presentOpenFile(
+        title: String?,
+        allowedContentTypes: [UTType]?,
+        initialDirectory: URL?
     ) -> URL? {
-        chooseOpenFiles(
+        presentOpenFiles(
             title: title,
+            prompt: nil,
             allowedContentTypes: allowedContentTypes,
             initialDirectory: initialDirectory,
             allowsMultipleSelection: false
         ).first
     }
 
-    static func chooseOpenFiles(
-        title: String? = nil,
-        prompt: String? = nil,
-        allowedContentTypes: [UTType]? = nil,
-        initialDirectory: URL? = nil,
-        allowsMultipleSelection: Bool = true
+    func presentOpenFiles(
+        title: String?,
+        prompt: String?,
+        allowedContentTypes: [UTType]?,
+        initialDirectory: URL?,
+        allowsMultipleSelection: Bool
     ) -> [URL] {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
@@ -174,10 +351,10 @@ enum WorkspaceDialogService {
         return panel.runModal() == .OK ? panel.urls : []
     }
 
-    static func chooseDirectory(
+    func presentDirectoryPicker(
         title: String,
-        prompt: String = "选择目录",
-        initialDirectory: URL? = nil
+        prompt: String,
+        initialDirectory: URL?
     ) -> URL? {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
@@ -191,7 +368,7 @@ enum WorkspaceDialogService {
         return panel.runModal() == .OK ? panel.url : nil
     }
 
-    static func chooseExternalImages(initialDirectory: URL?) -> [URL] {
+    func chooseExternalImages(initialDirectory: URL?) -> [URL] {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -204,13 +381,14 @@ enum WorkspaceDialogService {
         return panel.runModal() == .OK ? panel.urls : []
     }
 
-    static func chooseSaveFile(
+    func presentSaveFile(
         title: String,
-        prompt: String? = nil,
+        prompt: String?,
         defaultName: String,
         initialDirectory: URL?,
-        allowedContentTypes: [UTType]? = nil,
-        message: String? = nil
+        allowedContentTypes: [UTType]?,
+        message: String?,
+        canCreateDirectories: Bool
     ) -> URL? {
         let panel = NSSavePanel()
         panel.title = title
@@ -226,6 +404,9 @@ enum WorkspaceDialogService {
         }
         if let message {
             panel.message = message
+        }
+        if canCreateDirectories {
+            panel.canCreateDirectories = true
         }
         return panel.runModal() == .OK ? panel.url : nil
     }

@@ -659,7 +659,7 @@ struct EnterProofreadSheet: View {
         }
         let chosenStem = sanitizedProofStem.isEmpty ? fallbackStem : sanitizedProofStem
 
-        guard let destination = WorkspaceDialogService.chooseSaveFile(
+        guard let destination = viewModel.dialogs.chooseSaveFile(
             title: "创建校对工程（选择校对稿 .txt 位置）",
             prompt: "创建校对工程",
             defaultName: "\(chosenStem).txt",
@@ -730,7 +730,7 @@ struct EnterProofreadSheet: View {
         let dir = selectedProofreadURL?.deletingLastPathComponent()
             ?? openDocumentURL?.deletingLastPathComponent()
             ?? viewModel.imagesDirectoryURL
-        guard let url = WorkspaceDialogService.chooseOpenFile(
+        guard let url = viewModel.dialogs.chooseOpenFile(
             title: "选择校对工程（.proofread.json）",
             allowedContentTypes: [.json],
             initialDirectory: dir
@@ -743,7 +743,7 @@ struct EnterProofreadSheet: View {
     }
 
     private func pickTranslationOrProofreadFile(title: String, initialDirectory: URL?) -> URL? {
-        WorkspaceDialogService.chooseOpenFile(
+        viewModel.dialogs.chooseOpenFile(
             title: title,
             allowedContentTypes: [.plainText, .json],
             initialDirectory: initialDirectory

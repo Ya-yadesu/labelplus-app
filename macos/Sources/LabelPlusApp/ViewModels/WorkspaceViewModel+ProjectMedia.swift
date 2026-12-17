@@ -19,7 +19,7 @@ extension WorkspaceViewModel {
         guard confirmDiscardUnsavedChanges(actionDescription: "新建翻译") else { return }
 
         let targetDir = initialDirectory ?? currentFileURL?.deletingLastPathComponent() ?? imagesDirectoryURL
-        guard let picked = WorkspaceDialogService.chooseNewTranslationDestination(
+        guard let picked = dialogs.chooseNewTranslationDestination(
             initialFormat: settingsStore.defaultSaveFormat,
             initialDirectory: targetDir
         ) else { return }
@@ -38,7 +38,7 @@ extension WorkspaceViewModel {
         // Secondary overwrite confirmation if extension normalization changed rawURL to an existing file
         if finalURL.standardizedFileURL != rawURL.standardizedFileURL,
            FileManager.default.fileExists(atPath: finalURL.path) {
-            guard WorkspaceDialogService.confirmBinary(
+            guard dialogs.confirmBinary(
                 title: "文件「\(finalURL.lastPathComponent)」已存在",
                 message: "新建翻译将在选择图片并确认后覆盖该已有文件，是否继续？",
                 primaryTitle: "继续",
@@ -207,7 +207,7 @@ extension WorkspaceViewModel {
     func addExternalPicturesPanel() {
         guard !isProofreadSession else { return }
         let dir = imagesDirectoryURL ?? currentFileURL?.deletingLastPathComponent()
-        let urls = WorkspaceDialogService.chooseExternalImages(initialDirectory: dir)
+        let urls = dialogs.chooseExternalImages(initialDirectory: dir)
         guard !urls.isEmpty else { return }
         importExternalImageURLs(urls)
     }

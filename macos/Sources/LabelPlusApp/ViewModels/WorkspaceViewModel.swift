@@ -83,6 +83,7 @@ struct AmbiguousProofreadCompanion: Equatable {
 @MainActor
 final class WorkspaceViewModel: ObservableObject {
     let settingsStore: AppSettingsStore
+    let dialogs: any WorkspaceDialogPresenting
 
     @Published private(set) var snapshot: ProjectSnapshot
     @Published var selectedPageIndex: Int? {
@@ -310,9 +311,13 @@ final class WorkspaceViewModel: ObservableObject {
     var lastCheckedImagesDirForMissingCount: URL?
     var recoveredSuggestedBaseName: String?
 
-    init(settingsStore: AppSettingsStore? = nil) {
+    init(
+        settingsStore: AppSettingsStore? = nil,
+        dialogs: (any WorkspaceDialogPresenting)? = nil
+    ) {
         let store = settingsStore ?? AppSettingsStore()
         self.settingsStore = store
+        self.dialogs = dialogs ?? WorkspaceDialogService()
         self.viewMode = store.labelModeDefaultViewMode
 
         let initialSession = Self.createBlankSession(using: store)
