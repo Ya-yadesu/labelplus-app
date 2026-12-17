@@ -12,10 +12,12 @@ final class WorkspaceLayoutState: ObservableObject {
     private static let translationRightRatioKey = "LabelPlus.layout.translationRightRatio"
     private static let proofreadRightRatioKey = "LabelPlus.layout.proofreadRightRatio"
     private static let editorHeightRatioKey = "LabelPlus.layout.editorHeightRatio"
+    private static let proofreadReferenceHeightRatioKey = "LabelPlus.layout.proofreadReferenceHeightRatio"
 
     static let defaultTranslationRightRatio: Double = 0.34
     static let defaultProofreadRightRatio: Double = 0.44
     static let defaultEditorHeightRatio: Double = 0.34
+    static let defaultProofreadReferenceHeightRatio: Double = 0.30
 
     @Published var isThumbnailSidebarVisible: Bool {
         didSet {
@@ -65,6 +67,18 @@ final class WorkspaceLayoutState: ObservableObject {
         }
     }
 
+    /// Remembered original-reference share of proofread editor height (above MacTextEditor).
+    @Published var proofreadReferenceHeightRatio: Double {
+        didSet {
+            let clamped = Self.clampProofreadReferenceRatio(proofreadReferenceHeightRatio)
+            if clamped != proofreadReferenceHeightRatio {
+                proofreadReferenceHeightRatio = clamped
+                return
+            }
+            userDefaults.set(proofreadReferenceHeightRatio, forKey: Self.proofreadReferenceHeightRatioKey)
+        }
+    }
+
     private let userDefaults: UserDefaults
 
     init(userDefaults: UserDefaults = .standard) {
@@ -94,6 +108,13 @@ final class WorkspaceLayoutState: ObservableObject {
             self.editorHeightRatio = Self.clampEditorRatio(userDefaults.double(forKey: Self.editorHeightRatioKey))
         } else {
             self.editorHeightRatio = Self.defaultEditorHeightRatio
+        }
+        if userDefaults.object(forKey: Self.proofreadReferenceHeightRatioKey) != nil {
+            self.proofreadReferenceHeightRatio = Self.clampProofreadReferenceRatio(
+                userDefaults.double(forKey: Self.proofreadReferenceHeightRatioKey)
+            )
+        } else {
+            self.proofreadReferenceHeightRatio = Self.defaultProofreadReferenceHeightRatio
         }
     }
 
@@ -127,6 +148,7 @@ final class WorkspaceLayoutState: ObservableObject {
         translationRightRatio = Self.defaultTranslationRightRatio
         proofreadRightRatio = Self.defaultProofreadRightRatio
         editorHeightRatio = Self.defaultEditorHeightRatio
+        proofreadReferenceHeightRatio = Self.defaultProofreadReferenceHeightRatio
     }
 
     nonisolated static func clampRightRatio(_ value: Double) -> Double {
@@ -135,5 +157,9 @@ final class WorkspaceLayoutState: ObservableObject {
 
     nonisolated static func clampEditorRatio(_ value: Double) -> Double {
         min(max(value, 0.18), 0.72)
+    }
+
+    nonisolated static func clampProofreadReferenceRatio(_ value: Double) -> Double {
+        min(max(value, 0.16), 0.65)
     }
 }

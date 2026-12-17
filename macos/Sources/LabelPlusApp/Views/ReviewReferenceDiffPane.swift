@@ -2,22 +2,25 @@ import AppKit
 import LabelPlusEngine
 import SwiftUI
 
-/// Compact read-only reference pane showing the frozen original translation text with inline
-/// character-level red/green diff highlights during Dual-File Proofread Mode (§3.3, §6.3).
+/// Compact read-only reference context strip showing the frozen original translation text with inline
+/// character-level red/green diff highlights during Dual-File Proofread Mode (B1, §3.3, §6.3).
+/// Uses a light tinted context surface without a boxed white card so the full-width borderless
+/// translation editor below remains the clear primary editing target.
 struct ReviewReferenceDiffPane: View {
     let entry: LabelDiffEntry?
     var editorFontSize: Double = DS.ContentTypography.defaultEditorFontSize
+    var language: AppLanguage = .system
     let onRevertToReference: () -> Void
 
     @Environment(\.dsAppearance) private var ds
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.xs + 2) {
+        VStack(alignment: .leading, spacing: DS.Spacing.xs) {
             HStack(spacing: DS.Spacing.xs + 2) {
                 Image(systemName: "lock.doc")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(DS.Colors.textSecondary)
-                Text("原翻译稿（只读）")
+                Text(L10n.t("panel.review.col_translation_readonly", language: language))
                     .font(DS.Typography.captionMedium)
                     .foregroundStyle(DS.Colors.textSecondary)
 
@@ -25,93 +28,116 @@ struct ReviewReferenceDiffPane: View {
                     diffBadges(for: entry)
                 }
 
-                Spacer()
+                Spacer(minLength: DS.Spacing.xs)
 
                 if let entry, entry.referenceIndex != nil, entry.textChanged {
-                    Button("还原原文") {
+                    Button(L10n.t("panel.review.ref.revert", language: language)) {
                         onRevertToReference()
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
-                    .help("将当前校对译文还原为只读原翻译稿文本 (⌃⌥R)")
+                    .help(L10n.t("panel.review.ref.revert_help", language: language))
                 }
             }
 
-            ScrollView {
-                Group {
-                    if let entry {
-                        switch entry.status {
-                        case .added:
-                            Text("（校对稿新增标号，原翻译稿中无对应项）")
+            HStack(alignment: .top, spacing: DS.Spacing.sm) {
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    .fill(DS.Colors.textTertiary.opacity(ds.isDark ? 0.42 : 0.32))
+                    .frame(width: 2)
+                    .padding(.vertical, 2)
+
+                ScrollView {
+                    Group {
+                        if let entry {
+                            switch entry.status {
+                            case .added:
+                                Text(L10n.t("panel.review.ref.added_empty", language: language))
+                                    .font(DS.Typography.caption)
+                                    .foregroundStyle(DS.Colors.textSecondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            case .unchanged:
+                                Text(entry.referenceText.isEmpty ? L10n.t("panel.review.ref.empty_text", language: language) : entry.referenceText)
+                                    .font(DS.ContentTypography.referenceFont(editorFontSize: editorFontSize))
+                                    .lineSpacing(DS.ContentTypography.referenceLineSpacing)
+                                    .foregroundStyle(DS.Colors.textPrimary.opacity(0.90))
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            case .modified, .deleted:
+                                if entry.textChanged && !entry.textDiff.isEmpty {
+                                    Text(Self.attributedDiff(from: entry.textDiff))
+                                        .font(DS.ContentTypography.referenceFont(editorFontSize: editorFontSize))
+                                        .lineSpacing(DS.ContentTypography.referenceLineSpacing)
+                                        .textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                } else {
+                                    Text(entry.referenceText.isEmpty ? L10n.t("panel.review.ref.empty_text", language: language) : entry.referenceText)
+                                        .font(DS.ContentTypography.referenceFont(editorFontSize: editorFontSize))
+                                        .lineSpacing(DS.ContentTypography.referenceLineSpacing)
+                                        .foregroundStyle(DS.Colors.textPrimary.opacity(0.90))
+                                        .textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                        } else {
+                            Text(L10n.t("panel.review.ref.unmatched", language: language))
                                 .font(DS.Typography.caption)
                                 .foregroundStyle(DS.Colors.textSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                        case .unchanged:
-                            Text(entry.referenceText.isEmpty ? "（空文本）" : entry.referenceText)
-                                .font(DS.ContentTypography.referenceFont(editorFontSize: editorFontSize))
-                                .lineSpacing(DS.ContentTypography.referenceLineSpacing)
-                                .foregroundStyle(DS.Colors.textPrimary.opacity(0.88))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        case .modified, .deleted:
-                            if entry.textChanged && !entry.textDiff.isEmpty {
-                                Text(Self.attributedDiff(from: entry.textDiff))
-                                    .font(DS.ContentTypography.referenceFont(editorFontSize: editorFontSize))
-                                    .lineSpacing(DS.ContentTypography.referenceLineSpacing)
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            } else {
-                                Text(entry.referenceText.isEmpty ? "（空文本）" : entry.referenceText)
-                                    .font(DS.ContentTypography.referenceFont(editorFontSize: editorFontSize))
-                                    .lineSpacing(DS.ContentTypography.referenceLineSpacing)
-                                    .foregroundStyle(DS.Colors.textPrimary.opacity(0.88))
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
                         }
-                    } else {
-                        Text("（未匹配到原翻译稿条目）")
-                            .font(DS.Typography.caption)
-                            .foregroundStyle(DS.Colors.textSecondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .padding(.vertical, 1)
                 }
-                .padding(.horizontal, DS.Spacing.sm)
-                .padding(.vertical, DS.Spacing.xs + 2)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .frame(minHeight: 38, maxHeight: 88)
-            .background(
-                RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
-                    .fill(ds.textBackground)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
-                    .strokeBorder(ds.subtleSeparator, lineWidth: 0.75)
-            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .padding(.horizontal, DS.Spacing.md)
-        .padding(.vertical, DS.Spacing.sm)
+        .padding(.vertical, DS.Spacing.xs + 2)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(ds.referenceColumnTint)
     }
 
     @ViewBuilder
     private func diffBadges(for entry: LabelDiffEntry) -> some View {
         if entry.status == .added {
-            DSStatusIndicator(title: "新增", systemImage: "plus", tint: DS.Colors.diffAdded)
+            DSStatusIndicator(
+                title: L10n.t("panel.review.diff.added", language: language),
+                systemImage: "plus",
+                tint: DS.Colors.diffAdded
+            )
         } else if entry.status == .deleted {
-            DSStatusIndicator(title: "已删除", systemImage: "trash", tint: DS.Colors.destructive)
+            DSStatusIndicator(
+                title: L10n.t("panel.review.diff.deleted", language: language),
+                systemImage: "trash",
+                tint: DS.Colors.destructive
+            )
         } else if entry.status == .modified {
             if entry.textChanged {
-                DSStatusIndicator(title: "文本修改", systemImage: "pencil", tint: DS.Colors.diffModified)
+                DSStatusIndicator(
+                    title: L10n.t("panel.review.diff.text_modified", language: language),
+                    systemImage: "pencil",
+                    tint: DS.Colors.diffModified
+                )
             }
             if entry.positionChanged {
-                DSStatusIndicator(title: "位置移动", systemImage: "arrow.up.and.down.and.arrow.left.and.right", tint: DS.Colors.diffMeta)
+                DSStatusIndicator(
+                    title: L10n.t("panel.review.diff.position_changed", language: language),
+                    systemImage: "arrow.up.and.down.and.arrow.left.and.right",
+                    tint: DS.Colors.diffMeta
+                )
             }
             if entry.categoryChanged {
-                DSStatusIndicator(title: "分组变更", systemImage: "folder", tint: DS.Colors.diffMeta)
+                DSStatusIndicator(
+                    title: L10n.t("panel.review.diff.category_changed", language: language),
+                    systemImage: "folder",
+                    tint: DS.Colors.diffMeta
+                )
             }
         } else {
-            DSStatusIndicator(title: "无改动", tint: DS.Colors.textSecondary)
+            DSStatusIndicator(
+                title: L10n.t("panel.review.diff.unchanged", language: language),
+                tint: DS.Colors.textSecondary
+            )
         }
     }
 

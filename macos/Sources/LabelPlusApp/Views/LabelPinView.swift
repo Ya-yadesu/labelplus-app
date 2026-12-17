@@ -84,7 +84,8 @@ struct SelectedLabelRippleTimeline {
     }
 }
 
-/// Isolated animated ripple ring so TimelineView ticks only re-evaluate the selected pin's halo.
+/// Isolated animated ripple ring that plays the selection lock-on bursts and then settles
+/// into a static non-occluding halo so idle sessions do not keep TimelineView ticking continuously.
 private struct LabelSelectionRippleView: View {
     let color: Color
     let diameter: CGFloat
@@ -95,9 +96,10 @@ private struct LabelSelectionRippleView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlActiveState) private var controlActiveState
     @State private var startDate = Date()
+    @State private var isBurstActive = false
 
     private var shouldAnimate: Bool {
-        !reduceMotion && controlActiveState != .inactive
+        !reduceMotion && controlActiveState != .inactive && isBurstActive
     }
 
     var body: some View {
@@ -116,7 +118,8 @@ private struct LabelSelectionRippleView: View {
                     }
                 }
             } else {
-                // Static non-occluding detached halo when Reduce Motion is enabled or window is inactive
+                // Static non-occluding detached halo once the initial burst finishes,
+                // when Reduce Motion is enabled, or when the window is inactive.
                 let haloDiameter = diameter + max(pinRadius * 0.45, 6.0)
                 Circle()
                     .stroke(
@@ -127,11 +130,17 @@ private struct LabelSelectionRippleView: View {
             }
         }
         .allowsHitTesting(false)
-        .onAppear {
+        .task(id: replayTrigger) {
+            guard !reduceMotion, controlActiveState != .inactive else {
+                isBurstActive = false
+                return
+            }
             startDate = Date()
-        }
-        .onChange(of: replayTrigger) { _ in
-            startDate = Date()
+            isBurstActive = true
+            let burstNanos = UInt64(SelectedLabelRippleTimeline.ambientStart * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: burstNanos)
+            guard !Task.isCancelled else { return }
+            isBurstActive = false
         }
     }
 }

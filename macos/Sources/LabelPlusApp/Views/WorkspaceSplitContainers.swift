@@ -424,6 +424,108 @@ private struct VerticalEditorAnimatableLayout<TopContent: View, EditorHeader: Vi
     }
 }
 
+// MARK: - Proofread Editor Vertical Split (Reference Context | Translation Input)
+
+/// Draggable vertical split container inside the proofread editor body separating the read-only
+/// original reference context pane from the editable translation input (`MacTextEditor`).
+/// Supports smooth drag resizing without live UserDefaults writes and double-click to reset.
+struct ProofreadEditorVerticalSplitView<Reference: View, Editor: View>: View {
+    let referenceHeightRatio: Double
+    let defaultReferenceHeightRatio: Double
+    let onCommitReferenceHeightRatio: (Double) -> Void
+    @ViewBuilder let referenceContent: () -> Reference
+    @ViewBuilder let editorContent: () -> Editor
+
+    @Environment(\.dsAppearance) private var ds
+    @State private var liveDragRatio: Double?
+    @State private var dragStartRatio: Double?
+    @State private var isHoveringDivider: Bool = false
+    @State private var isDraggingDivider: Bool = false
+
+    private let coordSpaceName = "LabelPlusProofreadEditorVSplitSpace"
+    private let dividerHeight: CGFloat = 1
+    private let minReferenceHeight: CGFloat = 54
+    private let minEditorHeight: CGFloat = 56
+
+    private var activeRatio: Double {
+        WorkspaceLayoutState.clampProofreadReferenceRatio(liveDragRatio ?? referenceHeightRatio)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let totalH = max(geo.size.height, 1)
+            let availableH = max(totalH - dividerHeight, 1)
+            let rawRefH = availableH * CGFloat(activeRatio)
+            let maxRefH = max(availableH - minEditorHeight, min(availableH * 0.5, minReferenceHeight))
+            let minRefH = min(minReferenceHeight, maxRefH)
+            let refH = min(max(rawRefH, minRefH), maxRefH)
+            let editorH = max(availableH - refH, 1)
+
+            ZStack(alignment: .topLeading) {
+                VStack(spacing: 0) {
+                    referenceContent()
+                        .frame(width: geo.size.width, height: refH, alignment: .topLeading)
+                        .clipped()
+
+                    Rectangle()
+                        .fill((isHoveringDivider || isDraggingDivider) ? DS.Colors.accent.opacity(0.75) : ds.subtleSeparator)
+                        .frame(width: geo.size.width, height: dividerHeight)
+
+                    editorContent()
+                        .frame(width: geo.size.width, height: editorH, alignment: .topLeading)
+                        .clipped()
+                }
+                .frame(width: geo.size.width, height: totalH, alignment: .top)
+
+                let handleHeight: CGFloat = 9
+                ZStack {
+                    if isHoveringDivider || isDraggingDivider {
+                        Rectangle()
+                            .fill(DS.Colors.accent.opacity(0.75))
+                            .frame(height: 2)
+                    }
+                    SplitCursorHelperView(axis: .vertical)
+                }
+                .frame(width: geo.size.width, height: handleHeight)
+                .contentShape(Rectangle())
+                .onHover { hovering in
+                    isHoveringDivider = hovering
+                }
+                .onTapGesture(count: 2) {
+                    withAnimation(ds.fastAnimation) {
+                        liveDragRatio = nil
+                        onCommitReferenceHeightRatio(defaultReferenceHeightRatio)
+                    }
+                }
+                .gesture(
+                    DragGesture(minimumDistance: 1, coordinateSpace: .named(coordSpaceName))
+                        .onChanged { value in
+                            if dragStartRatio == nil {
+                                dragStartRatio = Double(refH / availableH)
+                                isDraggingDivider = true
+                            }
+                            let base = dragStartRatio ?? activeRatio
+                            let safeH = max(availableH, 100)
+                            let delta = Double(value.translation.height / safeH)
+                            liveDragRatio = WorkspaceLayoutState.clampProofreadReferenceRatio(base + delta)
+                        }
+                        .onEnded { _ in
+                            if let committed = liveDragRatio {
+                                onCommitReferenceHeightRatio(committed)
+                            }
+                            liveDragRatio = nil
+                            dragStartRatio = nil
+                            isDraggingDivider = false
+                        }
+                )
+                .offset(x: 0, y: refH + 0.5 - handleHeight * 0.5)
+                .zIndex(10)
+            }
+            .coordinateSpace(name: coordSpaceName)
+        }
+    }
+}
+
 // MARK: - Native AppKit Split Resize Cursor Helper
 
 private struct SplitCursorHelperView: NSViewRepresentable {

@@ -114,7 +114,6 @@ struct LabelTreePanelView: View {
             // Proofread progress footer placed at the bottom of the list (just above the editor divider)
             // to keep the top of the panel clean and strictly two-tiered.
             if viewModel.reviewMode == .proofreadDual {
-                DSSeparator(.horizontal, weight: .subtle)
                 reviewStatsStrip
             }
         }
@@ -126,50 +125,75 @@ struct LabelTreePanelView: View {
         let projectStats = viewModel.reviewCompletionStats
         let pageDiff = viewModel.currentPageDiff
         let pageChanges = Int((pageDiff?.modifiedCount ?? 0) + (pageDiff?.addedCount ?? 0) + (pageDiff?.deletedCount ?? 0))
+        let isPageComplete = pageStats.total > 0 && pageStats.completed == pageStats.total
+        let pageProgress: CGFloat = pageStats.total > 0
+            ? min(max(CGFloat(pageStats.completed) / CGFloat(pageStats.total), 0), 1)
+            : 0
+        let progressTint = isPageComplete ? DS.Colors.confirmed : DS.Colors.proofread
 
-        return VStack(spacing: DS.Spacing.xs) {
-            HStack(spacing: DS.Spacing.sm) {
-                Text(settingsStore.f("panel.review.page_done_stats", pageStats.completed, pageStats.total))
-                    .font(DS.Typography.captionMediumDigits)
-                    .foregroundStyle(
-                        pageStats.total > 0 && pageStats.completed == pageStats.total
-                            ? DS.Colors.confirmed
-                            : DS.Colors.textSecondary
-                    )
-                Text("·")
-                    .font(DS.Typography.caption)
-                    .foregroundStyle(DS.Colors.textTertiary)
-                Text("差异 \(pageChanges)")
-                    .font(DS.Typography.captionMediumDigits)
-                    .foregroundStyle(pageChanges > 0 ? DS.Colors.diffModified : DS.Colors.textSecondary)
-                Spacer(minLength: DS.Spacing.xs)
-                Text("总计 \(projectStats.completed)/\(projectStats.total)")
-                    .font(DS.Typography.captionDigits)
-                    .foregroundStyle(DS.Colors.textSecondary)
-            }
-
-            if !viewModel.missingReferencePages.isEmpty {
-                let firstMissing = viewModel.missingReferencePages[0]
-                HStack(spacing: DS.Spacing.xs + 2) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(DS.Colors.warning)
-                    Text("校对稿缺失原稿 \(viewModel.missingReferencePages.count) 页（\(firstMissing.pageName)\(viewModel.missingReferencePages.count > 1 ? " 等" : "")）")
-                        .font(DS.Typography.caption)
-                        .foregroundStyle(DS.Colors.warning)
-                        .lineLimit(1)
-                    Spacer(minLength: DS.Spacing.xs)
-                    Button("恢复此页") {
-                        viewModel.restoreMissingReferencePage(named: firstMissing.pageName)
+        return VStack(spacing: 0) {
+            // 2pt integrated progress hairline replacing the previous full-strip purple wash (B2)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Rectangle()
+                        .fill(ds.subtleSeparator)
+                    if pageProgress > 0 {
+                        Rectangle()
+                            .fill(progressTint)
+                            .frame(width: max(geo.size.width * pageProgress, 2))
+                            .animation(ds.fastAnimation, value: pageProgress)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
                 }
             }
+            .frame(height: 2)
+
+            VStack(spacing: DS.Spacing.xs) {
+                HStack(spacing: DS.Spacing.sm) {
+                    Image(systemName: isPageComplete ? "checkmark.circle.fill" : "checkmark.shield")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(progressTint)
+                    Text(settingsStore.f("panel.review.page_done_stats", pageStats.completed, pageStats.total))
+                        .font(DS.Typography.captionMediumDigits)
+                        .foregroundStyle(isPageComplete ? DS.Colors.confirmed : DS.Colors.textSecondary)
+                    Text("·")
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Colors.textTertiary)
+                    Text(settingsStore.f("panel.review.diff_count", pageChanges))
+                        .font(DS.Typography.captionMediumDigits)
+                        .foregroundStyle(pageChanges > 0 ? DS.Colors.diffModified : DS.Colors.textSecondary)
+                    Spacer(minLength: DS.Spacing.xs)
+                    Text(settingsStore.f("panel.review.total_done_stats", projectStats.completed, projectStats.total))
+                        .font(DS.Typography.captionDigits)
+                        .foregroundStyle(DS.Colors.textSecondary)
+                }
+
+                if !viewModel.missingReferencePages.isEmpty {
+                    let firstMissing = viewModel.missingReferencePages[0]
+                    let missingCount = viewModel.missingReferencePages.count
+                    let missingMessage = missingCount > 1
+                        ? settingsStore.f("panel.review.missing_ref_pages_multi", missingCount, firstMissing.pageName)
+                        : settingsStore.f("panel.review.missing_ref_pages_single", missingCount, firstMissing.pageName)
+                    HStack(spacing: DS.Spacing.xs + 2) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(DS.Colors.warning)
+                        Text(missingMessage)
+                            .font(DS.Typography.caption)
+                            .foregroundStyle(DS.Colors.warning)
+                            .lineLimit(1)
+                        Spacer(minLength: DS.Spacing.xs)
+                        Button(settingsStore.t("panel.review.restore_missing_page")) {
+                            viewModel.restoreMissingReferencePage(named: firstMissing.pageName)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                }
+            }
+            .padding(.horizontal, DS.Spacing.md)
+            .padding(.vertical, DS.Spacing.xs + 2)
         }
-        .padding(.horizontal, DS.Spacing.md)
-        .padding(.vertical, DS.Spacing.xs + 2)
-        .background(DS.Colors.proofread.opacity(ds.isDark ? 0.10 : 0.055))
+        .background(ds.panelBackground)
     }
 
     static func singleLinePreview(_ text: String) -> String {

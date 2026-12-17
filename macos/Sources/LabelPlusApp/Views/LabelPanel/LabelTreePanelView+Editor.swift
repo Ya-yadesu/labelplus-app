@@ -158,51 +158,65 @@ extension LabelTreePanelView {
                         viewModel.restoreLabel(at: idx)
                     }
                 } else if let currentLabel = viewModel.currentLabel {
+                    let editorTargetID = "\(viewModel.sessionGeneration)-\(currentLabel.runtimeId)"
+                    let editorHighlightColors = MacTextEditorSearchHighlightColors(
+                        bounceFill: ds.searchBounceFillNSColor,
+                        bounceStroke: ds.searchBounceStrokeNSColor,
+                        bounceText: ds.searchBounceTextNSColor,
+                        activeFill: ds.searchActiveHighlightFillNSColor,
+                        activeStroke: ds.searchActiveHighlightStrokeNSColor,
+                        secondaryFill: ds.searchSecondaryHighlightFillNSColor
+                    )
+                    let textEditor = MacTextEditor(
+                        text: Binding(
+                            get: { viewModel.currentLabel?.effectiveText ?? "" },
+                            set: { viewModel.updateSelectedTranslation($0) }
+                        ),
+                        targetID: editorTargetID,
+                        isEditable: true,
+                        focusTrigger: viewModel.focusEditorTrigger,
+                        selectionRequest: viewModel.editorSelectionRequest,
+                        searchHighlightRanges: searchState.matchRanges(for: currentLabel.runtimeId),
+                        activeSearchHighlightRange: searchState.activeMatchRange(for: currentLabel.runtimeId),
+                        searchHighlightColors: editorHighlightColors,
+                        reduceMotion: ds.reduceMotion,
+                        fontSize: settingsStore.editorFontSize,
+                        backgroundColor: ds.editorBackgroundNSColor,
+                        textColor: ds.editorTextNSColor,
+                        textInset: DS.Metrics.editorInset,
+                        lineSpacing: DS.ContentTypography.editorLineSpacing(for: settingsStore.editorFontSize),
+                        ligatureRules: settingsStore.ligatureRules,
+                        quickInputItems: settingsStore.quickInputItems,
+                        onAdjustFontSize: { delta in
+                            settingsStore.adjustEditorFontSize(delta: delta)
+                        }
+                    )
+
                     VStack(spacing: 0) {
                         if viewModel.reviewMode == .proofreadDual {
-                            ReviewReferenceDiffPane(
-                                entry: viewModel.currentSelectedDiffEntry,
-                                editorFontSize: settingsStore.editorFontSize,
-                                onRevertToReference: {
-                                    viewModel.revertSelectedLabelToReference()
+                            ProofreadEditorVerticalSplitView(
+                                referenceHeightRatio: layoutState.proofreadReferenceHeightRatio,
+                                defaultReferenceHeightRatio: WorkspaceLayoutState.defaultProofreadReferenceHeightRatio,
+                                onCommitReferenceHeightRatio: { newRatio in
+                                    layoutState.proofreadReferenceHeightRatio = newRatio
+                                },
+                                referenceContent: {
+                                    ReviewReferenceDiffPane(
+                                        entry: viewModel.currentSelectedDiffEntry,
+                                        editorFontSize: settingsStore.editorFontSize,
+                                        language: settingsStore.appLanguage,
+                                        onRevertToReference: {
+                                            viewModel.revertSelectedLabelToReference()
+                                        }
+                                    )
+                                },
+                                editorContent: {
+                                    textEditor
                                 }
                             )
-                            DSSeparator(.horizontal, weight: .subtle)
+                        } else {
+                            textEditor
                         }
-
-                        let editorTargetID = "\(viewModel.sessionGeneration)-\(currentLabel.runtimeId)"
-                        let editorHighlightColors = MacTextEditorSearchHighlightColors(
-                            bounceFill: ds.searchBounceFillNSColor,
-                            bounceStroke: ds.searchBounceStrokeNSColor,
-                            bounceText: ds.searchBounceTextNSColor,
-                            activeFill: ds.searchActiveHighlightFillNSColor,
-                            activeStroke: ds.searchActiveHighlightStrokeNSColor,
-                            secondaryFill: ds.searchSecondaryHighlightFillNSColor
-                        )
-                        MacTextEditor(
-                            text: Binding(
-                                get: { viewModel.currentLabel?.effectiveText ?? "" },
-                                set: { viewModel.updateSelectedTranslation($0) }
-                            ),
-                            targetID: editorTargetID,
-                            isEditable: true,
-                            focusTrigger: viewModel.focusEditorTrigger,
-                            selectionRequest: viewModel.editorSelectionRequest,
-                            searchHighlightRanges: searchState.matchRanges(for: currentLabel.runtimeId),
-                            activeSearchHighlightRange: searchState.activeMatchRange(for: currentLabel.runtimeId),
-                            searchHighlightColors: editorHighlightColors,
-                            reduceMotion: ds.reduceMotion,
-                            fontSize: settingsStore.editorFontSize,
-                            backgroundColor: ds.editorBackgroundNSColor,
-                            textColor: ds.editorTextNSColor,
-                            textInset: DS.Metrics.editorInset,
-                            lineSpacing: DS.ContentTypography.editorLineSpacing(for: settingsStore.editorFontSize),
-                            ligatureRules: settingsStore.ligatureRules,
-                            quickInputItems: settingsStore.quickInputItems,
-                            onAdjustFontSize: { delta in
-                                settingsStore.adjustEditorFontSize(delta: delta)
-                            }
-                        )
 
                         if viewModel.reviewMode == .proofreadDual {
                             DSSeparator(.horizontal, weight: .subtle)
