@@ -11,6 +11,7 @@ private extension View {
 
 struct AppMenuCommands: Commands {
     @ObservedObject var settingsStore: AppSettingsStore
+    @ObservedObject var historyStore: WorkspaceHistoryStore
     @ObservedObject var viewModel: WorkspaceViewModel
     @ObservedObject var layoutState: WorkspaceLayoutState
     @ObservedObject var searchState: SearchReplaceState
@@ -45,18 +46,18 @@ struct AppMenuCommands: Commands {
             .keyboardShortcut("o", modifiers: [.command, .shift])
 
             Menu(settingsStore.t("menu.recent")) {
-                if settingsStore.recentFiles.isEmpty {
+                if historyStore.recentFiles.isEmpty {
                     Button(settingsStore.t("menu.recent.empty")) {}
                         .disabled(true)
                 } else {
-                    ForEach(settingsStore.recentFiles) { entry in
+                    ForEach(historyStore.recentFiles) { entry in
                         Button(entry.displayName) {
                             viewModel.openRecentFile(entry)
                         }
                     }
                     Divider()
                     Button(settingsStore.t("menu.recent.clear")) {
-                        settingsStore.clearRecentFiles()
+                        historyStore.clearRecentFiles()
                     }
                 }
             }
