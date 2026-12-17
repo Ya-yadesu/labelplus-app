@@ -261,7 +261,11 @@ struct PageThumbnailSidebarView: View {
                                 .padding(.vertical, 1.5)
                                 .background(
                                     RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
-                                        .fill(Color.black.opacity(0.62))
+                                        .fill(
+                                            isSelected
+                                                ? (ds.isWindowKey ? DS.Colors.accent : DS.Colors.textSecondary)
+                                                : Color.black.opacity(0.62)
+                                        )
                                 )
                             Spacer()
                         }
@@ -304,7 +308,7 @@ struct PageThumbnailSidebarView: View {
             .padding(DS.Spacing.xs)
             .background(
                 RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
-                    .fill(isSelected ? ds.selectionFill : (isHovered ? ds.hoverFill : Color.clear))
+                    .fill(isSelected ? ds.cardSelectionFill : (isHovered ? ds.hoverFill : Color.clear))
             )
             .overlay {
                 if let border = ds.selectionBorder, isSelected {

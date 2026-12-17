@@ -93,6 +93,14 @@ struct DSAppearance: Equatable {
         return Color.accentColor.opacity(isDark ? 0.24 : 0.14)
     }
 
+    /// Richer accent tint for thumbnail cards where the opaque preview covers most of the card surface.
+    var cardSelectionFill: Color {
+        if !isWindowKey {
+            return Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
+        }
+        return Color.accentColor.opacity(isDark ? 0.34 : 0.22)
+    }
+
     var selectionBorder: Color? {
         guard increaseContrast else { return nil }
         return isWindowKey
