@@ -183,7 +183,7 @@ extension WorkspaceViewModel {
 
             let savedProgress = settingsStore.recentProgress(for: url)
             replaceSession(loaded, fileURL: url)
-            imagesDirectoryURL = url.deletingLastPathComponent()
+            imagesDirectoryURL = settingsStore.savedImagesDirectory(for: url) ?? url.deletingLastPathComponent()
             hudState.elapsedSeconds = 0
             hudState.lastBackupDate = nil
             if isProofreadSession {

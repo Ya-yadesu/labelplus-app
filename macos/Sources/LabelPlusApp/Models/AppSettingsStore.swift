@@ -426,6 +426,7 @@ final class AppSettingsStore: ObservableObject {
     private var isInitializing = true
     private var recentProgressByPath: [String: RecentFileProgress] = [:]
     private var proofreadCompanionLPByProjectPath: [String: String] = [:]
+    private var imagesDirectoryByFilePath: [String: String] = [:]
     private var hasPendingSettingsPersist = false
     private var hasPendingProgressPersist = false
     private var settingsPersistWorkItem: DispatchWorkItem?
@@ -442,6 +443,10 @@ final class AppSettingsStore: ObservableObject {
 
     private var proofreadCompanionStorageKey: String {
         "\(storageKey).proofreadCompanions"
+    }
+
+    private var imagesDirectoryStorageKey: String {
+        "\(storageKey).imagesDirectories"
     }
 
     init(
@@ -529,6 +534,11 @@ final class AppSettingsStore: ObservableObject {
         if let compData = userDefaults.data(forKey: "\(storageKey).proofreadCompanions"),
            let decodedComp = try? JSONDecoder().decode([String: String].self, from: compData) {
             self.proofreadCompanionLPByProjectPath = decodedComp
+        }
+
+        if let imgDirData = userDefaults.data(forKey: "\(storageKey).imagesDirectories"),
+           let decodedImgDirs = try? JSONDecoder().decode([String: String].self, from: imgDirData) {
+            self.imagesDirectoryByFilePath = decodedImgDirs
         }
 
         self.isInitializing = false
@@ -683,6 +693,35 @@ final class AppSettingsStore: ObservableObject {
             return custom
         }
         return Self.defaultProofreadCompanionLP(for: projectURL)
+    }
+
+    // MARK: - Custom Images Directory Bindings
+
+    func recordImagesDirectory(_ directoryURL: URL?, for fileURL: URL) {
+        let key = fileURL.standardizedFileURL.path
+        let defaultDirPath = fileURL.deletingLastPathComponent().standardizedFileURL.path
+        let targetPath = directoryURL?.standardizedFileURL.path
+        if let targetPath, !targetPath.isEmpty, targetPath != defaultDirPath {
+            guard imagesDirectoryByFilePath[key] != targetPath else { return }
+            imagesDirectoryByFilePath[key] = targetPath
+        } else {
+            guard imagesDirectoryByFilePath.removeValue(forKey: key) != nil else { return }
+        }
+        if let encoded = try? JSONEncoder().encode(imagesDirectoryByFilePath) {
+            userDefaults.set(encoded, forKey: imagesDirectoryStorageKey)
+        }
+    }
+
+    func savedImagesDirectory(for fileURL: URL) -> URL? {
+        let key = fileURL.standardizedFileURL.path
+        guard let raw = imagesDirectoryByFilePath[key], !raw.isEmpty else {
+            return nil
+        }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: raw, isDirectory: &isDir), isDir.boolValue else {
+            return nil
+        }
+        return URL(fileURLWithPath: raw, isDirectory: true)
     }
 
     nonisolated static func defaultProofreadCompanionLP(for projectURL: URL) -> URL {

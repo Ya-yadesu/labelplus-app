@@ -446,25 +446,27 @@ struct MultiTranslationMergeSheet: View {
         guard let plan else { return }
         inlineError = nil
         let folderStem = plan.imagesDirectory.lastPathComponent
-        let suggestedStem = folderStem.isEmpty ? "合并翻译" : "\(folderStem)_合并"
+        let suggestedStem = folderStem.isEmpty
+            ? t("merge.save.default_stem")
+            : f("merge.save.suggested_stem", folderStem)
         guard let picked = WorkspaceDialogService.chooseNewTranslationDestination(
             initialFormat: viewModel.settingsStore.defaultSaveFormat,
             initialDirectory: plan.imagesDirectory,
-            title: "合并并保存翻译文件",
-            prompt: "保存并编辑",
+            title: t("merge.save.title"),
+            prompt: t("merge.save.prompt"),
             suggestedStem: suggestedStem,
-            message: "将把 \(sources.count) 份翻译文件合并并保存到指定位置后进入编辑。"
+            message: f("merge.save.message", sources.count)
         ) else { return }
 
         let rawURL = picked.rawURL
         let finalURL = picked.finalURL
         let chosenFormat = picked.format
 
-        // Guard against overwriting read-only reference translation file in proofread mode
+        // Guard against overwriting read-only reference translation file before overwrite prompt
         if viewModel.reviewMode.isInProofreadSession,
            let refURL = viewModel.referenceTranslationURL,
            finalURL.standardizedFileURL == refURL.standardizedFileURL {
-            inlineError = "校对模式下禁止覆盖只读的原翻译稿「\(refURL.lastPathComponent)」。"
+            inlineError = f("merge.error.overwrite_readonly_ref", refURL.lastPathComponent)
             return
         }
 
@@ -472,30 +474,22 @@ struct MultiTranslationMergeSheet: View {
         if finalURL.standardizedFileURL != rawURL.standardizedFileURL,
            FileManager.default.fileExists(atPath: finalURL.path) {
             guard WorkspaceDialogService.confirmBinary(
-                title: "文件「\(finalURL.lastPathComponent)」已存在",
-                message: "合并后的翻译将覆盖该已有文件，是否继续？",
-                primaryTitle: "覆盖",
-                secondaryTitle: "取消",
+                title: f("merge.overwrite.title", finalURL.lastPathComponent),
+                message: t("merge.overwrite.message"),
+                primaryTitle: t("merge.overwrite.confirm"),
+                secondaryTitle: t("common.cancel"),
                 style: .warning
             ) else { return }
         }
 
         do {
-            let merged = try MultiTranslationMergeService.buildMergedSession(
+            try viewModel.mergeAndSaveForEditing(
                 plan: plan,
+                destinationURL: finalURL,
+                format: chosenFormat,
                 includeUnmatchedDiskImages: includeUnmatchedDiskImages,
                 includeExtraNonDiskPages: includeExtraNonDiskPages,
-                presets: viewModel.settingsStore.engineColorMatchingPresets,
-                defaultFormat: chosenFormat.engineFormat
-            )
-            try merged.saveToFile(path: finalURL.path, format: chosenFormat.engineFormat)
-            merged.markSaved()
-            viewModel.applyMergedTranslationSession(
-                merged,
-                fileURL: finalURL,
-                imagesDirectory: plan.imagesDirectory,
-                sourceCount: sources.count,
-                matchedCount: plan.matchedDiskImages
+                sourceCount: sources.count
             )
             dismiss()
         } catch {

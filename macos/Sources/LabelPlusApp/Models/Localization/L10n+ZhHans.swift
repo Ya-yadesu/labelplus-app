@@ -522,6 +522,17 @@ extension L10n {
         "merge.slot.unmatched": "未匹配到翻译",
         "merge.slot.label_count": "%d 条标号",
         "merge.slot.skip": "不采用（留空）",
+        "merge.save.default_stem": "合并翻译",
+        "merge.save.suggested_stem": "%@_合并",
+        "merge.save.title": "合并并保存翻译文件",
+        "merge.save.prompt": "保存并编辑",
+        "merge.save.message": "将把 %d 份翻译文件合并并保存到指定位置后进入编辑。",
+        "merge.error.overwrite_readonly_ref": "校对模式下禁止覆盖只读的原翻译稿「%@」。",
+        "merge.overwrite.title": "文件「%@」已存在",
+        "merge.overwrite.message": "合并后的翻译将覆盖该已有文件，是否继续？",
+        "merge.overwrite.confirm": "覆盖",
+        "merge.status.saved": "已合并 %d 份翻译文件并保存至「%@」（匹配 %d 张图片，共 %d 页）",
+        "merge.status.unsaved": "已合并 %d 份翻译文件（匹配 %d 张图片，共 %d 页；未保存，按 ⌘S 保存）",
 
         // EnterProofreadSheet
         "enter_proofread.title": "进入双文件审阅校对模式",

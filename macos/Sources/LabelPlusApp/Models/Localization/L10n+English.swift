@@ -522,6 +522,17 @@ extension L10n {
         "merge.slot.unmatched": "Unmatched",
         "merge.slot.label_count": "%d labels",
         "merge.slot.skip": "Skip (Leave Blank)",
+        "merge.save.default_stem": "MergedTranslation",
+        "merge.save.suggested_stem": "%@_merged",
+        "merge.save.title": "Merge & Save Translation File",
+        "merge.save.prompt": "Save & Edit",
+        "merge.save.message": "Merge %d translation files and save to the selected location before editing.",
+        "merge.error.overwrite_readonly_ref": "Cannot overwrite the read-only original translation \"%@\" while in Proofread mode.",
+        "merge.overwrite.title": "File \"%@\" Already Exists",
+        "merge.overwrite.message": "The merged translation will overwrite this existing file. Continue?",
+        "merge.overwrite.confirm": "Overwrite",
+        "merge.status.saved": "Merged %d translation files and saved to \"%@\" (%d matched images, %d pages)",
+        "merge.status.unsaved": "Merged %d translation files (%d matched images, %d pages; unsaved, press ⌘S to save)",
 
         // EnterProofreadSheet
         "enter_proofread.title": "Enter Dual-File Proofread Mode",

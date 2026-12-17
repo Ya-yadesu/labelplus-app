@@ -78,6 +78,17 @@ struct SelectedLabelRippleTimeline {
         )
     }
 
+    /// Single lock-on pulse used by the corner-bracket focus frame:
+    /// emits only Phase 1a (`0...burst1Duration`) and stops cleanly once the single burst ends.
+    static func sampleOneShot(
+        elapsed: TimeInterval,
+        colorOpacity: Double,
+        pinRadius: CGFloat
+    ) -> Frame? {
+        guard elapsed >= 0, elapsed <= burst1Duration else { return nil }
+        return sample(elapsed: elapsed, colorOpacity: colorOpacity, pinRadius: pinRadius)
+    }
+
     static func staticFallbackOpacity(colorOpacity: Double) -> Double {
         let clampedAlpha = min(max(colorOpacity, 0.05), 1.0)
         return min(max(clampedAlpha * 0.60, 0.34), 0.52)
@@ -222,7 +233,7 @@ private struct LabelSelectionRippleView: View {
             if shouldAnimate {
                 TimelineView(.animation) { context in
                     let elapsed = max(0, context.date.timeIntervalSince(startDate))
-                    if let frame = SelectedLabelRippleTimeline.sample(
+                    if let frame = SelectedLabelRippleTimeline.sampleOneShot(
                         elapsed: elapsed,
                         colorOpacity: colorOpacity,
                         pinRadius: pinRadius

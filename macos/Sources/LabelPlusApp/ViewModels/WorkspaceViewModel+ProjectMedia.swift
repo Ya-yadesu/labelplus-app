@@ -375,6 +375,49 @@ extension WorkspaceViewModel {
         refreshMissingPageCountOnDisk(force: true)
     }
 
+    /// Builds, saves, and activates a merged translation session for editing.
+    /// Guarantees that read-only reference protection or disk write failures leave the
+    /// current workspace session untouched.
+    func mergeAndSaveForEditing(
+        plan: MultiTranslationMergePlan,
+        destinationURL: URL,
+        format: DefaultSaveFormat,
+        includeUnmatchedDiskImages: Bool,
+        includeExtraNonDiskPages: Bool,
+        sourceCount: Int
+    ) throws {
+        if reviewMode.isInProofreadSession,
+           let refURL = referenceTranslationURL,
+           destinationURL.standardizedFileURL == refURL.standardizedFileURL {
+            let msg = String(
+                format: settingsStore.t("merge.error.overwrite_readonly_ref"),
+                refURL.lastPathComponent
+            )
+            throw NSError(
+                domain: "LabelPlus.MultiTranslationMerge",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: msg]
+            )
+        }
+
+        let merged = try MultiTranslationMergeService.buildMergedSession(
+            plan: plan,
+            includeUnmatchedDiskImages: includeUnmatchedDiskImages,
+            includeExtraNonDiskPages: includeExtraNonDiskPages,
+            presets: settingsStore.engineColorMatchingPresets,
+            defaultFormat: format.engineFormat
+        )
+        try merged.saveToFile(path: destinationURL.path, format: format.engineFormat)
+        merged.markSaved()
+        applyMergedTranslationSession(
+            merged,
+            fileURL: destinationURL,
+            imagesDirectory: plan.imagesDirectory,
+            sourceCount: sourceCount,
+            matchedCount: plan.matchedDiskImages
+        )
+    }
+
     func applyMergedTranslationSession(
         _ merged: DocumentSession,
         fileURL: URL? = nil,
@@ -385,17 +428,31 @@ extension WorkspaceViewModel {
         persistCurrentFileProgress()
         replaceSession(merged, fileURL: fileURL)
         imagesDirectoryURL = imagesDirectory
-        recoveredSuggestedBaseName = fileURL == nil ? "\(imagesDirectory.lastPathComponent)_合并" : nil
+        recoveredSuggestedBaseName = fileURL == nil
+            ? String(format: settingsStore.t("merge.save.suggested_stem"), imagesDirectory.lastPathComponent)
+            : nil
         hudState.elapsedSeconds = 0
         hudState.lastBackupDate = nil
         if let fileURL {
+            settingsStore.recordImagesDirectory(imagesDirectory, for: fileURL)
             settingsStore.recordRecentFile(url: fileURL, pageIndex: 0, labelIndex: -1)
         }
         applyPageSwitchScaleStrategy()
         if let fileURL {
-            statusMessage = "已合并 \(sourceCount) 份翻译文件并保存至「\(fileURL.lastPathComponent)」（匹配 \(matchedCount) 张图片，共 \(snapshot.pages.count) 页）"
+            statusMessage = String(
+                format: settingsStore.t("merge.status.saved"),
+                sourceCount,
+                fileURL.lastPathComponent,
+                matchedCount,
+                snapshot.pages.count
+            )
         } else {
-            statusMessage = "已合并 \(sourceCount) 份翻译文件（匹配 \(matchedCount) 张图片，共 \(snapshot.pages.count) 页；未保存，按 ⌘S 保存）"
+            statusMessage = String(
+                format: settingsStore.t("merge.status.unsaved"),
+                sourceCount,
+                matchedCount,
+                snapshot.pages.count
+            )
         }
     }
 
