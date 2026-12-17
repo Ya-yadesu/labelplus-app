@@ -1,0 +1,839 @@
+use std::sync::{Arc, Mutex};
+
+use labelplus_engine::*;
+
+const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
+
+struct RecordingListener {
+    session: Arc<DocumentSession>,
+    events: Arc<Mutex<Vec<DocumentEvent>>>,
+}
+
+impl SessionEventListener for RecordingListener {
+    fn on_event(&self, event: DocumentEvent) {
+        // Re-entrancy check: reading snapshot inside listener must not deadlock.
+        let _ = self.session.snapshot();
+        self.events.lock().unwrap().push(event);
+    }
+}
+
+#[test]
+fn lp_text_roundtrip_and_undo_redo_with_dirty_tracking() {
+    let sample = "\u{FEFF}1,0\n-\n框内\n框外\n-\n测试备注\n\n\n>>>>>>>>[001.jpg]<<<<<<<<\n----------------[1]----------------[0.2500,0.5000,1]\n第一句台词\n\n";
+    let session = DocumentSession::from_lp_text(sample.to_string()).unwrap();
+
+    let snap = session.snapshot();
+    assert_eq!(snap.categories.len(), 2);
+    assert_eq!(snap.categories[0].color_hex, "FF0000");
+    assert_eq!(snap.categories[1].color_hex, "0000FF");
+    assert_eq!(snap.pages.len(), 1);
+    assert_eq!(snap.pages[0].name, "001.jpg");
+    assert_eq!(snap.pages[0].labels.len(), 1);
+    assert!(!snap.is_dirty);
+    assert!(!snap.can_undo);
+
+    // Edit translation & verify dirty + undo/redo
+    session
+        .set_label_translation(0, 0, "修改后的台词".into(), false)
+        .unwrap();
+    assert!(session.is_dirty());
+    assert!(session.can_undo());
+    assert_eq!(
+        session.snapshot().pages[0].labels[0].effective_text,
+        "修改后的台词"
+    );
+
+    // Undo returns to exact saved state -> dirty becomes false again!
+    session.undo().unwrap();
+    assert!(!session.is_dirty());
+    assert!(session.can_redo());
+    assert_eq!(
+        session.snapshot().pages[0].labels[0].effective_text,
+        "第一句台词"
+    );
+
+    // Redo restores edit -> dirty becomes true again
+    session.redo().unwrap();
+    assert!(session.is_dirty());
+    assert_eq!(
+        session.snapshot().pages[0].labels[0].effective_text,
+        "修改后的台词"
+    );
+
+    // Export LP text and re-import to verify lossless roundtrip
+    let exported = session.export_lp_text();
+    let reloaded = DocumentSession::from_lp_text(exported).unwrap();
+    assert_eq!(
+        reloaded.snapshot().pages[0].labels[0].translation,
+        "修改后的台词"
+    );
+}
+
+#[test]
+fn meo_loader_preserves_colors_and_sorts_labels_by_index() {
+    let meo = r#"{
+        "version": [1, 0],
+        "comment": "Meo 项目",
+        "groupList": [
+            { "name": "框内", "color": "12AB34" },
+            { "name": "拟声词", "color": "FF8800" }
+        ],
+        "transMap": {
+            "page01.png": [
+                { "index": 2, "groupId": 1, "x": 0.6, "y": 0.7, "text": "轰！" },
+                { "index": 1, "groupId": 0, "x": 0.1, "y": 0.2, "text": "你好" }
+            ]
+        }
+    }"#;
+
+    // Meo JSON loader preserves custom colors and sorts labels by index
+    let session = DocumentSession::from_meo_json(meo.to_string()).unwrap();
+    let snap = session.snapshot();
+    assert_eq!(snap.source_format, DocumentFormat::MeoJson);
+    assert_eq!(snap.comment, "Meo 项目");
+    assert_eq!(snap.categories[0].color_hex, "12AB34");
+    assert_eq!(snap.categories[1].name, "拟声词");
+    assert_eq!(snap.categories[1].color_hex, "FF8800");
+    assert_eq!(snap.pages[0].labels[0].translation, "你好");
+    assert_eq!(snap.pages[0].labels[1].translation, "轰！");
+
+    // Export back to Meo JSON and reload
+    let re_exported = session.export_meo_json().unwrap();
+    let reloaded = DocumentSession::from_meo_json(re_exported).unwrap();
+    assert_eq!(reloaded.snapshot().categories[1].color_hex, "FF8800");
+    assert_eq!(reloaded.snapshot().pages[0].labels[1].translation, "轰！");
+}
+
+#[test]
+fn event_listener_receives_events_without_deadlock_and_coalesces_drag() {
+    let session = DocumentSession::new();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let token = session.add_listener(Box::new(RecordingListener {
+        session: Arc::clone(&session),
+        events: Arc::clone(&events),
+    }));
+
+    let page_idx = session.add_page("01.jpg".into()).unwrap();
+    let label_idx = session
+        .add_label(page_idx, 0.1, 0.1, 0, "drag me".into())
+        .unwrap();
+
+    // Simulate rapid drag updates coalesced into one undo command
+    session
+        .move_label_position(page_idx, label_idx, 0.2, 0.2, true)
+        .unwrap();
+    session
+        .move_label_position(page_idx, label_idx, 0.5, 0.6, true)
+        .unwrap();
+
+    let snap = session.snapshot();
+    assert!((snap.pages[0].labels[0].x - 0.5).abs() < 1e-6);
+    assert!((snap.pages[0].labels[0].y - 0.6).abs() < 1e-6);
+
+    // Single undo reverts entire coalesced drag back to (0.1, 0.1)
+    session.undo().unwrap();
+    let snap = session.snapshot();
+    assert!((snap.pages[0].labels[0].x - 0.1).abs() < 1e-6);
+    assert!((snap.pages[0].labels[0].y - 0.1).abs() < 1e-6);
+
+    assert!(events.lock().unwrap().len() >= 5);
+    session.remove_listener(token);
+}
+
+#[test]
+fn category_removal_protection_and_index_reindexing_is_reversible() {
+    let session = DocumentSession::new();
+    let cat2 = session
+        .add_category("旁白".into(), Some("#33CC99".into()))
+        .unwrap();
+    assert_eq!(cat2, 2);
+
+    let page = session.add_page("01.jpg".into()).unwrap();
+    session.add_label(page, 0.5, 0.5, 2, "旁白文本".into()).unwrap();
+
+    // Removing category 2 while used must fail
+    assert!(matches!(
+        session.remove_category(2),
+        Err(EngineError::CategoryInUse { .. })
+    ));
+
+    // Removing unused category 1 shifts label's category_index from 2 -> 1
+    session.remove_category(1).unwrap();
+    assert_eq!(session.snapshot().pages[0].labels[0].category_index, 1);
+
+    // Undo restores category 1 and shifts label's category_index back 1 -> 2
+    session.undo().unwrap();
+    assert_eq!(session.snapshot().categories[1].name, "框外");
+    assert_eq!(session.snapshot().pages[0].labels[0].category_index, 2);
+}
+
+#[test]
+fn empty_undo_and_redo_return_errors_cleanly() {
+    let session = DocumentSession::new();
+    assert!(matches!(session.undo(), Err(EngineError::NothingToUndo)));
+    assert!(matches!(session.redo(), Err(EngineError::NothingToRedo)));
+}
+
+#[test]
+fn meo_json_preserves_page_order_and_move_page_results() {
+    let meo = r#"{
+        "version": [1, 0],
+        "comment": "",
+        "groupList": [
+            { "name": "框内", "color": "FF0000FF" }
+        ],
+        "transMap": {
+            "2.jpg": [
+                { "index": 1, "groupId": 0, "x": 0.1, "y": 0.1, "text": "第二页" }
+            ],
+            "10.jpg": [
+                { "index": 1, "groupId": 0, "x": 0.2, "y": 0.2, "text": "第十页" }
+            ],
+            "1.jpg": [
+                { "index": 1, "groupId": 0, "x": 0.3, "y": 0.3, "text": "第一页" }
+            ]
+        }
+    }"#;
+
+    let session = DocumentSession::from_meo_json(meo.to_string()).unwrap();
+    let page_names: Vec<String> = session
+        .snapshot()
+        .pages
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    assert_eq!(page_names, vec!["2.jpg", "10.jpg", "1.jpg"]);
+    assert_eq!(session.snapshot().categories[0].color_hex, "FF0000FF");
+
+    // Move "1.jpg" to index 0 and ensure export -> reload keeps the moved order
+    session.move_page(2, 0).unwrap();
+    let exported = session.export_meo_json().unwrap();
+    let reloaded = DocumentSession::from_meo_json(exported).unwrap();
+    let reordered_names: Vec<String> = reloaded
+        .snapshot()
+        .pages
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    assert_eq!(reordered_names, vec!["1.jpg", "2.jpg", "10.jpg"]);
+}
+
+#[test]
+fn loaders_and_editors_enforce_invariants_and_legacy_group_rules() {
+    // Empty categories rejected across LP and Meo JSON
+    let empty_cat_lp = "1,0\n-\n-\n\n";
+    assert!(DocumentSession::from_lp_text(empty_cat_lp.into()).is_err());
+
+    let empty_cat_meo = r#"{"version":[1,0],"groupList":[],"transMap":{}}"#;
+    assert!(DocumentSession::from_meo_json(empty_cat_meo.into()).is_err());
+
+    // Out-of-bounds category_index / groupId rejected
+    let oob_lp = "1,0\n-\n框内\n-\n\n>>>>>>>>[01.jpg]<<<<<<<<\n----------------[1]----------------[0.5,0.5,3]\nhi\n";
+    assert!(DocumentSession::from_lp_text(oob_lp.into()).is_err());
+
+    let oob_meo = r#"{"version":[1,0],"groupList":[{"name":"框内","color":"FF0000"}],"transMap":{"01.jpg":[{"index":1,"groupId":5,"x":0.5,"y":0.5,"text":"hi"}]}}"#;
+    assert!(DocumentSession::from_meo_json(oob_meo.into()).is_err());
+
+    // Duplicate categories & duplicate pages rejected
+    let dup_cat_meo = r#"{"version":[1,0],"groupList":[{"name":"框内","color":"FF0000"},{"name":"框内","color":"00FF00"}],"transMap":{}}"#;
+    assert!(DocumentSession::from_meo_json(dup_cat_meo.into()).is_err());
+
+    let dup_page_lp = "1,0\n-\n框内\n-\n\n>>>>>>>>[01.jpg]<<<<<<<<\n----------------[1]----------------[0.1,0.1,1]\na\n\n>>>>>>>>[01.jpg]<<<<<<<<\n----------------[1]----------------[0.2,0.2,1]\nb\n";
+    assert!(DocumentSession::from_lp_text(dup_page_lp.into()).is_err());
+
+    // Legacy TransGroup constraint: no whitespace or '|' in category names
+    let session = DocumentSession::new();
+    assert!(session.add_category("bad name".into(), None).is_err());
+    assert!(session.add_category("bad|name".into(), None).is_err());
+    assert!(
+        session
+            .update_category(0, "a b".into(), "FF0000".into())
+            .is_err()
+    );
+    assert!(
+        session
+            .update_category(0, "a|b".into(), "FF0000".into())
+            .is_err()
+    );
+}
+
+#[test]
+fn coalescing_pops_noop_and_breaks_across_undo_redo() {
+    let session = DocumentSession::new();
+    let page = session.add_page("01.jpg".into()).unwrap();
+    let label = session
+        .add_label(page, 0.2, 0.3, 0, "原稿".into())
+        .unwrap();
+    session.mark_saved();
+    assert!(!session.is_dirty());
+
+    // Type then backspace back to original value -> coalesced no-op popped -> clean again!
+    session
+        .set_label_translation(page, label, "原稿A".into(), false)
+        .unwrap();
+    assert!(session.is_dirty());
+    session
+        .set_label_translation(page, label, "原稿".into(), true)
+        .unwrap();
+    assert!(!session.is_dirty());
+
+    // Drag out then back to original coords -> coalesced no-op popped -> clean again!
+    session
+        .move_label_position(page, label, 0.6, 0.7, false)
+        .unwrap();
+    assert!(session.is_dirty());
+    session
+        .move_label_position(page, label, 0.2, 0.3, true)
+        .unwrap();
+    assert!(!session.is_dirty());
+
+    // Undo breaks coalescing so a later `coalesce: true` edit doesn't merge into prior entry
+    session
+        .set_label_translation(page, label, "第一次".into(), false)
+        .unwrap();
+    session
+        .move_label_position(page, label, 0.5, 0.5, false)
+        .unwrap();
+    session.undo().unwrap(); // reverts move; top of undo stack is "第一次"
+    session
+        .set_label_translation(page, label, "第二次".into(), true)
+        .unwrap();
+    session.undo().unwrap(); // must revert only to "第一次", not "原稿"!
+    assert_eq!(
+        session.snapshot().pages[0].labels[0].translation,
+        "第一次"
+    );
+}
+
+#[test]
+fn atomic_save_writes_cleanly_without_leaving_temp_files() {
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "labelplus_atomic_test_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+
+    let session = DocumentSession::new();
+    session
+        .update_category(0, "框内".into(), "ABCDEF".into())
+        .unwrap();
+    let page = session.add_page("001.jpg".into()).unwrap();
+    session
+        .add_label(page, 0.5, 0.5, 0, "测试原子写入".into())
+        .unwrap();
+
+    let file_path = tmp_dir.join("project.json");
+    session
+        .save_to_file(file_path.to_string_lossy().into(), DocumentFormat::MeoJson)
+        .unwrap();
+    // Overwrite same path a second time
+    session
+        .set_label_translation(page, 0, "第二次原子写入".into(), false)
+        .unwrap();
+    session
+        .save_to_file(file_path.to_string_lossy().into(), DocumentFormat::MeoJson)
+        .unwrap();
+
+    let reloaded = DocumentSession::from_file(file_path.to_string_lossy().into()).unwrap();
+    assert_eq!(
+        reloaded.snapshot().pages[0].labels[0].translation,
+        "第二次原子写入"
+    );
+    assert_eq!(reloaded.snapshot().categories[0].color_hex, "ABCDEF");
+
+    // Ensure no leftover temporary files in directory
+    let entries: Vec<_> = std::fs::read_dir(&tmp_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .collect();
+    assert_eq!(entries.len(), 1);
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn presets_and_single_page_export_keep_undo_and_dirty_clean() {
+    let presets = vec![
+        CategoryPreset {
+            name: "台词".into(),
+            color_hex: "#112233".into(),
+        },
+        CategoryPreset {
+            name: "拟声".into(),
+            color_hex: "#445566".into(),
+        },
+    ];
+    let session =
+        DocumentSession::with_presets_and_pages(
+            presets.clone(),
+            vec!["01.jpg".into(), "02.jpg".into()],
+            DocumentFormat::MeoJson,
+        )
+        .unwrap();
+    let snap = session.snapshot();
+    assert!(!snap.is_dirty);
+    assert!(!snap.can_undo);
+    assert_eq!(snap.source_format, DocumentFormat::MeoJson);
+    assert_eq!(snap.categories.len(), 2);
+    assert_eq!(snap.categories[0].name, "台词");
+    assert_eq!(snap.categories[0].color_hex, "112233");
+    assert_eq!(snap.pages.len(), 2);
+    assert_eq!(snap.pages[0].name, "01.jpg");
+    assert_eq!(snap.pages[1].name, "02.jpg");
+
+    // Applying preset colors to LP text does not mark session dirty
+    let lp = "1,0\n-\n台词\n其他\n-\n备注\n\n\n>>>>>>>>[01.jpg]<<<<<<<<\n----------------[1]----------------[0.2000,0.3000,1]\n第一页\n\n>>>>>>>>[02.jpg]<<<<<<<<\n----------------[1]----------------[0.4000,0.5000,2]\n第二页\n\n";
+    let lp_session = DocumentSession::from_lp_text(lp.into()).unwrap();
+    lp_session.apply_preset_colors(presets);
+    assert!(!lp_session.is_dirty());
+    assert!(!lp_session.can_undo());
+    assert_eq!(lp_session.snapshot().categories[0].color_hex, "112233");
+
+    // Single-page LP export contains only requested page
+    let single_page = lp_session.export_page_lp_text(1).unwrap();
+    let parsed_single = DocumentSession::from_lp_text(single_page).unwrap();
+    let single_snap = parsed_single.snapshot();
+    assert_eq!(single_snap.pages.len(), 1);
+    assert_eq!(single_snap.pages[0].name, "02.jpg");
+    assert_eq!(single_snap.pages[0].labels[0].translation, "第二页");
+}
+
+#[test]
+fn label_runtime_ids_stay_stable_across_reorder_delete_and_undo_redo() {
+    let session = DocumentSession::new();
+    let p0 = session.add_page("01.jpg".into()).unwrap();
+    session.add_label(p0, 0.1, 0.1, 0, "A".into()).unwrap();
+    session.add_label(p0, 0.2, 0.2, 0, "B".into()).unwrap();
+    session.add_label(p0, 0.3, 0.3, 0, "C".into()).unwrap();
+
+    let snap0 = session.snapshot();
+    let id_a = snap0.pages[0].labels[0].runtime_id;
+    let id_b = snap0.pages[0].labels[1].runtime_id;
+    let id_c = snap0.pages[0].labels[2].runtime_id;
+    assert!(id_a > 0 && id_b > id_a && id_c > id_b);
+
+    // Delete A -> B becomes index 0 with id_b
+    session.remove_label(p0, 0).unwrap();
+    assert_eq!(session.snapshot().pages[0].labels[0].runtime_id, id_b);
+
+    // Undo delete A -> A returns at index 0 with id_a, B returns at index 1 with id_b
+    session.undo().unwrap();
+    let after_undo = session.snapshot();
+    assert_eq!(after_undo.pages[0].labels[0].runtime_id, id_a);
+    assert_eq!(after_undo.pages[0].labels[1].runtime_id, id_b);
+
+    // Reorder C to index 0, then undo and redo
+    session.reorder_label(p0, 2, 0).unwrap();
+    assert_eq!(session.snapshot().pages[0].labels[0].runtime_id, id_c);
+    session.undo().unwrap();
+    assert_eq!(session.snapshot().pages[0].labels[2].runtime_id, id_c);
+    session.redo().unwrap();
+    assert_eq!(session.snapshot().pages[0].labels[0].runtime_id, id_c);
+
+    // Remove entire page and undo -> all runtime_ids preserved
+    session.remove_page(p0).unwrap();
+    session.undo().unwrap();
+    let ids: Vec<u64> = session.snapshot().pages[0]
+        .labels
+        .iter()
+        .map(|l| l.runtime_id)
+        .collect();
+    assert_eq!(ids, vec![id_c, id_a, id_b]);
+}
+
+#[test]
+fn batch_translations_single_undo_and_backup_preserves_dirty_state() {
+    let session = DocumentSession::new();
+    let p0 = session.add_page("01.jpg".into()).unwrap();
+    session.add_label(p0, 0.1, 0.1, 0, "繁體字...".into()).unwrap();
+    session.add_label(p0, 0.2, 0.2, 0, "測試。。".into()).unwrap();
+    session.mark_saved();
+    assert!(!session.is_dirty());
+
+    let changed = session
+        .batch_set_translations(
+            vec![
+                TranslationUpdate {
+                    page_index: 0,
+                    label_index: 0,
+                    translation: "繁体字…".into(),
+                },
+                TranslationUpdate {
+                    page_index: 0,
+                    label_index: 1,
+                    translation: "测试…".into(),
+                },
+            ],
+            "Batch Convert".into(),
+        )
+        .unwrap();
+    assert_eq!(changed, 2);
+    assert!(session.is_dirty());
+    assert_eq!(session.snapshot().pages[0].labels[0].translation, "繁体字…");
+    assert_eq!(session.snapshot().pages[0].labels[1].translation, "测试…");
+
+    // Writing backup does NOT clear dirty flag
+    let tmp_bak = std::env::temp_dir().join(format!(
+        "labelplus_bak_test_{}.bak",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&tmp_bak);
+    session
+        .write_backup_file(tmp_bak.to_string_lossy().into())
+        .unwrap();
+    assert!(session.is_dirty());
+    let loaded_bak = DocumentSession::from_file(tmp_bak.to_string_lossy().into()).unwrap();
+    assert_eq!(loaded_bak.snapshot().pages[0].labels[0].translation, "繁体字…");
+    assert!(!loaded_bak.is_dirty());
+    assert_eq!(loaded_bak.snapshot().source_format, DocumentFormat::MeoJson);
+
+    // mark_recovered restores target format (LpText) and forces is_dirty == true until saved
+    loaded_bak.mark_recovered(DocumentFormat::LpText);
+    assert!(loaded_bak.is_dirty());
+    assert_eq!(loaded_bak.snapshot().source_format, DocumentFormat::LpText);
+    let _ = std::fs::remove_file(&tmp_bak);
+
+    // Single undo reverts all batch edits and restores clean state
+    session.undo().unwrap();
+    assert!(!session.is_dirty());
+    assert_eq!(session.snapshot().pages[0].labels[0].translation, "繁體字...");
+    assert_eq!(session.snapshot().pages[0].labels[1].translation, "測試。。");
+}
+
+#[test]
+fn diff_projects_handles_mid_page_deletion_addition_movement_and_cjk_char_diff() {
+    let ref_session = DocumentSession::new();
+    let p0 = ref_session.add_page("001.jpg".into()).unwrap();
+    ref_session.add_label(p0, 0.15, 0.20, 0, "你好世界".into()).unwrap(); // #1 -> modified text
+    ref_session.add_label(p0, 0.50, 0.25, 0, "将被删除的台词".into()).unwrap(); // #2 -> deleted!
+    ref_session.add_label(p0, 0.30, 0.60, 0, "后面原本第三条".into()).unwrap(); // #3 -> stays aligned despite #2 deletion!
+    ref_session.add_label(p0, 0.70, 0.75, 1, "远处移动的拟声词".into()).unwrap(); // #4 -> moved far, matched by text!
+
+    let cand_session = DocumentSession::new();
+    let cp0 = cand_session.add_page("001.jpg".into()).unwrap();
+    cand_session.add_label(cp0, 0.15, 0.20, 0, "你好，新世界".into()).unwrap(); // candidate #0 -> matches ref #0
+    cand_session.add_label(cp0, 0.30, 0.60, 0, "后面原本第三条".into()).unwrap(); // candidate #1 -> matches ref #2 (unchanged!)
+    cand_session.add_label(cp0, 0.88, 0.85, 1, "远处移动的拟声词".into()).unwrap(); // candidate #2 -> matches ref #3 (moved!)
+    cand_session.add_label(cp0, 0.20, 0.85, 0, "校对全新补上的台词".into()).unwrap(); // candidate #3 -> Added!
+
+    let diff = diff_projects(ref_session.snapshot(), cand_session.snapshot());
+    assert_eq!(diff.pages.len(), 1);
+    assert_eq!(diff.total_unchanged, 1);
+    assert_eq!(diff.total_modified, 2);
+    assert_eq!(diff.total_added, 1);
+    assert_eq!(diff.total_deleted, 1);
+
+    let entries = &diff.pages[0].entries;
+    // Ref #0 <-> Cand #0: text modified with inline CJK diff
+    let e0 = entries
+        .iter()
+        .find(|e| e.candidate_index == Some(0))
+        .unwrap();
+    assert_eq!(e0.status, LabelDiffStatus::Modified);
+    assert_eq!(e0.reference_index, Some(0));
+    assert!(e0.text_changed);
+    assert!(!e0.position_changed);
+    assert!(e0.text_diff.iter().any(|s| s.kind == DiffSegmentKind::Insert && s.text.contains("，新")));
+
+    // Ref #2 <-> Cand #1: stayed aligned & unchanged even though ref #1 was deleted!
+    let e1 = entries
+        .iter()
+        .find(|e| e.candidate_index == Some(1))
+        .unwrap();
+    assert_eq!(e1.status, LabelDiffStatus::Unchanged);
+    assert_eq!(e1.reference_index, Some(2));
+
+    // Ref #3 <-> Cand #2: moved beyond 0.12 distance, still matched by text similarity!
+    let e2 = entries
+        .iter()
+        .find(|e| e.candidate_index == Some(2))
+        .unwrap();
+    assert_eq!(e2.status, LabelDiffStatus::Modified);
+    assert_eq!(e2.reference_index, Some(3));
+    assert!(e2.position_changed);
+    assert!(!e2.text_changed);
+
+    // Cand #3: Added
+    let e3 = entries
+        .iter()
+        .find(|e| e.candidate_index == Some(3))
+        .unwrap();
+    assert_eq!(e3.status, LabelDiffStatus::Added);
+    assert_eq!(e3.reference_index, None);
+
+    // Ref #1: Deleted
+    let del = entries
+        .iter()
+        .find(|e| e.status == LabelDiffStatus::Deleted)
+        .unwrap();
+    assert_eq!(del.reference_index, Some(1));
+    assert_eq!(del.candidate_index, None);
+    assert_eq!(del.reference_text, "将被删除的台词");
+}
+
+#[test]
+fn diff_does_not_pair_distant_empty_labels_and_editing_clears_proofread_confirmed() {
+    // 1. Deleting an empty label at (0.1, 0.1) and adding an empty label at (0.8, 0.8)
+    // must produce 1 Deleted + 1 Added (NOT a cross-page Modified position_changed!)
+    let ref_s = DocumentSession::new();
+    let rp = ref_s.add_page("01.jpg".into()).unwrap();
+    ref_s.add_label(rp, 0.1, 0.1, 0, "".into()).unwrap();
+
+    let cand_s = DocumentSession::new();
+    let cp = cand_s.add_page("01.jpg".into()).unwrap();
+    cand_s.add_label(cp, 0.8, 0.8, 0, "   ".into()).unwrap();
+
+    let page_diff = diff_single_page(
+        "01.jpg".into(),
+        ref_s.snapshot().categories,
+        cand_s.snapshot().categories,
+        ref_s.snapshot().pages[0].labels.clone(),
+        cand_s.snapshot().pages[0].labels.clone(),
+    );
+    assert_eq!(page_diff.modified_count, 0);
+    assert_eq!(page_diff.deleted_count, 1);
+    assert_eq!(page_diff.added_count, 1);
+
+    // 2. Editing translation on a label with proofread_confirmed = true clears
+    // proofread_confirmed so effective_text updates immediately, and undo restores it!
+    let session = DocumentSession::new();
+    let page = session.add_page("01.jpg".into()).unwrap();
+    session
+        .add_label(page, 0.5, 0.5, 0, "旧初翻".into())
+        .unwrap();
+    session
+        .set_label_proofread(page, 0, "外部已确认校对".into(), true)
+        .unwrap();
+    assert_eq!(session.snapshot().pages[0].labels[0].effective_text, "外部已确认校对");
+
+    session
+        .set_label_translation(0, 0, "最新编辑文本".into(), false)
+        .unwrap();
+    let edited = &session.snapshot().pages[0].labels[0];
+    assert!(!edited.proofread_confirmed);
+    assert_eq!(edited.effective_text, "最新编辑文本");
+
+    session.undo().unwrap();
+    let reverted = &session.snapshot().pages[0].labels[0];
+    assert!(reverted.proofread_confirmed);
+    assert_eq!(reverted.effective_text, "外部已确认校对");
+}
+
+#[test]
+fn atomic_page_transactions_support_single_step_undo_and_swap_renames() {
+    let session = DocumentSession::new();
+    let p0 = session.add_page("001.jpg".into()).unwrap();
+    let p1 = session.add_page("002.jpg".into()).unwrap();
+    session.add_label(p0, 0.2, 0.2, 0, "页1台词".into()).unwrap();
+    session.add_label(p1, 0.5, 0.5, 0, "页2台词".into()).unwrap();
+    let id1 = session.snapshot().pages[0].labels[0].runtime_id;
+    let id2 = session.snapshot().pages[1].labels[0].runtime_id;
+
+    // 1. Atomic sync_pages: drop 002.jpg, add 003.jpg, reorder to ["003.jpg", "001.jpg"] in ONE step
+    session
+        .sync_pages(vec!["003.jpg".into(), "001.jpg".into()], "管理项目图片".into())
+        .unwrap();
+    let synced = session.snapshot();
+    assert_eq!(
+        synced.pages.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+        vec!["003.jpg", "001.jpg"]
+    );
+    assert_eq!(synced.pages[1].labels[0].runtime_id, id1);
+
+    // Single undo restores 002.jpg + original order + exact runtime_ids!
+    session.undo().unwrap();
+    let after_undo = session.snapshot();
+    assert_eq!(
+        after_undo.pages.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+        vec!["001.jpg", "002.jpg"]
+    );
+    assert_eq!(after_undo.pages[0].labels[0].runtime_id, id1);
+    assert_eq!(after_undo.pages[1].labels[0].runtime_id, id2);
+
+    // 2. Atomic batch_rename_pages handles direct swap 001.jpg <-> 002.jpg with ONE undo step (no temp names!)
+    let renamed = session
+        .batch_rename_pages(
+            vec![
+                PageRenameEntry {
+                    page_index: 0,
+                    new_name: "002.jpg".into(),
+                },
+                PageRenameEntry {
+                    page_index: 1,
+                    new_name: "001.jpg".into(),
+                },
+            ],
+            "匹配图片文件名".into(),
+        )
+        .unwrap();
+    assert_eq!(renamed, 2);
+    assert_eq!(
+        session.snapshot().pages.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+        vec!["002.jpg", "001.jpg"]
+    );
+    session.undo().unwrap();
+    assert_eq!(
+        session.snapshot().pages.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+        vec!["001.jpg", "002.jpg"]
+    );
+
+    // 3. Atomic restore_page_with_labels adds page + labels in ONE undo step
+    let restored_idx = session
+        .restore_page_with_labels(
+            "003.jpg".into(),
+            vec![RestoreLabelInput {
+                x: 0.3,
+                y: 0.4,
+                category_index: 0,
+                translation: "恢复页台词".into(),
+            }],
+            "恢复缺失页面".into(),
+        )
+        .unwrap();
+    assert_eq!(restored_idx, 2);
+    assert_eq!(session.snapshot().pages[2].labels[0].translation, "恢复页台词");
+    session.undo().unwrap();
+    assert_eq!(session.snapshot().pages.len(), 2);
+}
+
+#[test]
+fn lp_delimiter_guards_reject_malformed_page_names_and_forged_comment_headers() {
+    let session = DocumentSession::new();
+    // Reject newlines and LP page header delimiters in page names
+    assert!(session.add_page("01.jpg\n02.jpg".into()).is_err());
+    assert!(session.add_page("01.jpg]<<<<<<<<".into()).is_err());
+    assert!(session.add_page(">>>>>>>>[01.jpg".into()).is_err());
+
+    let p0 = session.add_page("01.jpg".into()).unwrap();
+    assert!(session.rename_page(p0, "bad\rname.jpg".into()).is_err());
+    assert!(session.rename_page(p0, "bad]<<<<<<<<.jpg".into()).is_err());
+
+    // Reject forged LP page header line inside project comment, allow normal multiline comments
+    assert!(
+        session
+            .set_comment("正常备注\n>>>>>>>>[fake.jpg]<<<<<<<<\n续行".into())
+            .is_err()
+    );
+    assert!(session.set_comment("第一行备注\n第二行备注".into()).is_ok());
+}
+
+#[test]
+fn format_loader_clamps_out_of_range_coords_and_atomic_write_preserves_symlinks() {
+    // 1. Out-of-range coordinates in legacy/external files are clamped to [0.0, 1.0]
+    let meo = r#"{
+        "version": [1, 0],
+        "comment": "",
+        "groupList": [{ "name": "框内", "color": "FF0000" }],
+        "transMap": {
+            "01.jpg": [{ "index": 1, "groupId": 0, "x": -0.25, "y": 1.45, "text": "越界点" }]
+        }
+    }"#;
+    let session = DocumentSession::from_meo_json(meo.into()).unwrap();
+    let lbl = &session.snapshot().pages[0].labels[0];
+    assert!((lbl.x - 0.0).abs() < 1e-9);
+    assert!((lbl.y - 1.0).abs() < 1e-9);
+
+    // 2. Atomic write through a symlink updates target in-place and preserves the symlink
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!(
+            "lp-symlink-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let real_dir = base.join("real");
+        let link_dir = base.join("link");
+        std::fs::create_dir_all(&real_dir).unwrap();
+        std::fs::create_dir_all(&link_dir).unwrap();
+
+        let target_file = real_dir.join("chapter.txt");
+        let link_file = link_dir.join("chapter.txt");
+        session
+            .save_to_file(target_file.to_string_lossy().into_owned(), DocumentFormat::LpText)
+            .unwrap();
+        symlink(&target_file, &link_file).unwrap();
+
+        session
+            .set_label_translation(0, 0, "经软链更新".into(), false)
+            .unwrap();
+        session
+            .save_to_file(link_file.to_string_lossy().into_owned(), DocumentFormat::LpText)
+            .unwrap();
+
+        assert!(
+            std::fs::symlink_metadata(&link_file)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "symlink should be preserved after atomic save"
+        );
+        let reloaded =
+            DocumentSession::from_file(target_file.to_string_lossy().into_owned()).unwrap();
+        assert_eq!(reloaded.snapshot().pages[0].labels[0].translation, "经软链更新");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+#[test]
+fn lp_export_and_disk_save_share_identical_single_utf8_bom_contract() {
+    let session = DocumentSession::new();
+    let p0 = session.add_page("01.jpg".into()).unwrap();
+    let p1 = session.add_page("02.jpg".into()).unwrap();
+    session.add_label(p0, 0.25, 0.5, 0, "第一页".into()).unwrap();
+    session.add_label(p1, 0.75, 0.5, 1, "第二页".into()).unwrap();
+
+    // String exports are canonical BOM-free UTF-8 (matching Swift UniFFI `String` lift)
+    let exported = session.export_lp_text();
+    assert!(!exported.starts_with('\u{FEFF}'), "export_lp_text must be BOM-free");
+
+    let single_exported = session.export_page_lp_text(1).unwrap();
+    assert!(!single_exported.starts_with('\u{FEFF}'), "export_page_lp_text must be BOM-free");
+
+    let base = std::env::temp_dir().join(format!(
+        "lp-bom-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&base).unwrap();
+    let full_path = base.join("full.txt");
+    let page_path = base.join("page2.txt");
+
+    session
+        .save_to_file(full_path.to_string_lossy().into_owned(), DocumentFormat::LpText)
+        .unwrap();
+    session
+        .save_page_lp_text(1, page_path.to_string_lossy().into_owned())
+        .unwrap();
+
+    // Disk saves consistently prepend a single UTF-8 BOM to the exact bytes of `export_lp_text`
+    let full_bytes = std::fs::read(&full_path).unwrap();
+    let page_bytes = std::fs::read(&page_path).unwrap();
+    let expected_full: Vec<u8> = [UTF8_BOM, exported.as_bytes()].concat();
+    let expected_page: Vec<u8> = [UTF8_BOM, single_exported.as_bytes()].concat();
+    assert_eq!(full_bytes, expected_full);
+    assert_eq!(page_bytes, expected_page);
+
+    // Reloading both BOM-prefixed disk files and BOM-free strings works identically
+    assert_eq!(
+        DocumentSession::from_file(full_path.to_string_lossy().into_owned())
+            .unwrap()
+            .export_lp_text(),
+        exported
+    );
+    assert_eq!(
+        DocumentSession::from_lp_text(exported.clone())
+            .unwrap()
+            .export_lp_text(),
+        exported
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}
