@@ -1,4 +1,5 @@
 import Combine
+import CoreGraphics
 import Foundation
 import LabelPlusEngine
 
@@ -86,4 +87,37 @@ final class WorkspaceSheetRouter: ObservableObject {
     @Published var multiMergeInitialDirectory: URL?
     @Published var multiMergeInitialFiles: [URL] = []
     @Published var lastErrorMessage: String?
+}
+
+/// Isolated observable state for manual/automatic update checks so toggling the
+/// checking indicator never invalidates the main document workspace.
+@MainActor
+final class UpdateCheckState: ObservableObject {
+    @Published var isCheckingUpdates: Bool = false
+}
+
+/// Lightweight observable file/directory context for the Export Settings template preview.
+/// Synced only when the active file URL or images directory changes, keeping Settings
+/// completely decoupled from `WorkspaceViewModel.objectWillChange`.
+@MainActor
+final class ExportPreviewContextState: ObservableObject {
+    @Published var currentFileURL: URL?
+    @Published var imagesDirectoryURL: URL?
+}
+
+/// Narrow action closures injected into `SettingsView` so Settings tabs never depend
+/// directly on `WorkspaceViewModel`.
+struct SettingsActions {
+    let checkForUpdates: @MainActor () async -> Void
+    let applyPresetColors: @MainActor () -> Void
+}
+
+/// Isolated high-frequency canvas viewport state (zoom scale, viewport size, and
+/// one-shot auto-center requests) so pinch/wheel zooming and pane resizing only update
+/// the canvas representable and corner zoom HUD instead of invalidating the entire workspace.
+@MainActor
+final class CanvasViewportState: ObservableObject {
+    @Published var scale: Double = 0.8
+    @Published var viewportSize: CGSize = .zero
+    @Published var centerRequest: CanvasCenterRequest?
 }

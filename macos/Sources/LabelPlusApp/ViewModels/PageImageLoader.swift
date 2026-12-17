@@ -10,6 +10,7 @@ final class WorkspaceHUDState: ObservableObject {
     @Published var cursorCoords: (x: Double, y: Double)?
     @Published var elapsedSeconds: Int = 0
     @Published var lastBackupDate: Date?
+    @Published var statusMessage: String = "就绪"
 
     var formattedElapsedTime: String {
         let hours = elapsedSeconds / 3600

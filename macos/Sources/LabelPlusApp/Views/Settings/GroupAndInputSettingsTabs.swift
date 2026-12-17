@@ -3,7 +3,7 @@ import SwiftUI
 
 struct GroupSettingsTab: View {
     @ObservedObject var settingsStore: AppSettingsStore
-    @ObservedObject var viewModel: WorkspaceViewModel
+    let applyPresetColors: @MainActor () -> Void
 
     private var validationWarning: String? {
         var seen = Set<String>()
@@ -118,7 +118,7 @@ struct GroupSettingsTab: View {
                     settingsStore.presetGroups = PresetGroupItem.defaultItems
                 }
                 Button(settingsStore.t("settings.group.sync_colors")) {
-                    viewModel.applyPresetColorsToCurrentSession()
+                    applyPresetColors()
                 }
                 .help(settingsStore.t("settings.group.sync_colors_help"))
 

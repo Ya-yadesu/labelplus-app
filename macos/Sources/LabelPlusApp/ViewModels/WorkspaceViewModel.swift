@@ -99,14 +99,10 @@ final class WorkspaceViewModel: ObservableObject {
 
     @Published var workMode: WorkMode = .label
     @Published var viewMode: ViewMode
-    @Published var canvasScale: Double = 0.8
-    @Published var canvasViewportSize: CGSize = .zero
-    @Published var canvasCenterRequest: CanvasCenterRequest?
     @Published var cachedCurrentImageURL: URL?
     @Published var isEditorExpanded: Bool = true
     @Published var markedLabelIDs: Set<UInt64> = []
     @Published var isConvertingScript: Bool = false
-    @Published var isCheckingUpdates: Bool = false
 
     // Dual-File Review & Proofread Mode (3-state: translation / proofreadDual / proofreadSingleHidden)
     @Published var reviewMode: ReviewSessionMode = .translation
@@ -124,10 +120,19 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var sessionGeneration: Int = 0
     @Published private(set) var totalCharCount: Int = 0
 
-    @Published var currentFileURL: URL?
+    @Published var currentFileURL: URL? {
+        didSet {
+            if exportPreviewState.currentFileURL != currentFileURL {
+                exportPreviewState.currentFileURL = currentFileURL
+            }
+        }
+    }
     @Published var imagesDirectoryURL: URL? {
         didSet {
             if oldValue != imagesDirectoryURL {
+                if exportPreviewState.imagesDirectoryURL != imagesDirectoryURL {
+                    exportPreviewState.imagesDirectoryURL = imagesDirectoryURL
+                }
                 imageLoader.invalidateAll()
                 refreshCachedCurrentImageURL()
                 refreshMissingPageCountOnDisk(force: true)
@@ -135,11 +140,16 @@ final class WorkspaceViewModel: ObservableObject {
         }
     }
     @Published var missingPageCountOnDisk: Int = 0
-    @Published var statusMessage: String = "就绪"
 
-    /// Isolated high-frequency HUD state (hover coords & elapsed timer) so updates
-    /// only redraw `StatsBarView` instead of invalidating the canvas.
+    /// Isolated high-frequency HUD state (hover coords, elapsed timer & status message)
+    /// so updates only redraw `StatsBarView` instead of invalidating the canvas.
     let hudState = WorkspaceHUDState()
+    /// Isolated update-check state so checking for updates never invalidates workspace views.
+    let updateState = UpdateCheckState()
+    /// Isolated file/directory context for Export Settings template preview.
+    let exportPreviewState = ExportPreviewContextState()
+    /// Isolated high-frequency canvas viewport state (zoom, viewport size, auto-center).
+    let viewportState = CanvasViewportState()
     /// Isolated hover preview state for canvas label floating popovers.
     let canvasHoverState = CanvasHoverState()
     /// Isolated Search & Replace state so typing queries never redraws the canvas or label list.
@@ -150,6 +160,27 @@ final class WorkspaceViewModel: ObservableObject {
     let imageLoader = PageImageLoader()
 
     // MARK: - Sub-State Forwarding Accessors (do not fire `WorkspaceViewModel.objectWillChange`)
+
+    var statusMessage: String {
+        get { hudState.statusMessage }
+        set { hudState.statusMessage = newValue }
+    }
+    var isCheckingUpdates: Bool {
+        get { updateState.isCheckingUpdates }
+        set { updateState.isCheckingUpdates = newValue }
+    }
+    var canvasScale: Double {
+        get { viewportState.scale }
+        set { viewportState.scale = newValue }
+    }
+    var canvasViewportSize: CGSize {
+        get { viewportState.viewportSize }
+        set { viewportState.viewportSize = newValue }
+    }
+    var canvasCenterRequest: CanvasCenterRequest? {
+        get { viewportState.centerRequest }
+        set { viewportState.centerRequest = newValue }
+    }
 
     var formatCheckerIssues: [FormatIssue] {
         get { sheetRouter.formatCheckerIssues }

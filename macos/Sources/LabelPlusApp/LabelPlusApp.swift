@@ -295,12 +295,12 @@ struct LabelPlusApp: App {
         .commands {
             // 应用菜单「检查更新…」
             CommandGroup(after: .appInfo) {
-                Button(settingsStore.t("menu.check_update")) {
-                    Task {
-                        await viewModel.checkForUpdates(userInitiated: true)
-                    }
+                CheckForUpdatesMenuButton(
+                    settingsStore: settingsStore,
+                    updateState: viewModel.updateState
+                ) {
+                    await viewModel.checkForUpdates(userInitiated: true)
                 }
-                .disabled(viewModel.isCheckingUpdates)
             }
 
             // 文件菜单（以图片目录与翻译文件为核心，自动按文件所在目录加载图片）
@@ -721,7 +721,16 @@ struct LabelPlusApp: App {
         Settings {
             SettingsView(
                 settingsStore: settingsStore,
-                viewModel: viewModel,
+                updateState: viewModel.updateState,
+                exportPreviewState: viewModel.exportPreviewState,
+                actions: SettingsActions(
+                    checkForUpdates: {
+                        await viewModel.checkForUpdates(userInitiated: true)
+                    },
+                    applyPresetColors: {
+                        viewModel.applyPresetColorsToCurrentSession()
+                    }
+                ),
                 onSettingsWindowAttached: { window in
                     appDelegate.registerSettingsWindow(window)
                 }
@@ -733,5 +742,20 @@ struct LabelPlusApp: App {
                 listDensity: settingsStore.listDensity
             )
         }
+    }
+}
+
+private struct CheckForUpdatesMenuButton: View {
+    @ObservedObject var settingsStore: AppSettingsStore
+    @ObservedObject var updateState: UpdateCheckState
+    let action: @MainActor () async -> Void
+
+    var body: some View {
+        Button(settingsStore.t("menu.check_update")) {
+            Task {
+                await action()
+            }
+        }
+        .disabled(updateState.isCheckingUpdates)
     }
 }

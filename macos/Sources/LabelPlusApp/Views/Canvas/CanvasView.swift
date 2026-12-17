@@ -24,6 +24,7 @@ struct CanvasWorkspaceView: View {
                 if viewModel.currentPage != nil {
                     CanvasCornerHUDLayer(
                         viewModel: viewModel,
+                        viewportState: viewModel.viewportState,
                         viewportWidth: geo.size.width
                     )
                 }
@@ -81,6 +82,7 @@ struct CanvasView: View {
         ZStack(alignment: .topLeading) {
             InteractiveCanvasRepresentable(
                 viewModel: viewModel,
+                viewportState: viewModel.viewportState,
                 settingsStore: settingsStore,
                 appearance: ds,
                 cachedImage: loadedImageForCurrentPage,
