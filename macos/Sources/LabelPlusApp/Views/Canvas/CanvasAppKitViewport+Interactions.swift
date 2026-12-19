@@ -6,7 +6,7 @@ extension InteractiveCanvasRepresentable.Coordinator {
     // MARK: - Pointer & Context Menu Actions
 
     func hitTestLabel(atDocumentPoint point: CGPoint) -> Int? {
-        guard let page = viewModel.currentPage else { return nil }
+        guard let page = delegate.currentPage else { return nil }
         return CanvasViewportMath.hitTestLabelIndex(
             atDocumentPoint: point,
             labels: page.labels,
@@ -16,8 +16,8 @@ extension InteractiveCanvasRepresentable.Coordinator {
     }
 
     func hitTestDeletedGhost(atDocumentPoint point: CGPoint) -> LabelDiffEntry? {
-        guard viewModel.reviewMode.showsDualReviewUI,
-              let pageDiff = viewModel.currentPageDiff else {
+        guard delegate.reviewMode.showsDualReviewUI,
+              let pageDiff = delegate.currentPageDiff else {
             return nil
         }
         let hitRadius = max(effectivePinRadius, 7.0) + 4.0
@@ -37,15 +37,15 @@ extension InteractiveCanvasRepresentable.Coordinator {
 
     func handleDeletedGhostSelected(_ entry: LabelDiffEntry, clickCount: Int) {
         if clickCount >= 2 {
-            viewModel.restoreDeletedReferenceLabel(entry)
-            if let restoredID = viewModel.currentLabel?.runtimeId {
-                viewModel.canvasHoverState.suppressUntilExit(id: CanvasHoverPreviewModel.labelID(restoredID))
+            delegate.restoreDeletedReferenceLabel(entry)
+            if let restoredID = delegate.currentLabel?.runtimeId {
+                delegate.canvasHoverState.suppressUntilExit(id: CanvasHoverPreviewModel.labelID(restoredID))
             }
         } else {
             // Direct click on canvas ghost should not jump the viewport away from cursor
-            viewModel.selectDeletedReferenceEntry(entry, centerCanvas: false)
+            delegate.selectDeletedReferenceEntry(entry, centerCanvas: false)
             let refNum = Int(entry.referenceIndex ?? 0) + 1
-            viewModel.canvasHoverState.suppressUntilExit(
+            delegate.canvasHoverState.suppressUntilExit(
                 id: CanvasHoverPreviewModel.deletedGhostID(
                     referenceNumber: refNum,
                     candidateRuntimeID: entry.candidateRuntimeId
@@ -56,9 +56,9 @@ extension InteractiveCanvasRepresentable.Coordinator {
 
     func handlePinSelected(_ index: Int) {
         // Clicking directly on a pin on the canvas should never jump the viewport away from the cursor
-        viewModel.selectLabel(index, focusEditor: viewModel.workMode == .input, centerCanvas: false)
-        if let page = viewModel.currentPage, page.labels.indices.contains(index) {
-            viewModel.canvasHoverState.suppressUntilExit(
+        delegate.selectLabel(index, focusEditor: delegate.workMode == .input, centerCanvas: false)
+        if let page = delegate.currentPage, page.labels.indices.contains(index) {
+            delegate.canvasHoverState.suppressUntilExit(
                 id: CanvasHoverPreviewModel.labelID(page.labels[index].runtimeId)
             )
         }
@@ -69,18 +69,18 @@ extension InteractiveCanvasRepresentable.Coordinator {
         guard imgRect.width > 1, imgRect.height > 1 else { return }
         let nx = Double((documentPoint.x - imgRect.minX) / imgRect.width)
         let ny = Double((documentPoint.y - imgRect.minY) / imgRect.height)
-        viewModel.selectedLabelIndex = index
-        viewModel.moveLabel(labelIndex: index, x: nx, y: ny, coalesce: coalesce)
+        delegate.selectedLabelIndex = index
+        delegate.moveLabel(labelIndex: index, x: nx, y: ny, coalesce: coalesce)
     }
 
     func handleCanvasClick(atDocumentPoint point: CGPoint, clickCount: Int, modifiers: NSEvent.ModifierFlags) {
-        guard viewModel.currentPage != nil else { return }
+        guard delegate.currentPage != nil else { return }
         let imgRect = currentMetrics.imageRect
         guard imgRect.contains(point), imgRect.width > 1, imgRect.height > 1 else { return }
 
         let cmdPressed = modifiers.contains(.command)
         let shouldAdd: Bool
-        if viewModel.workMode == .label {
+        if delegate.workMode == .label {
             shouldAdd = (clickCount == 1)
         } else {
             shouldAdd = (cmdPressed && clickCount == 1) || (!cmdPressed && clickCount == 2)
@@ -89,30 +89,30 @@ extension InteractiveCanvasRepresentable.Coordinator {
 
         let nx = Double((point.x - imgRect.minX) / imgRect.width)
         let ny = Double((point.y - imgRect.minY) / imgRect.height)
-        viewModel.addLabel(x: nx, y: ny)
-        if let addedID = viewModel.currentLabel?.runtimeId {
-            viewModel.canvasHoverState.suppressUntilExit(id: CanvasHoverPreviewModel.labelID(addedID))
+        delegate.addLabel(x: nx, y: ny)
+        if let addedID = delegate.currentLabel?.runtimeId {
+            delegate.canvasHoverState.suppressUntilExit(id: CanvasHoverPreviewModel.labelID(addedID))
         }
     }
 
     func handleSecondaryClick(atDocumentPoint point: CGPoint, event: NSEvent, in view: NSView) {
-        guard let page = viewModel.currentPage else { return }
+        guard let page = delegate.currentPage else { return }
 
         if let idx = hitTestLabel(atDocumentPoint: point), idx < page.labels.count {
-            if viewModel.workMode == .label && !viewModel.reviewMode.showsDualReviewUI {
-                viewModel.removeLabel(at: idx)
+            if delegate.workMode == .label && !delegate.reviewMode.showsDualReviewUI {
+                delegate.removeLabel(at: idx)
                 return
             }
 
-            // Input mode or Dual-File Proofread Mode: native context menu on label pin
+            // Input mode or Proofread Mode: native context menu on label pin
             let label = page.labels[idx]
-            let isMarked = viewModel.isLabelMarked(runtimeID: label.runtimeId)
+            let isMarked = delegate.isLabelMarked(runtimeID: label.runtimeId)
             pendingContextMenuLabelIndex = idx
 
             let menu = NSMenu(title: "标号操作")
 
-            if viewModel.reviewMode.showsDualReviewUI {
-                let isDone = viewModel.isLabelReviewCompleted(runtimeID: label.runtimeId)
+            if delegate.reviewMode.showsDualReviewUI {
+                let isDone = delegate.isLabelReviewCompleted(runtimeID: label.runtimeId)
                 let doneItem = NSMenuItem(
                     title: isDone ? "取消校对完成 ✓" : "标记为校对完成 ✓",
                     action: #selector(contextMenuToggleReviewCompleted(_:)),
@@ -121,7 +121,7 @@ extension InteractiveCanvasRepresentable.Coordinator {
                 doneItem.target = self
                 menu.addItem(doneItem)
 
-                if let diff = viewModel.diffEntry(forCandidateLabelIndex: idx),
+                if let diff = delegate.diffEntry(forCandidateLabelIndex: idx),
                    diff.referenceIndex != nil,
                    diff.textChanged {
                     let revertItem = NSMenuItem(
@@ -144,7 +144,7 @@ extension InteractiveCanvasRepresentable.Coordinator {
             menu.addItem(markItem)
 
             let groupMenu = NSMenu(title: "移动到分组")
-            for cat in viewModel.snapshot.categories {
+            for cat in delegate.snapshot.categories {
                 let item = NSMenuItem(
                     title: cat.name,
                     action: #selector(contextMenuChangeGroup(_:)),
@@ -161,7 +161,7 @@ extension InteractiveCanvasRepresentable.Coordinator {
 
             menu.addItem(NSMenuItem.separator())
 
-            let displayNum = viewModel.displayNumber(forRawLabelIndex: idx, in: page) ?? (idx + 1)
+            let displayNum = delegate.displayNumber(forRawLabelIndex: idx, in: page) ?? (idx + 1)
 
             let deleteItem = NSMenuItem(
                 title: "删除标号 #\(displayNum)",
@@ -192,67 +192,67 @@ extension InteractiveCanvasRepresentable.Coordinator {
 
     @objc private func contextMenuToggleReviewCompleted(_ sender: NSMenuItem) {
         guard let idx = pendingContextMenuLabelIndex,
-              let page = viewModel.currentPage,
+              let page = delegate.currentPage,
               idx < page.labels.count else { return }
-        viewModel.toggleReviewCompleted(runtimeID: page.labels[idx].runtimeId)
+        delegate.toggleReviewCompleted(runtimeID: page.labels[idx].runtimeId)
     }
 
     @objc private func contextMenuRevertToReference(_ sender: NSMenuItem) {
         guard let idx = pendingContextMenuLabelIndex else { return }
-        viewModel.selectLabel(idx, focusEditor: false, centerCanvas: false)
-        viewModel.revertSelectedLabelToReference()
+        delegate.selectLabel(idx, focusEditor: false, centerCanvas: false)
+        delegate.revertSelectedLabelToReference()
     }
 
     @objc private func contextMenuRestoreDeletedGhost(_ sender: NSMenuItem) {
         guard let entry = pendingRestoreDeletedEntry else { return }
-        viewModel.restoreDeletedReferenceLabel(entry)
+        delegate.restoreDeletedReferenceLabel(entry)
     }
 
     @objc private func contextMenuToggleMark(_ sender: NSMenuItem) {
         guard let idx = pendingContextMenuLabelIndex,
-              let page = viewModel.currentPage,
+              let page = delegate.currentPage,
               idx < page.labels.count else { return }
-        let displayNum = viewModel.displayNumber(forRawLabelIndex: idx, in: page) ?? (idx + 1)
-        viewModel.toggleMark(label: page.labels[idx], displayNumber: displayNum)
+        let displayNum = delegate.displayNumber(forRawLabelIndex: idx, in: page) ?? (idx + 1)
+        delegate.toggleMark(label: page.labels[idx], displayNumber: displayNum)
     }
 
     @objc private func contextMenuChangeGroup(_ sender: NSMenuItem) {
         guard let idx = pendingContextMenuLabelIndex else { return }
-        viewModel.updateLabelCategory(labelIndex: idx, categoryIndex: UInt32(sender.tag))
+        delegate.updateLabelCategory(labelIndex: idx, categoryIndex: UInt32(sender.tag))
     }
 
     @objc private func contextMenuDeleteLabel(_ sender: NSMenuItem) {
         guard let idx = pendingContextMenuLabelIndex else { return }
-        viewModel.removeLabel(at: idx)
+        delegate.removeLabel(at: idx)
     }
 
     func updateHoverCoords(atDocumentPoint point: CGPoint?) {
-        guard let point, viewModel.currentPage != nil else {
-            viewModel.hudState.cursorCoords = nil
-            viewModel.canvasHoverState.clear()
+        guard let point, delegate.currentPage != nil else {
+            delegate.hudState.cursorCoords = nil
+            delegate.canvasHoverState.clear()
             return
         }
         let imgRect = currentMetrics.imageRect
         if imgRect.contains(point), imgRect.width > 1, imgRect.height > 1 {
             let nx = min(max(Double((point.x - imgRect.minX) / imgRect.width), 0), 1)
             let ny = min(max(Double((point.y - imgRect.minY) / imgRect.height), 0), 1)
-            viewModel.hudState.cursorCoords = (nx, ny)
+            delegate.hudState.cursorCoords = (nx, ny)
         } else {
-            viewModel.hudState.cursorCoords = nil
+            delegate.hudState.cursorCoords = nil
         }
         updateHoverPreview(atDocumentPoint: point)
     }
 
     func clearHoverPreview() {
-        viewModel.canvasHoverState.clear()
+        delegate.canvasHoverState.clear()
     }
 
     func updateHoverPreview(atDocumentPoint point: CGPoint?) {
         guard let point,
               !isSpacePressed,
-              let page = viewModel.currentPage,
+              let page = delegate.currentPage,
               let scrollView else {
-            viewModel.canvasHoverState.clear()
+            delegate.canvasHoverState.clear()
             return
         }
 
@@ -266,11 +266,11 @@ extension InteractiveCanvasRepresentable.Coordinator {
            hitIdx < page.labels.count {
             let label = page.labels[hitIdx]
             guard !label.isDeleted else {
-                viewModel.canvasHoverState.clear()
+                delegate.canvasHoverState.clear()
                 return
             }
-            let displayNum = viewModel.displayNumber(forRawLabelIndex: hitIdx, in: page) ?? (hitIdx + 1)
-            let cat = viewModel.snapshot.categories.first(where: { $0.index == label.categoryIndex })
+            let displayNum = delegate.displayNumber(forRawLabelIndex: hitIdx, in: page) ?? (hitIdx + 1)
+            let cat = delegate.snapshot.categories.first(where: { $0.index == label.categoryIndex })
             let catName = cat?.name ?? "分组 \(label.categoryIndex + 1)"
             let catHex = cat?.colorHex ?? "FF0000"
 
@@ -279,7 +279,7 @@ extension InteractiveCanvasRepresentable.Coordinator {
             let anchorInViewport = CGPoint(x: pinDocX - clipOrigin.x, y: pinDocY - clipOrigin.y)
 
             let kind: CanvasHoverPreviewKind
-            if viewModel.reviewMode == .proofreadDual {
+            if delegate.reviewMode == .proofreadDual {
                 if label.originIndex != nil {
                     let origText = label.originText ?? ""
                     let isModified = origText != label.effectiveText
@@ -311,7 +311,7 @@ extension InteractiveCanvasRepresentable.Coordinator {
                 )
             }
 
-            viewModel.canvasHoverState.scheduleHover(
+            delegate.canvasHoverState.scheduleHover(
                 CanvasHoverPreviewModel(
                     id: CanvasHoverPreviewModel.labelID(label.runtimeId),
                     anchorInViewport: anchorInViewport,
@@ -329,7 +329,7 @@ extension InteractiveCanvasRepresentable.Coordinator {
             let pinDocY = imgOrigin.y + CGFloat(ry) * scaledH
             let anchorInViewport = CGPoint(x: pinDocX - clipOrigin.x, y: pinDocY - clipOrigin.y)
             let refNum = Int(deletedGhost.referenceIndex ?? 0) + 1
-            viewModel.canvasHoverState.scheduleHover(
+            delegate.canvasHoverState.scheduleHover(
                 CanvasHoverPreviewModel(
                     id: CanvasHoverPreviewModel.deletedGhostID(
                         referenceNumber: refNum,
@@ -347,6 +347,6 @@ extension InteractiveCanvasRepresentable.Coordinator {
             return
         }
 
-        viewModel.canvasHoverState.scheduleHover(nil)
+        delegate.canvasHoverState.scheduleHover(nil)
     }
 }

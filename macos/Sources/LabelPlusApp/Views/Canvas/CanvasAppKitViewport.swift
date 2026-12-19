@@ -15,7 +15,7 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
     let baseSize: CGSize
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(viewModel: viewModel, settingsStore: settingsStore, appearance: appearance)
+        Coordinator(delegate: viewModel, settingsStore: settingsStore, appearance: appearance)
     }
 
     func makeNSView(context: Context) -> InteractiveCanvasScrollView {
@@ -43,7 +43,7 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
         coordinator.documentView = docView
 
         coordinator.syncFromSwiftUI(
-            viewModel: viewModel,
+            delegate: viewModel,
             settingsStore: settingsStore,
             appearance: appearance,
             cachedImage: cachedImage,
@@ -59,7 +59,7 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
             nsView.contentView.backgroundColor = appearance.canvasStageNSColor
         }
         context.coordinator.syncFromSwiftUI(
-            viewModel: viewModel,
+            delegate: viewModel,
             settingsStore: settingsStore,
             appearance: appearance,
             cachedImage: cachedImage,
@@ -73,7 +73,7 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
         weak var scrollView: InteractiveCanvasScrollView?
         weak var documentView: CanvasDocumentNSView?
 
-        var viewModel: WorkspaceViewModel
+        var delegate: any CanvasInteractionDelegate
         var settingsStore: AppSettingsStore
         var appearance: DSAppearance
         var cachedImage: CachedPageImage?
@@ -93,11 +93,11 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
         var pendingContextMenuLabelIndex: Int?
         var pendingRestoreDeletedEntry: LabelDiffEntry?
 
-        init(viewModel: WorkspaceViewModel, settingsStore: AppSettingsStore, appearance: DSAppearance) {
-            self.viewModel = viewModel
+        init(delegate: any CanvasInteractionDelegate, settingsStore: AppSettingsStore, appearance: DSAppearance) {
+            self.delegate = delegate
             self.settingsStore = settingsStore
             self.appearance = appearance
-            self.currentScale = viewModel.canvasScale
+            self.currentScale = delegate.canvasScale
         }
 
         var viewportSize: CGSize {
@@ -105,8 +105,8 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
             if size.width > 1, size.height > 1 {
                 return size
             }
-            return viewModel.canvasViewportSize.width > 1
-                ? viewModel.canvasViewportSize
+            return delegate.canvasViewportSize.width > 1
+                ? delegate.canvasViewportSize
                 : CGSize(width: 600, height: 600)
         }
 
@@ -124,28 +124,28 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
             updateDocumentLayout(preservingOrigin: scrollView?.contentView.bounds.origin)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                if self.viewModel.canvasViewportSize != newSize {
-                    self.viewModel.canvasViewportSize = newSize
+                if self.delegate.canvasViewportSize != newSize {
+                    self.delegate.canvasViewportSize = newSize
                 }
             }
         }
 
         func syncFromSwiftUI(
-            viewModel: WorkspaceViewModel,
+            delegate: any CanvasInteractionDelegate,
             settingsStore: AppSettingsStore,
             appearance: DSAppearance,
             cachedImage: CachedPageImage?,
             isLoadingImage: Bool,
             baseSize: CGSize
         ) {
-            self.viewModel = viewModel
+            self.delegate = delegate
             self.settingsStore = settingsStore
             self.appearance = appearance
             self.cachedImage = cachedImage
             self.isLoadingImage = isLoadingImage
 
             let oldScale = currentScale
-            let newScale = viewModel.canvasScale
+            let newScale = delegate.canvasScale
             let oldBaseSize = self.baseSize
             self.baseSize = baseSize
 
@@ -169,7 +169,7 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
 
             updateDocumentLayout(preservingOrigin: targetOrigin)
 
-            if let req = viewModel.canvasCenterRequest,
+            if let req = delegate.canvasCenterRequest,
                req.token != lastHandledCenterToken {
                 lastHandledCenterToken = req.token
                 centerOnNormalizedPoint(x: req.x, y: req.y, animated: req.animated)
@@ -205,8 +205,8 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
             currentScale = newScale
             updateDocumentLayout(preservingOrigin: nextOrigin)
 
-            if abs(viewModel.canvasScale - newScale) > 0.0001 {
-                viewModel.canvasScale = newScale
+            if abs(delegate.canvasScale - newScale) > 0.0001 {
+                delegate.canvasScale = newScale
             }
         }
 
@@ -257,7 +257,7 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
                 docView.frame = CGRect(origin: .zero, size: metrics.documentSize)
             }
 
-            let categoryColors = viewModel.categoryColorMap
+            let categoryColors = delegate.categoryColorMap
             let usesTiled = cachedImage.map {
                 CachedPageImage.shouldUseTiledRendering(
                     pixelSize: $0.pixelSize,
@@ -272,21 +272,21 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
             )
 
             let visual = CanvasVisualLayer(
-                page: viewModel.currentPage,
+                page: delegate.currentPage,
                 cachedImage: cachedImage,
                 usesTiledImageLayer: usesTiled,
                 isLoadingImage: isLoadingImage,
                 language: settingsStore.appLanguage,
                 appearance: appearance,
                 metrics: metrics,
-                workMode: viewModel.workMode,
-                selectedLabelIndex: viewModel.selectedLabelIndex,
+                workMode: delegate.workMode,
+                selectedLabelIndex: delegate.selectedLabelIndex,
                 categoryColorMap: categoryColors,
-                markedLabelIDs: viewModel.markedLabelIDs,
-                showReviewOverlays: viewModel.reviewMode.showsDualReviewUI,
-                completedReviewLabelIDs: viewModel.completedReviewLabelIDs,
-                pageDiff: viewModel.currentPageDiff,
-                selectedDeletedReferenceIndex: viewModel.currentLabel?.isDeleted == true ? viewModel.currentLabel?.originIndex : nil,
+                markedLabelIDs: delegate.markedLabelIDs,
+                showReviewOverlays: delegate.reviewMode.showsDualReviewUI,
+                completedReviewLabelIDs: delegate.completedReviewLabelIDs,
+                pageDiff: delegate.currentPageDiff,
+                selectedDeletedReferenceIndex: delegate.currentLabel?.isDeleted == true ? delegate.currentLabel?.originIndex : nil,
                 effectivePinRadius: effectivePinRadius,
                 colorOpacity: settingsStore.labelColorOpacity,
                 textOpaque: settingsStore.labelTextOpaque,
@@ -297,7 +297,7 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
             docView.updateTiledImageLayer(
                 cgImage: usesTiled ? cachedImage?.cgImage : nil,
                 frame: CGRect(origin: metrics.imageOrigin, size: metrics.scaledSize),
-                isVisible: usesTiled && viewModel.currentPage != nil
+                isVisible: usesTiled && delegate.currentPage != nil
             )
 
             if let desiredOrigin {
