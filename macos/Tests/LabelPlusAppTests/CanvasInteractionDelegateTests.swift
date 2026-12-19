@@ -129,13 +129,7 @@ final class CanvasInteractionDelegateTests: XCTestCase {
         _ = try session.addLabel(pageIndex: 0, x: 0.25, y: 0.50, categoryIndex: 0, translation: "台词一")
 
         let stub = StubCanvasInteractionDelegate(snapshot: session.snapshot())
-        let appearance = DSAppearance.resolve(
-            preference: .light,
-            systemIsDark: false,
-            stageStyle: .default,
-            warmPaperEditorEnabled: false,
-            listDensity: .standard
-        )
+        let appearance = DSAppearance()
         let coordinator = InteractiveCanvasRepresentable.Coordinator(
             delegate: stub,
             settingsStore: store,
@@ -207,15 +201,18 @@ final class CanvasInteractionDelegateTests: XCTestCase {
             referenceIndex: 0,
             candidateIndex: nil,
             candidateRuntimeId: nil,
-            referenceText: "已删原文",
-            candidateText: "",
-            textChanged: false,
-            positionMoved: false,
-            categoryChanged: false,
             referenceX: 0.5,
             referenceY: 0.5,
-            referenceCategoryIndex: 0,
-            referenceCategoryName: "框内"
+            candidateX: nil,
+            candidateY: nil,
+            referenceCategoryName: "框内",
+            candidateCategoryName: nil,
+            referenceText: "已删原文",
+            candidateText: "",
+            textChanged: true,
+            positionChanged: false,
+            categoryChanged: false,
+            textDiff: []
         )
         coordinator.handleDeletedGhostSelected(deletedEntry, clickCount: 1)
         XCTAssertEqual(stub.selectedDeletedEntries.count, 1)

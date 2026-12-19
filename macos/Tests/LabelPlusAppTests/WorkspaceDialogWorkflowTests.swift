@@ -134,7 +134,7 @@ final class WorkspaceDialogWorkflowTests: XCTestCase {
 
     @MainActor
     func testUnsavedChangesSaveCancelledAtPathPickerAbortsAction() throws {
-        let (vm, dialogs, store, suiteName) = try makeIsolatedWorkspace()
+        let (vm, dialogs, _, suiteName) = try makeIsolatedWorkspace()
         defer { cleanupDefaults(suiteName) }
 
         let dir = try makeTempDirectory(prefix: "lp-dlg-save-cancel")
