@@ -26,7 +26,7 @@ final class EnterProofreadSheetModel: ObservableObject {
         case error(String)
         case createProject
         case readyV2Project
-        case readyLegacyPair
+        case readyDualTextImport
         case guidance(String)
     }
 
@@ -154,13 +154,6 @@ final class EnterProofreadSheetModel: ObservableObject {
         return nil
     }
 
-    var canUpgradeLegacyPairToV2: Bool {
-        canConfirm
-            && !proofreadIsProject
-            && selectedReferenceURL != nil
-            && selectedProofreadURL?.pathExtension.lowercased() == "txt"
-    }
-
     var lowerSlotStage: LowerSlotStage {
         if isSameFileSelected {
             return .error(t("enter_proofread.error_same_file"))
@@ -172,7 +165,7 @@ final class EnterProofreadSheetModel: ObservableObject {
             return .createProject
         }
         if canConfirm {
-            return proofreadIsProject ? .readyV2Project : .readyLegacyPair
+            return proofreadIsProject ? .readyV2Project : .readyDualTextImport
         }
         if selectedReferenceURL == nil && selectedProofreadURL != nil && !proofreadIsProject {
             return .guidance(t("enter_proofread.need_ref_hint"))
@@ -334,27 +327,7 @@ final class EnterProofreadSheetModel: ObservableObject {
             return false
         }
 
-        guard let ref = selectedReferenceURL else { return false }
-        let projectURL = proof.deletingPathExtension().appendingPathExtension("proofread.json")
-        if fileExists(projectURL.path) {
-            inlineErrorMessage = f("enter_proofread.error.sibling_project_exists", projectURL.lastPathComponent)
-            return false
-        }
-
-        let entered: Bool
-        if proof.standardizedFileURL == openDocumentURL?.standardizedFileURL {
-            entered = workspace.enterProofreadModeWithReference(referenceURL: ref)
-        } else {
-            entered = workspace.enterProofreadModeWithPair(referenceURL: ref, proofreadURL: proof)
-        }
-
-        if entered {
-            return true
-        }
-        if let message = workspace.lastErrorMessage, !message.isEmpty {
-            inlineErrorMessage = message
-        }
-        return false
+        return upgradeLegacyPairToV2()
     }
 
     @discardableResult

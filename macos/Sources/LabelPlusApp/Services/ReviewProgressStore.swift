@@ -4,10 +4,9 @@ import LabelPlusEngine
 enum ReviewSessionMode: String, Equatable {
     /// Normal single-file translation workflow (startup default).
     case translation
-    /// Dual-file review/proofread workflow: read-only reference translation + editable proofread file.
+    /// v2 proofread project workflow: two-column comparison of frozen reference translation + editable proofread layer.
     case proofreadDual
-    /// Third state: temporarily returned to single-pane editing of the proofread file while hiding
-    /// the read-only translation reference (keeps proofread progress & allows instant switch back).
+    /// Temporarily hides the reference translation column while continuing to edit the v2 proofread project.
     case proofreadSingleHidden
 
     var isInProofreadSession: Bool {
@@ -60,8 +59,8 @@ struct PersistedReviewProgress: Codable, Equatable {
     var completedByPage: [String: [CompletedLabelFingerprint]]
 }
 
-/// Persists dual-file proofread completion progress inside `backup/review_progress/<proofread_filename>.review.json`
-/// so `.txt` / `.json` translation files remain 100% clean and compatible with legacy LabelPlus.
+/// Read-only helper for importing legacy `.review.json` proofread progress during dual-`.txt`
+/// migration to v2 `.proofread.json` projects, plus default sibling filename suggestions.
 enum ReviewProgressStore {
     static let subfolderName = "review_progress"
     private static let emptyTextHash = "cbf29ce484222325" // FNV-1a 64-bit of ""
@@ -122,51 +121,6 @@ enum ReviewProgressStore {
         return directory.appendingPathComponent(filename, isDirectory: false)
     }
 
-    static func saveProgress(
-        snapshot: ProjectSnapshot,
-        completedRuntimeIDs: Set<UInt64>,
-        proofreadFileURL: URL,
-        referenceFileURL: URL?
-    ) {
-        var byPage: [String: [CompletedLabelFingerprint]] = [:]
-        for page in snapshot.pages {
-            var entries: [CompletedLabelFingerprint] = []
-            for (idx, label) in page.labels.enumerated() where completedRuntimeIDs.contains(label.runtimeId) {
-                let normalized = normalizedText(label.effectiveText)
-                entries.append(
-                    CompletedLabelFingerprint(
-                        labelIndex: idx,
-                        x: label.x,
-                        y: label.y,
-                        textHash: lightweightFingerprint(normalized),
-                        textLength: normalized.count
-                    )
-                )
-            }
-            if !entries.isEmpty {
-                byPage[page.name] = entries
-            }
-        }
-
-        let payload = PersistedReviewProgress(
-            version: 1,
-            referenceFilePath: referenceFileURL?.standardizedFileURL.path,
-            updatedAt: Date().timeIntervalSince1970,
-            completedByPage: byPage
-        )
-
-        let dir = progressDirectory(for: proofreadFileURL)
-        let target = progressFileURL(for: proofreadFileURL)
-        do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(payload)
-            try data.write(to: target, options: .atomic)
-        } catch {
-            // Non-fatal metadata write failure should never block editing
-        }
-    }
 
     static func loadCompletedRuntimeIDs(
         for snapshot: ProjectSnapshot,

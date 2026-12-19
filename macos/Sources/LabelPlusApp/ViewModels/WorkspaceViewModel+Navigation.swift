@@ -113,7 +113,6 @@ extension WorkspaceViewModel {
         guard index >= 0, index < snapshot.pages.count else { return }
         let changedPage = (selectedPageIndex != index)
         resetTranslationCoalescing()
-        selectedDeletedReferenceEntry = nil
         selectedPageIndex = index
         let page = snapshot.pages[index]
         switch selection {
@@ -202,17 +201,8 @@ extension WorkspaceViewModel {
 
     func requestAutoCenterOnCurrentLabel(animated: Bool = true) {
         guard settingsStore.autoCenterLabel else { return }
-        let targetPoint: (x: Double, y: Double)?
-        if let label = currentLabel {
-            targetPoint = (label.x, label.y)
-        } else if let deleted = selectedDeletedReferenceEntry,
-                  let rx = deleted.referenceX,
-                  let ry = deleted.referenceY {
-            targetPoint = (rx, ry)
-        } else {
-            targetPoint = nil
-        }
-        guard let targetPoint else { return }
+        guard let label = currentLabel else { return }
+        let targetPoint = (x: label.x, y: label.y)
 
         if !isCurrentPageImageReady || pendingFitWindowAfterImageLoad {
             pendingAutoCenterAfterImageLoad = true
@@ -281,7 +271,6 @@ extension WorkspaceViewModel {
         let activeIndices = ProofreadTableBuilder.activeLabelIndices(in: page)
         if let idx = selectedLabelIndex,
            let prevActive = activeIndices.last(where: { $0 < idx }) {
-            selectedDeletedReferenceEntry = nil
             selectedLabelIndex = prevActive
             if let label = currentLabel {
                 activeCategoryIndex = label.categoryIndex
@@ -297,7 +286,6 @@ extension WorkspaceViewModel {
             let prevActive = ProofreadTableBuilder.activeLabelIndices(in: snapshot.pages[target]).last
             selectPage(target, selection: prevActive.map(PageLabelSelection.exact) ?? .none)
         } else if let lastActive = activeIndices.last {
-            selectedDeletedReferenceEntry = nil
             selectedLabelIndex = lastActive
             if let label = currentLabel {
                 activeCategoryIndex = label.categoryIndex
@@ -313,7 +301,6 @@ extension WorkspaceViewModel {
         let activeIndices = ProofreadTableBuilder.activeLabelIndices(in: page)
         if let idx = selectedLabelIndex,
            let nextActive = activeIndices.first(where: { $0 > idx }) {
-            selectedDeletedReferenceEntry = nil
             selectedLabelIndex = nextActive
             if let label = currentLabel {
                 activeCategoryIndex = label.categoryIndex
@@ -327,7 +314,6 @@ extension WorkspaceViewModel {
             let nextActive = ProofreadTableBuilder.activeLabelIndices(in: snapshot.pages[current + 1]).first
             selectPage(current + 1, selection: nextActive.map(PageLabelSelection.exact) ?? .none)
         } else if let firstActive = activeIndices.first {
-            selectedDeletedReferenceEntry = nil
             selectedLabelIndex = firstActive
             if let label = currentLabel {
                 activeCategoryIndex = label.categoryIndex
@@ -341,7 +327,6 @@ extension WorkspaceViewModel {
         if selectedLabelIndex != index {
             resetTranslationCoalescing()
         }
-        selectedDeletedReferenceEntry = nil
         selectedLabelIndex = index
         if let label = currentLabel {
             activeCategoryIndex = label.categoryIndex

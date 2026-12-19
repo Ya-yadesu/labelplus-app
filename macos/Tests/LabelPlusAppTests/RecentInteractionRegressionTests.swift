@@ -242,7 +242,14 @@ final class RecentInteractionRegressionTests: XCTestCase {
 
         let vm = WorkspaceViewModel(settingsStore: store)
         vm.openFile(url: origURL, skipUnsavedCheck: true, promptForBackup: false)
-        XCTAssertTrue(vm.enterProofreadModeByCloningCurrentDocument())
+        let proofLPURL = rootDir.appendingPathComponent("original_ref_校对.txt")
+        XCTAssertTrue(
+            vm.createProofreadProject(
+                lpText: origSession.exportLpText(),
+                proofreadURL: proofLPURL,
+                referenceURL: origURL
+            )
+        )
         XCTAssertEqual(vm.reviewMode, .proofreadDual)
         let proofURL = try XCTUnwrap(vm.currentFileURL)
         XCTAssertEqual(vm.referenceTranslationURL?.standardizedFileURL, origURL.standardizedFileURL)

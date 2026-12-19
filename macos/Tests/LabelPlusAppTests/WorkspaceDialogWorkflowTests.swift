@@ -306,7 +306,14 @@ final class WorkspaceDialogWorkflowTests: XCTestCase {
         let originalBytes = try Data(contentsOf: origURL)
 
         vm.openFile(url: origURL, skipUnsavedCheck: true, promptForBackup: false)
-        XCTAssertTrue(vm.enterProofreadModeByCloningCurrentDocument())
+        let proofLPURL = dir.appendingPathComponent("orig_校对.txt")
+        XCTAssertTrue(
+            vm.createProofreadProject(
+                lpText: vm.currentLpText(),
+                proofreadURL: proofLPURL,
+                referenceURL: origURL
+            )
+        )
 
         dialogs.newTranslationResults = [(rawURL: origURL, finalURL: origURL, format: .lpText)]
         vm.presentNewTranslationPanel(initialDirectory: dir)
@@ -358,30 +365,6 @@ final class WorkspaceDialogWorkflowTests: XCTestCase {
         XCTAssertEqual(vm.snapshot.pages.map(\.name), ["001.jpg"])
     }
 
-    @MainActor
-    func testUpgradeLegacyDualFileToV2CancelPreservesLegacyProofreadSession() throws {
-        let (vm, dialogs, store, suiteName) = try makeIsolatedWorkspace()
-        defer { cleanupDefaults(suiteName) }
-
-        let dir = try makeTempDirectory(prefix: "lp-dlg-upgrade-cancel")
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let origURL = dir.appendingPathComponent("legacy.txt")
-        try writeSampleDocument(to: origURL, presets: store.engineCreationPresets, text: "旧双文件初翻")
-
-        vm.openFile(url: origURL, skipUnsavedCheck: true, promptForBackup: false)
-        XCTAssertTrue(vm.enterProofreadModeByCloningCurrentDocument())
-        let proofURL = try XCTUnwrap(vm.currentFileURL)
-        XCTAssertFalse(vm.isProofreadSession)
-        XCTAssertEqual(vm.reviewMode, .proofreadDual)
-
-        dialogs.saveFileResults = [nil]
-        vm.presentUpgradeLegacyDualFileToV2Panel()
-
-        XCTAssertEqual(dialogs.saveFileCount, 1)
-        XCTAssertFalse(vm.isProofreadSession)
-        XCTAssertEqual(vm.reviewMode, .proofreadDual)
-        XCTAssertEqual(vm.currentFileURL?.standardizedFileURL, proofURL.standardizedFileURL)
-    }
 
     @MainActor
     func testSaveDocumentAsCancelPreservesCurrentFileURL() throws {

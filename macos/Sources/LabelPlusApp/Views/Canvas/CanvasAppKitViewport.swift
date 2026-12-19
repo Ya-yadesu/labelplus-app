@@ -286,8 +286,7 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
                 showReviewOverlays: viewModel.reviewMode.showsDualReviewUI,
                 completedReviewLabelIDs: viewModel.completedReviewLabelIDs,
                 pageDiff: viewModel.currentPageDiff,
-                selectedDeletedReferenceIndex: viewModel.selectedDeletedReferenceEntry?.referenceIndex
-                    ?? (viewModel.currentLabel?.isDeleted == true ? viewModel.currentLabel?.originIndex : nil),
+                selectedDeletedReferenceIndex: viewModel.currentLabel?.isDeleted == true ? viewModel.currentLabel?.originIndex : nil,
                 effectivePinRadius: effectivePinRadius,
                 colorOpacity: settingsStore.labelColorOpacity,
                 textOpaque: settingsStore.labelTextOpaque,

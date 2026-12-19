@@ -1,12 +1,10 @@
 import Foundation
 import LabelPlusEngine
 
-/// Unified presentation row for the two-column Proofread Correspondence Table ("翻译 | 校对").
+/// Presentation row for the two-column Proofread Correspondence Table ("翻译 | 校对").
 ///
-/// Backed by either:
-/// - A v2 proofread project (`DocumentSession` with `sessionKind == .proofread`), using exact
-///   `originIndex` / `originText` / `isDeleted` / `proofreadConfirmed` data; or
-/// - A legacy dual-file proofread session (`.txt` + `.review.json`), adapting `PageDiffSnapshot`.
+/// Backed by a v2 proofread project (`DocumentSession` with `sessionKind == .proofread`), using exact
+/// `originIndex` / `originText` / `isDeleted` / `proofreadConfirmed` data.
 struct ProofreadTableRow: Identifiable, Equatable {
     enum ChangeKind: Equatable {
         case unchanged
@@ -17,7 +15,6 @@ struct ProofreadTableRow: Identifiable, Equatable {
 
     enum RestoreAction: Equatable {
         case v2SoftDeleted(rawLabelIndex: Int)
-        case legacyDeletedReference(LabelDiffEntry)
     }
 
     let id: String
@@ -355,166 +352,6 @@ enum ProofreadTableBuilder {
         return rows
     }
 
-    static func buildRowsForLegacy(
-        page: PageSnapshot,
-        categories: [CategorySnapshot],
-        pageDiff: PageDiffSnapshot?,
-        completedIDs: Set<UInt64>,
-        markedLabelIDs: Set<UInt64>,
-        filter: ReviewFilterMode
-    ) -> [ProofreadTableRow] {
-        guard let pageDiff else {
-            // Graceful fallback during transient nil-diff frames so the table never flashes blank.
-            var fallbackRows: [ProofreadTableRow] = []
-            fallbackRows.reserveCapacity(page.labels.count)
-            for (idx, label) in page.labels.enumerated() where !label.isDeleted {
-                let row = ProofreadTableRow(
-                    id: "legacy-fallback-\(label.runtimeId)",
-                    kind: .unchanged,
-                    translationNumber: nil,
-                    translationText: nil,
-                    translationCategoryName: nil,
-                    proofreadDisplayNumber: fallbackRows.count + 1,
-                    proofreadRawIndex: idx,
-                    proofreadRuntimeId: label.runtimeId,
-                    proofreadText: label.effectiveText,
-                    proofreadCategoryIndex: label.categoryIndex,
-                    isConfirmed: completedIDs.contains(label.runtimeId),
-                    isMarked: markedLabelIDs.contains(label.runtimeId),
-                    groupCategoryIndex: label.categoryIndex,
-                    restoreAction: nil,
-                    diffEntry: nil
-                )
-                if matchesFilter(row, filter: filter) {
-                    fallbackRows.append(row)
-                }
-            }
-            return fallbackRows
-        }
-        let catIndexByName: [String: UInt32] = Dictionary(
-            categories.map { ($0.name, $0.index) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        let fallbackCat = categories.first?.index ?? 0
-
-        // Separate active candidate entries (ordered by candidateIndex so proofread display
-        // numbers strictly increase 1, 2, 3...) and deleted reference entries (ordered by referenceIndex).
-        let activeEntries = pageDiff.entries
-            .filter { entry in
-                if let candIdx = entry.candidateIndex.map(Int.init) {
-                    return candIdx >= 0 && candIdx < page.labels.count
-                }
-                return false
-            }
-            .sorted { ($0.candidateIndex ?? 0) < ($1.candidateIndex ?? 0) }
-
-        let deletedEntries = pageDiff.entries
-            .filter { $0.status == .deleted && $0.candidateIndex == nil }
-            .sorted { ($0.referenceIndex ?? 0) < ($1.referenceIndex ?? 0) }
-
-        // Interleave deleted reference entries right after all active entries whose referenceIndex
-        // precedes them, preserving natural correspondence order (e.g. 1, 2, 3, ~~4~~, 5->4).
-        var orderedEntries: [LabelDiffEntry] = []
-        orderedEntries.reserveCapacity(activeEntries.count + deletedEntries.count)
-
-        // Suffix minimum of matched reference indices across remaining active entries.
-        var suffixMinRef = Array(repeating: UInt32.max, count: activeEntries.count + 1)
-        if !activeEntries.isEmpty {
-            for i in stride(from: activeEntries.count - 1, through: 0, by: -1) {
-                let refVal = activeEntries[i].referenceIndex ?? UInt32.max
-                suffixMinRef[i] = min(refVal, suffixMinRef[i + 1])
-            }
-        }
-
-        var delCursor = 0
-        for (i, active) in activeEntries.enumerated() {
-            while delCursor < deletedEntries.count,
-                  let delRef = deletedEntries[delCursor].referenceIndex,
-                  delRef < suffixMinRef[i] {
-                orderedEntries.append(deletedEntries[delCursor])
-                delCursor += 1
-            }
-            orderedEntries.append(active)
-        }
-        while delCursor < deletedEntries.count {
-            orderedEntries.append(deletedEntries[delCursor])
-            delCursor += 1
-        }
-
-        var rows: [ProofreadTableRow] = []
-        rows.reserveCapacity(orderedEntries.count)
-        var nextDisplayNumber = 1
-
-        for entry in orderedEntries {
-            let row: ProofreadTableRow
-            if let candIdx = entry.candidateIndex.map(Int.init),
-               candIdx < page.labels.count {
-                let label = page.labels[candIdx]
-                let displayNum = nextDisplayNumber
-                nextDisplayNumber += 1
-
-                let kind: ProofreadTableRow.ChangeKind
-                switch entry.status {
-                case .unchanged:
-                    kind = .unchanged
-                case .added:
-                    kind = .added
-                case .modified:
-                    kind = .modified(
-                        textChanged: entry.textChanged,
-                        positionChanged: entry.positionChanged,
-                        categoryChanged: entry.categoryChanged
-                    )
-                case .deleted:
-                    kind = .deleted
-                }
-
-                row = ProofreadTableRow(
-                    id: "legacy-c-\(label.runtimeId)",
-                    kind: kind,
-                    translationNumber: entry.referenceIndex.map { Int($0) + 1 },
-                    translationText: entry.referenceIndex != nil ? entry.referenceText : nil,
-                    translationCategoryName: entry.referenceCategoryName,
-                    proofreadDisplayNumber: displayNum,
-                    proofreadRawIndex: candIdx,
-                    proofreadRuntimeId: label.runtimeId,
-                    proofreadText: label.effectiveText,
-                    proofreadCategoryIndex: label.categoryIndex,
-                    isConfirmed: completedIDs.contains(label.runtimeId),
-                    isMarked: markedLabelIDs.contains(label.runtimeId),
-                    groupCategoryIndex: label.categoryIndex,
-                    restoreAction: nil,
-                    diffEntry: entry
-                )
-            } else {
-                let refIdx = entry.referenceIndex ?? 0
-                let groupCat = entry.referenceCategoryName.flatMap { catIndexByName[$0] } ?? fallbackCat
-                row = ProofreadTableRow(
-                    id: "legacy-d-\(refIdx)",
-                    kind: .deleted,
-                    translationNumber: Int(refIdx) + 1,
-                    translationText: entry.referenceText,
-                    translationCategoryName: entry.referenceCategoryName,
-                    proofreadDisplayNumber: nil,
-                    proofreadRawIndex: nil,
-                    proofreadRuntimeId: nil,
-                    proofreadText: nil,
-                    proofreadCategoryIndex: nil,
-                    isConfirmed: false,
-                    isMarked: false,
-                    groupCategoryIndex: groupCat,
-                    restoreAction: .legacyDeletedReference(entry),
-                    diffEntry: entry
-                )
-            }
-
-            if matchesFilter(row, filter: filter) {
-                rows.append(row)
-            }
-        }
-
-        return rows
-    }
 
     private static func matchesFilter(_ row: ProofreadTableRow, filter: ReviewFilterMode) -> Bool {
         switch filter {

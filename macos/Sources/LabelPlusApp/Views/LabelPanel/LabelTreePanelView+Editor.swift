@@ -40,13 +40,6 @@ extension LabelTreePanelView {
                                     .background(Capsule().fill(ds.controlSubtleFill))
                             }
                         }
-                    } else if let deleted = viewModel.selectedDeletedReferenceEntry {
-                        Image(systemName: "trash.slash")
-                            .font(.system(size: 11))
-                            .foregroundStyle(DS.Colors.destructive)
-                        Text("原 #\(Int(deleted.referenceIndex ?? 0) + 1)（已删除）")
-                            .font(DS.Typography.sectionTitle)
-                            .foregroundStyle(DS.Colors.destructive)
                     } else {
                         Text(settingsStore.t("panel.editor.empty_header"))
                             .font(DS.Typography.callout)
@@ -112,25 +105,7 @@ extension LabelTreePanelView {
 
     @ViewBuilder
     private var editorMainPaneContent: some View {
-        if viewModel.reviewMode == .proofreadDual,
-           let deletedEntry = viewModel.selectedDeletedReferenceEntry {
-                    deletedEntryRecoveryPane(
-                        title: "原翻译稿中被删除的标号（原 #\(Int(deletedEntry.referenceIndex ?? 0) + 1)）",
-                        buttonTitle: "从原翻译稿恢复此标号",
-                        metadata: {
-                            if let cat = deletedEntry.referenceCategoryName,
-                               let rx = deletedEntry.referenceX,
-                               let ry = deletedEntry.referenceY {
-                                return "原分组：\(cat)  ·  原坐标：\(String(format: "%.3f, %.3f", rx, ry))"
-                            }
-                            return nil
-                        }(),
-                        text: deletedEntry.referenceText,
-                        strikethroughText: false
-                    ) {
-                        viewModel.restoreDeletedReferenceLabel(deletedEntry)
-                    }
-                } else if let label = viewModel.currentLabel, label.isDeleted, let idx = viewModel.selectedLabelIndex {
+        if let label = viewModel.currentLabel, label.isDeleted, let idx = viewModel.selectedLabelIndex {
                     let origNum = Int(label.originIndex ?? UInt32(idx)) + 1
                     let origText = label.originText ?? label.effectiveText
                     let origCat = viewModel.categoryName(forIndex: label.originCategoryIndex ?? label.categoryIndex)

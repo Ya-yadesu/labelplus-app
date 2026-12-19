@@ -99,20 +99,6 @@ extension LabelTreePanelView {
                                 }
                             }
                         }
-                        .onChange(of: viewModel.selectedDeletedReferenceEntry) { deletedEntry in
-                            guard let deletedEntry else { return }
-                            let targetRow = rows.first { row in
-                                if case .legacyDeletedReference(let entry) = row.restoreAction {
-                                    return entry.referenceIndex == deletedEntry.referenceIndex
-                                }
-                                return row.isDeleted && row.diffEntry?.referenceIndex == deletedEntry.referenceIndex
-                            }
-                            if let targetID = targetRow?.id {
-                                withAnimation(ds.fastAnimation) {
-                                    proxy.scrollTo(targetID, anchor: .center)
-                                }
-                            }
-                        }
                     }
                 }
 

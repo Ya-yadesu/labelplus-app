@@ -280,51 +280,27 @@ extension InteractiveCanvasRepresentable.Coordinator {
 
             let kind: CanvasHoverPreviewKind
             if viewModel.reviewMode == .proofreadDual {
-                if viewModel.isProofreadSession {
-                    if label.originIndex != nil {
-                        let origText = label.originText ?? ""
-                        let isModified = origText != label.effectiveText
-                            || (label.originCategoryIndex != nil && label.originCategoryIndex != label.categoryIndex)
-                        kind = .proofreadDerived(
-                            displayNumber: displayNum,
-                            categoryName: catName,
-                            categoryColorHex: catHex,
-                            originalText: origText,
-                            proofreadText: label.effectiveText,
-                            isModified: isModified,
-                            isConfirmed: label.proofreadConfirmed
-                        )
-                    } else {
-                        kind = .proofreadAdded(
-                            displayNumber: displayNum,
-                            categoryName: catName,
-                            categoryColorHex: catHex,
-                            proofreadText: label.effectiveText,
-                            isConfirmed: label.proofreadConfirmed
-                        )
-                    }
+                if label.originIndex != nil {
+                    let origText = label.originText ?? ""
+                    let isModified = origText != label.effectiveText
+                        || (label.originCategoryIndex != nil && label.originCategoryIndex != label.categoryIndex)
+                    kind = .proofreadDerived(
+                        displayNumber: displayNum,
+                        categoryName: catName,
+                        categoryColorHex: catHex,
+                        originalText: origText,
+                        proofreadText: label.effectiveText,
+                        isModified: isModified,
+                        isConfirmed: label.proofreadConfirmed
+                    )
                 } else {
-                    let diffEntry = viewModel.diffEntry(forCandidateLabelIndex: hitIdx)
-                    let isConfirmed = viewModel.isLabelReviewCompleted(runtimeID: label.runtimeId)
-                    if diffEntry == nil || diffEntry?.status == .added || diffEntry?.referenceIndex == nil {
-                        kind = .proofreadAdded(
-                            displayNumber: displayNum,
-                            categoryName: catName,
-                            categoryColorHex: catHex,
-                            proofreadText: label.effectiveText,
-                            isConfirmed: isConfirmed
-                        )
-                    } else {
-                        kind = .proofreadDerived(
-                            displayNumber: displayNum,
-                            categoryName: catName,
-                            categoryColorHex: catHex,
-                            originalText: diffEntry?.referenceText ?? "",
-                            proofreadText: label.effectiveText,
-                            isModified: diffEntry?.textChanged == true || diffEntry?.categoryChanged == true,
-                            isConfirmed: isConfirmed
-                        )
-                    }
+                    kind = .proofreadAdded(
+                        displayNumber: displayNum,
+                        categoryName: catName,
+                        categoryColorHex: catHex,
+                        proofreadText: label.effectiveText,
+                        isConfirmed: label.proofreadConfirmed
+                    )
                 }
             } else {
                 kind = .standard(

@@ -111,8 +111,7 @@ final class EnterProofreadSheetModelTests: XCTestCase {
         XCTAssertTrue(model.autoFilledReferenceFromHistory)
         XCTAssertFalse(model.selectedProofreadIsProject)
         XCTAssertTrue(model.canConfirm)
-        XCTAssertTrue(model.canUpgradeLegacyPairToV2)
-        XCTAssertEqual(model.lowerSlotStage, .readyLegacyPair)
+        XCTAssertEqual(model.lowerSlotStage, .readyDualTextImport)
     }
 
     @MainActor
@@ -141,7 +140,6 @@ final class EnterProofreadSheetModelTests: XCTestCase {
         model.setProofreadURL(projectURL)
         XCTAssertTrue(model.selectedProofreadIsProject)
         XCTAssertTrue(model.canConfirm)
-        XCTAssertFalse(model.canUpgradeLegacyPairToV2)
         XCTAssertEqual(model.lowerSlotStage, .readyV2Project)
     }
 
@@ -175,8 +173,7 @@ final class EnterProofreadSheetModelTests: XCTestCase {
         // Repeated SwiftUI body reads must perform ZERO filesystem calls.
         for _ in 0..<25 {
             XCTAssertTrue(model.canConfirm)
-            XCTAssertTrue(model.canUpgradeLegacyPairToV2)
-            XCTAssertEqual(model.lowerSlotStage, .readyLegacyPair)
+            XCTAssertEqual(model.lowerSlotStage, .readyDualTextImport)
         }
         XCTAssertEqual(fileExistsCalls, 2)
     }
@@ -277,18 +274,17 @@ final class EnterProofreadSheetModelTests: XCTestCase {
     // MARK: - P0/P1: Confirm Selection, Create Proofread Copy & Legacy Upgrade
 
     @MainActor
-    func testConfirmLegacyPairBlockedWhenSiblingProofreadProjectExists() throws {
-        let (vm, _, store, suiteName) = try makeIsolatedWorkspace()
+    func testConfirmDualTextPairRoutesToV2ProjectMigrationAndHandlesCancel() throws {
+        let (vm, dialogs, store, suiteName) = try makeIsolatedWorkspace()
         defer { cleanupDefaults(suiteName) }
 
-        let root = try makeTempDirectory(prefix: "lp-enter-sibling-block")
+        let root = try makeTempDirectory(prefix: "lp-enter-dual-import")
         defer { try? FileManager.default.removeItem(at: root) }
         let refURL = root.appendingPathComponent("ch01.txt")
         let proofURL = root.appendingPathComponent("ch01_校对.txt")
-        let siblingProjectURL = root.appendingPathComponent("ch01_校对.proofread.json")
+        let targetProjectURL = root.appendingPathComponent("ch01_校对.proofread.json")
         try writeTranslationFile(to: refURL, presets: store.engineCreationPresets, pages: [("001.jpg", "原译")])
         try writeTranslationFile(to: proofURL, presets: store.engineCreationPresets, pages: [("001.jpg", "校对")])
-        try Data("{}".utf8).write(to: siblingProjectURL)
 
         let model = EnterProofreadSheetModel(
             workspace: vm,
@@ -297,38 +293,22 @@ final class EnterProofreadSheetModelTests: XCTestCase {
         )
         model.setReferenceURL(refURL)
         model.setProofreadURL(proofURL)
+        XCTAssertEqual(model.lowerSlotStage, .readyDualTextImport)
 
-        let entered = model.confirmSelection()
-        XCTAssertFalse(entered)
+        // 1. Cancel save dialog preserves non-proofread state
+        dialogs.saveFileResults = [nil]
+        XCTAssertFalse(model.confirmSelection())
+        XCTAssertEqual(dialogs.saveFileCount, 1)
         XCTAssertFalse(vm.isProofreadSession)
-        XCTAssertEqual(model.inlineErrorMessage, String(format: store.t("enter_proofread.error.sibling_project_exists"), "ch01_校对.proofread.json"))
-    }
 
-    @MainActor
-    func testConfirmLegacyPairEntersDualProofreadModeWhenNoSiblingProjectExists() throws {
-        let (vm, _, store, suiteName) = try makeIsolatedWorkspace()
-        defer { cleanupDefaults(suiteName) }
-
-        let root = try makeTempDirectory(prefix: "lp-enter-legacy-ok")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let refURL = root.appendingPathComponent("ch01.txt")
-        let proofURL = root.appendingPathComponent("ch01_校对.txt")
-        try writeTranslationFile(to: refURL, presets: store.engineCreationPresets, pages: [("001.jpg", "原译")])
-        try writeTranslationFile(to: proofURL, presets: store.engineCreationPresets, pages: [("001.jpg", "校对")])
-
-        let model = EnterProofreadSheetModel(
-            workspace: vm,
-            isProofreadProject: { _ in false },
-            peekSavedReference: { _ in nil }
-        )
-        model.setReferenceURL(refURL)
-        model.setProofreadURL(proofURL)
-
-        let entered = model.confirmSelection()
-        XCTAssertTrue(entered)
+        // 2. Confirm save dialog migrates dual .txt into a v2 .proofread.json project
+        dialogs.saveFileResults = [targetProjectURL]
+        XCTAssertTrue(model.confirmSelection())
+        XCTAssertEqual(dialogs.saveFileCount, 2)
+        XCTAssertTrue(vm.isProofreadSession)
         XCTAssertEqual(vm.reviewMode, .proofreadDual)
+        XCTAssertEqual(vm.currentFileURL?.standardizedFileURL, targetProjectURL.standardizedFileURL)
         XCTAssertEqual(vm.referenceTranslationURL?.standardizedFileURL, refURL.standardizedFileURL)
-        XCTAssertEqual(vm.currentFileURL?.standardizedFileURL, proofURL.standardizedFileURL)
         XCTAssertNil(model.inlineErrorMessage)
     }
 
