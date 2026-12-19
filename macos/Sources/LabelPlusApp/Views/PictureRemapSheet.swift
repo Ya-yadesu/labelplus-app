@@ -251,8 +251,9 @@ struct PictureRemapSheet: View {
         var nextTargets: [Int: String] = [:]
         var nextConf: [Int: PictureRemapConfidence] = [:]
         for item in suggestions {
-            nextTargets[item.pageIndex] = item.suggestedName
-            nextConf[item.pageIndex] = item.confidence
+            let idx = Int(item.pageIndex)
+            nextTargets[idx] = item.suggestedName
+            nextConf[idx] = item.confidence
         }
         targetByPageIndex = nextTargets
         confidenceByPageIndex = nextConf

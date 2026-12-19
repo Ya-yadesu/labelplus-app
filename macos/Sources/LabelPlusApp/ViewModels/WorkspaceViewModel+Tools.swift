@@ -259,21 +259,25 @@ extension WorkspaceViewModel {
     }
 
     func jumpToFormatIssue(_ issue: FormatIssue) {
-        if selectedPageIndex != issue.pageIndex {
-            selectPage(issue.pageIndex)
+        let pageIdx = Int(issue.pageIndex)
+        let labelIdx = Int(issue.labelIndex)
+        if selectedPageIndex != pageIdx {
+            selectPage(pageIdx)
         }
-        selectLabel(issue.labelIndex, focusEditor: true)
+        selectLabel(labelIdx, focusEditor: true)
     }
 
     func fixFormatIssue(_ issue: FormatIssue) {
-        guard issue.pageIndex >= 0,
-              issue.pageIndex < snapshot.pages.count,
-              issue.labelIndex >= 0,
-              issue.labelIndex < snapshot.pages[issue.pageIndex].labels.count else {
+        let pageIdx = Int(issue.pageIndex)
+        let labelIdx = Int(issue.labelIndex)
+        guard pageIdx >= 0,
+              pageIdx < snapshot.pages.count,
+              labelIdx >= 0,
+              labelIdx < snapshot.pages[pageIdx].labels.count else {
             refreshFormatCheckerIssues()
             return
         }
-        let original = snapshot.pages[issue.pageIndex].labels[issue.labelIndex].effectiveText
+        let original = snapshot.pages[pageIdx].labels[labelIdx].effectiveText
         let fixed = FormatCheckerService.autoFixText(original, onlyKind: issue.kind)
         guard fixed != original else {
             refreshFormatCheckerIssues()
@@ -281,8 +285,8 @@ extension WorkspaceViewModel {
         }
         perform {
             try session.setLabelTranslation(
-                pageIndex: UInt32(issue.pageIndex),
-                labelIndex: UInt32(issue.labelIndex),
+                pageIndex: issue.pageIndex,
+                labelIndex: issue.labelIndex,
                 translation: fixed,
                 coalesce: false
             )

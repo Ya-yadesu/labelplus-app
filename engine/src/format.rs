@@ -687,8 +687,44 @@ fn is_link_or_rename_excl_unsupported(err: &std::io::Error) -> bool {
     if err.kind() == std::io::ErrorKind::Unsupported {
         return true;
     }
-    // macOS/BSD & Linux errno values for unsupported hard_link / renamex_np on exFAT, FAT32, SMB, FUSE
-    matches!(err.raw_os_error(), Some(45 | 102 | 95 | 78 | 22 | 18 | 1))
+    #[cfg(unix)]
+    {
+        // macOS/BSD & Linux errno values for unsupported hard_link / renamex_np on exFAT, FAT32, SMB, FUSE
+        return matches!(err.raw_os_error(), Some(45 | 102 | 95 | 78 | 22 | 18 | 1));
+    }
+    #[cfg(windows)]
+    {
+        // Windows error codes for unsupported hard_link on FAT32/exFAT/SMB:
+        // ERROR_INVALID_FUNCTION (1), ERROR_NOT_SAME_DEVICE (17),
+        // ERROR_NOT_SUPPORTED (50), ERROR_INVALID_PARAMETER (87)
+        return matches!(err.raw_os_error(), Some(1 | 17 | 50 | 87));
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        false
+    }
+}
+
+fn rename_replace_atomic(from: &Path, to: &Path) -> Result<(), std::io::Error> {
+    #[cfg(windows)]
+    {
+        // On Windows, AV scanners / Explorer indexers may hold a brief transient lock on `to`.
+        // Retry ERROR_ACCESS_DENIED (5) and ERROR_SHARING_VIOLATION (32) with short backoff.
+        for attempt in 0..4u32 {
+            match fs::rename(from, to) {
+                Ok(()) => return Ok(()),
+                Err(err) if attempt < 3 && matches!(err.raw_os_error(), Some(5 | 32)) => {
+                    std::thread::sleep(std::time::Duration::from_millis(15 * u64::from(attempt + 1)));
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        unreachable!()
+    }
+    #[cfg(not(windows))]
+    {
+        fs::rename(from, to)
+    }
 }
 
 fn map_create_new_io_error(err: std::io::Error, target_path: &Path) -> EngineError {
@@ -740,7 +776,7 @@ fn publish_atomic(target_path: &Path, data: &[u8], overwrite: bool) -> Result<()
             let _ = fs::set_permissions(&tmp_path, perms);
         }
         if overwrite {
-            fs::rename(&tmp_path, target_path)?;
+            rename_replace_atomic(&tmp_path, target_path)?;
             return Ok(());
         }
 

@@ -216,7 +216,7 @@ final class ProjectPicturesAndSearchTests: XCTestCase {
         XCTAssertEqual(s2.suggestedName, "003.jpg")
         XCTAssertEqual(s2.confidence, .exactStem)
 
-        let remapDict = Dictionary(uniqueKeysWithValues: suggestions.map { ($0.pageIndex, $0.suggestedName) })
+        let remapDict = Dictionary(uniqueKeysWithValues: suggestions.map { (Int($0.pageIndex), $0.suggestedName) })
         vm.applyPictureRemaps(targetNamesByPageIndex: remapDict)
 
         XCTAssertEqual(vm.snapshot.pages.map(\.name), ["001.jpg", "02.jpg", "003.jpg"])

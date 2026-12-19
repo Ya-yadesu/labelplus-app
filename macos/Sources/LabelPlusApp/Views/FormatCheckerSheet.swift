@@ -1,3 +1,4 @@
+import LabelPlusEngine
 import SwiftUI
 
 struct FormatCheckerSheet: View {
@@ -42,13 +43,15 @@ struct FormatCheckerSheet: View {
                     HStack(spacing: DS.Spacing.sm + 2) {
                         VStack(alignment: .leading, spacing: DS.Spacing.xs) {
                             HStack(spacing: DS.Spacing.xs + 2) {
-                                let issuePage = issue.pageIndex < viewModel.snapshot.pages.count
-                                    ? viewModel.snapshot.pages[issue.pageIndex]
+                                let pageIdx = Int(issue.pageIndex)
+                                let labelIdx = Int(issue.labelIndex)
+                                let issuePage = pageIdx < viewModel.snapshot.pages.count
+                                    ? viewModel.snapshot.pages[pageIdx]
                                     : nil
                                 let displayNum = viewModel.displayNumber(
-                                    forRawLabelIndex: issue.labelIndex,
+                                    forRawLabelIndex: labelIdx,
                                     in: issuePage
-                                ) ?? (issue.labelIndex + 1)
+                                ) ?? (labelIdx + 1)
                                 Text("\(issue.pageName) · #\(displayNum)")
                                     .font(DS.Typography.calloutDigits)
                                 DSStatusIndicator(
