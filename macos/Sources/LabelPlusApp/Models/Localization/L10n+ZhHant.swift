@@ -53,7 +53,6 @@ extension L10n {
         "menu.review.prev_diff": "上一條差異標號",
         "menu.review.next_diff": "下一條差異標號",
         "menu.review.revert_ref": "還原目前標號為原翻譯稿",
-        "menu.review.exit": "結束雙檔案校對模式",
         "menu.tools.prev_label": "上一條標號",
         "menu.tools.next_label": "下一條標號",
         "menu.tools.next_label_cross": "跨頁下一條標號",
@@ -405,7 +404,6 @@ extension L10n {
         "review.filter.completed": "已完成",
 
         // Proofread upgrade, auto-detection & hover preview
-        "menu.review.upgrade_v2": "升級為 v2 校對工程 (.proofread.json)…",
         "proofread.upgrade.short": "升級為 v2 工程…",
         "proofread.upgrade.panel_title": "升級為 v2 校對工程",
         "proofread.upgrade.panel_message": "將目前舊雙檔校對（翻譯稿 + 校對稿 + .review.json 進度）遷移產生 .proofread.json，保留已刪紀錄與校對完成狀態。",
@@ -580,7 +578,6 @@ extension L10n {
         "enter_proofread.panel.create_project.prompt": "建立校對專案",
         "enter_proofread.panel.create_project.message": "可自由指定校對稿檔名；專案 .proofread.json 將儲存在同目錄。既有檔案不會被覆蓋。",
         "enter_proofread.error.invalid_v2_project": "「%@」不是 v2 校對專案（schema_version 2）。",
-        "enter_proofread.error.sibling_project_exists": "發現同名校對專案「%@」，請直接開啟專案。",
         "enter_proofread.error.json_reference_unsupported": "校對專案以 LP 文字為基準，請先將 MEO 翻譯匯出為 .txt。",
 
         // Design System (D1–D4 appearance, stage, density)
@@ -629,9 +626,6 @@ extension L10n {
         "stats.backup_short": "備份 %@",
         "panel.review.diff_count": "差異 %d",
         "panel.review.total_done_stats": "總計 %d/%d",
-        "panel.review.missing_ref_pages_single": "校對稿缺失原稿 %d 頁（%@）",
-        "panel.review.missing_ref_pages_multi": "校對稿缺失原稿 %d 頁（%@ 等）",
-        "panel.review.restore_missing_page": "恢復此頁",
         "panel.review.ref.revert": "還原原文",
         "panel.review.ref.revert_help": "將目前校對譯文還原為唯讀原翻譯稿文字 (⌃⌥R)",
         "panel.review.ref.added_empty": "（校對稿新增標號，原翻譯稿中無對應項）",
