@@ -95,13 +95,15 @@ extension WorkspaceViewModel {
     func jumpToSearchMatch(at index: Int) {
         guard index >= 0, index < searchMatches.count else { return }
         let match = searchMatches[index]
+        let pageIdx = Int(match.pageIndex)
+        let labelIdx = Int(match.labelIndex)
         currentSearchMatchIndex = index
 
-        if selectedPageIndex != match.pageIndex {
-            selectPage(match.pageIndex)
+        if selectedPageIndex != pageIdx {
+            selectPage(pageIdx)
         }
         isEditorExpanded = true
-        selectLabel(match.labelIndex, focusEditor: false)
+        selectLabel(labelIdx, focusEditor: false)
 
         selectionRequestCounter &+= 1
         let targetID = "\(sessionGeneration)-\(match.runtimeId)"
@@ -110,7 +112,7 @@ extension WorkspaceViewModel {
             range: match.utf16Range,
             token: selectionRequestCounter
         )
-        statusMessage = "匹配项 \(index + 1) / \(searchMatches.count) · \(match.pageName) #\(match.labelIndex + 1)"
+        statusMessage = "匹配项 \(index + 1) / \(searchMatches.count) · \(match.pageName) #\(labelIdx + 1)"
     }
 
     func replaceCurrentSearchMatch() {
@@ -136,15 +138,17 @@ extension WorkspaceViewModel {
         }
 
         let match = searchMatches[targetIdx]
-        guard match.pageIndex >= 0,
-              match.pageIndex < snapshot.pages.count,
-              match.labelIndex >= 0,
-              match.labelIndex < snapshot.pages[match.pageIndex].labels.count else {
+        let pageIdx = Int(match.pageIndex)
+        let labelIdx = Int(match.labelIndex)
+        guard pageIdx >= 0,
+              pageIdx < snapshot.pages.count,
+              labelIdx >= 0,
+              labelIdx < snapshot.pages[pageIdx].labels.count else {
             refreshSearchMatches(autoJumpToFirst: false)
             return
         }
 
-        let oldText = snapshot.pages[match.pageIndex].labels[match.labelIndex].effectiveText
+        let oldText = snapshot.pages[pageIdx].labels[labelIdx].effectiveText
         guard let newText = SearchReplaceService.replaceSingleMatch(
             in: oldText,
             utf16Range: match.utf16Range,
@@ -160,14 +164,14 @@ extension WorkspaceViewModel {
         let afterOffset = max(0, match.utf16Range.location + match.utf16Range.length + deltaLen)
 
         let displayNum = displayNumber(
-            forRawLabelIndex: match.labelIndex,
-            in: snapshot.pages[match.pageIndex]
-        ) ?? (match.labelIndex + 1)
+            forRawLabelIndex: labelIdx,
+            in: snapshot.pages[pageIdx]
+        ) ?? (labelIdx + 1)
 
         perform {
             try session.setLabelTranslation(
-                pageIndex: UInt32(match.pageIndex),
-                labelIndex: UInt32(match.labelIndex),
+                pageIndex: match.pageIndex,
+                labelIndex: match.labelIndex,
                 translation: newText,
                 coalesce: false
             )

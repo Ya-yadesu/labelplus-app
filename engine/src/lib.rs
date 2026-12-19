@@ -12,6 +12,7 @@ mod proofread_command;
 pub mod proofread_meta;
 mod proofread_state;
 pub mod reconcile;
+pub mod search_replace;
 pub mod session;
 pub mod text_tools;
 
@@ -37,6 +38,11 @@ pub use picture_match::{
 pub use proofread_meta::ProofreadCompanionStatus;
 pub use reconcile::{
     ReconcileChangeItem, ReconcileChangeKind, ReconcileReport, ReconcileStatus,
+};
+pub use search_replace::{
+    ReplaceAllResult, SearchMatch, SearchMatchesResult, build_replace_all_updates,
+    find_all_search_matches, next_search_match_index, previous_search_match_index,
+    replace_single_search_match,
 };
 pub use session::DocumentSession;
 pub use text_tools::{
