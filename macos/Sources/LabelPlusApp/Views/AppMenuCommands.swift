@@ -382,16 +382,6 @@ struct AppMenuCommands: Commands {
                 }
                 .keyboardShortcut("r", modifiers: [.control, .option])
                 .disabled(!caps.canRevertSelectedLabel)
-
-                if caps.canExitProofreadMode {
-                    Divider()
-                    Button(settingsStore.t("menu.review.upgrade_v2")) {
-                        viewModel.presentUpgradeLegacyDualFileToV2Panel()
-                    }
-                    Button(settingsStore.t("menu.review.exit")) {
-                        viewModel.exitProofreadMode()
-                    }
-                }
             }
 
             Divider()

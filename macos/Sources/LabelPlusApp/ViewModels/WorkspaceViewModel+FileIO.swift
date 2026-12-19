@@ -505,66 +505,14 @@ extension WorkspaceViewModel {
         return sameStemCandidate
     }
 
-    /// Presents a Save Panel to migrate the active legacy dual-file proofread session
-    /// (reference `.txt` + proofread `.txt` + `.review.json`) into a v2 `.proofread.json` project.
-    func presentUpgradeLegacyDualFileToV2Panel() {
-        guard reviewMode.isInProofreadSession,
-              !isProofreadSession,
-              let refURL = referenceTranslationURL,
-              let proofURL = currentFileURL else {
-            return
-        }
-        let defaultProjectName = "\(proofURL.deletingPathExtension().lastPathComponent).proofread.json"
-        guard let rawURL = dialogs.chooseSaveFile(
-            title: settingsStore.t("proofread.upgrade.panel_title"),
-            defaultName: defaultProjectName,
-            initialDirectory: proofURL.deletingLastPathComponent(),
-            allowedContentTypes: [.json],
-            message: settingsStore.t("proofread.upgrade.panel_message"),
-            canCreateDirectories: true
-        ) else { return }
-
-        let projectURL: URL
-        if rawURL.lastPathComponent.lowercased().hasSuffix(".proofread.json") {
-            projectURL = rawURL
-        } else {
-            let base = rawURL.deletingPathExtension()
-            projectURL = base.appendingPathExtension("proofread.json")
-        }
-
-        let overwrite = FileManager.default.fileExists(atPath: projectURL.path)
-        var inMemoryTargets: [ProofreadConfirmedTarget] = []
-        for page in snapshot.pages {
-            var activeIdx: UInt32 = 0
-            for label in page.labels where !label.isDeleted {
-                if completedReviewLabelIDs.contains(label.runtimeId) {
-                    inMemoryTargets.append(
-                        ProofreadConfirmedTarget(pageName: page.name, activeLabelIndex: activeIdx)
-                    )
-                }
-                activeIdx += 1
-            }
-        }
-        _ = upgradeLegacyDualFileToV2ProofreadProject(
-            referenceURL: refURL,
-            proofreadURL: proofURL,
-            projectURL: projectURL,
-            inMemoryCandidateLP: session.exportLpText(),
-            inMemoryConfirmedTargets: inMemoryTargets,
-            overwrite: overwrite
-        )
-    }
-
-    /// Migrates a legacy dual-file pair (`referenceURL` + `proofreadURL` + `.review.json`)
-    /// into a v2 `.proofread.json` project, preserving edits, deleted records, additions, and
-    /// confirmation checkmarks, then switches the workspace directly into the new v2 project.
+    /// Creates a v2 `.proofread.json` project from a pair of `.txt` files (`referenceURL` + `proofreadURL`),
+    /// using coordinate-distance + text-similarity matching in the engine to record edits, deletions, and
+    /// additions, and importing any legacy `.review.json` confirmation checkmarks if present.
     @discardableResult
     func upgradeLegacyDualFileToV2ProofreadProject(
         referenceURL: URL,
         proofreadURL: URL,
         projectURL customProjectURL: URL? = nil,
-        inMemoryCandidateLP: String? = nil,
-        inMemoryConfirmedTargets: [ProofreadConfirmedTarget]? = nil,
         overwrite: Bool = false
     ) -> Bool {
         lastErrorMessage = nil
@@ -572,7 +520,7 @@ extension WorkspaceViewModel {
         let proofResolved = proofreadURL.standardizedFileURL.resolvingSymlinksInPath()
         guard proofreadURL.pathExtension.lowercased() == "txt",
               refResolved != proofResolved else {
-            lastErrorMessage = "旧双文件升级需要独立的原翻译稿与 .txt 校对稿。"
+            lastErrorMessage = "从双文件创建校对工程需要独立的原翻译稿与 .txt 校对稿。"
             return false
         }
         let projectURL = customProjectURL
@@ -590,32 +538,24 @@ extension WorkspaceViewModel {
             let refSession = try DocumentSession.fromFile(path: referenceURL.path)
             let refLP = refSession.exportLpText()
 
-            let candidateLP: String
-            let confirmedTargets: [ProofreadConfirmedTarget]
-            if let inMemoryCandidateLP, let inMemoryConfirmedTargets {
-                candidateLP = inMemoryCandidateLP
-                confirmedTargets = inMemoryConfirmedTargets
-            } else {
-                let candSession = try DocumentSession.fromFile(path: proofreadURL.path)
-                let candSnap = candSession.snapshot()
-                candidateLP = candSession.exportLpText()
-                let loadedProgress = ReviewProgressStore.loadCompletedRuntimeIDs(
-                    for: candSnap,
-                    proofreadFileURL: proofreadURL
-                )
-                var targets: [ProofreadConfirmedTarget] = []
-                for page in candSnap.pages {
-                    var activeIdx: UInt32 = 0
-                    for label in page.labels where !label.isDeleted {
-                        if loadedProgress.completedIDs.contains(label.runtimeId) {
-                            targets.append(
-                                ProofreadConfirmedTarget(pageName: page.name, activeLabelIndex: activeIdx)
-                            )
-                        }
-                        activeIdx += 1
+            let candSession = try DocumentSession.fromFile(path: proofreadURL.path)
+            let candSnap = candSession.snapshot()
+            let candidateLP = candSession.exportLpText()
+            let loadedProgress = ReviewProgressStore.loadCompletedRuntimeIDs(
+                for: candSnap,
+                proofreadFileURL: proofreadURL
+            )
+            var confirmedTargets: [ProofreadConfirmedTarget] = []
+            for page in candSnap.pages {
+                var activeIdx: UInt32 = 0
+                for label in page.labels where !label.isDeleted {
+                    if loadedProgress.completedIDs.contains(label.runtimeId) {
+                        confirmedTargets.append(
+                            ProofreadConfirmedTarget(pageName: page.name, activeLabelIndex: activeIdx)
+                        )
                     }
+                    activeIdx += 1
                 }
-                confirmedTargets = targets
             }
 
             persistCurrentFileProgress()
@@ -845,12 +785,7 @@ extension WorkspaceViewModel {
                 return nil
             }
         }
-        // Never back up the read-only translation reference while in proofread / pseudo-translation mode
-        if reviewMode.isInProofreadSession,
-           let refURL = referenceTranslationURL,
-           url.standardizedFileURL == refURL.standardizedFileURL {
-            return nil
-        }
+
         do {
             let bakURL = try BackupManager.createBackup(session: session, for: url)
             hudState.lastBackupDate = Date()
@@ -963,12 +898,6 @@ extension WorkspaceViewModel {
             guard url.standardizedFileURL == currentFileURL?.standardizedFileURL, format == .lpText else { return false }
             return saveProofreadDocument()
         }
-        if reviewMode.isInProofreadSession,
-           let refURL = referenceTranslationURL,
-           url.standardizedFileURL == refURL.standardizedFileURL {
-            lastErrorMessage = "校对模式下禁止覆盖只读的原翻译稿「\(refURL.lastPathComponent)」，请保存到校对稿文件。"
-            return false
-        }
         do {
             try session.saveToFile(path: url.path, format: format)
             resetTranslationCoalescing()
@@ -978,9 +907,6 @@ extension WorkspaceViewModel {
                 imagesDirectoryURL = url.deletingLastPathComponent()
             }
             fetchAndApplySnapshot()
-            if reviewMode.isInProofreadSession {
-                persistReviewProgress()
-            }
             settingsStore.recordRecentFile(
                 url: url,
                 pageIndex: selectedPageIndex ?? 0,

@@ -104,16 +104,6 @@ struct WorkspaceToolbarContent: ToolbarContent {
                         viewModel.presentRetargetProofreadCompanionLPPanel()
                     }
                 }
-
-                if viewModel.capabilities.canExitProofreadMode {
-                    Divider()
-                    Button(settingsStore.t("menu.review.upgrade_v2")) {
-                        viewModel.presentUpgradeLegacyDualFileToV2Panel()
-                    }
-                    Button(settingsStore.t("menu.review.exit"), role: .destructive) {
-                        viewModel.exitProofreadMode()
-                    }
-                }
             } label: {
                 Image(systemName: isDual ? "checkmark.shield.fill" : "eye.slash.fill")
                     .foregroundStyle(isDual ? DS.Colors.proofread : DS.Colors.warning)

@@ -53,7 +53,6 @@ extension L10n {
         "menu.review.prev_diff": "Previous Diff Label",
         "menu.review.next_diff": "Next Diff Label",
         "menu.review.revert_ref": "Revert Label to Reference Translation",
-        "menu.review.exit": "Exit Proofread Mode",
         "menu.tools.prev_label": "Previous Label",
         "menu.tools.next_label": "Next Label",
         "menu.tools.next_label_cross": "Next Label (Cross Page)",
@@ -405,7 +404,6 @@ extension L10n {
         "review.filter.completed": "Completed",
 
         // Proofread upgrade, auto-detection & hover preview
-        "menu.review.upgrade_v2": "Upgrade to v2 Proofread Project (.proofread.json)…",
         "proofread.upgrade.short": "Upgrade to v2 Project…",
         "proofread.upgrade.panel_title": "Upgrade to v2 Proofread Project",
         "proofread.upgrade.panel_message": "Migrate the legacy dual-file proofread (reference + proofread .txt + .review.json) into a .proofread.json project while preserving deleted labels and completion states.",
@@ -580,7 +578,6 @@ extension L10n {
         "enter_proofread.panel.create_project.prompt": "Create Proofread Project",
         "enter_proofread.panel.create_project.message": "Choose a filename for the proofread .txt; the .proofread.json project will be saved alongside it. Existing files won't be overwritten.",
         "enter_proofread.error.invalid_v2_project": "\"%@\" is not a v2 proofread project (schema_version 2).",
-        "enter_proofread.error.sibling_project_exists": "Found matching proofread project \"%@\". Open the project directly instead.",
         "enter_proofread.error.json_reference_unsupported": "Proofread projects require LP text as the reference. Export the MEO translation to .txt first.",
 
         // Design System (D1–D4 appearance, stage, density)
@@ -629,9 +626,6 @@ extension L10n {
         "stats.backup_short": "Backup %@",
         "panel.review.diff_count": "%d diff",
         "panel.review.total_done_stats": "Total %d/%d",
-        "panel.review.missing_ref_pages_single": "Missing %d original page (%@)",
-        "panel.review.missing_ref_pages_multi": "Missing %d original pages (%@, etc.)",
-        "panel.review.restore_missing_page": "Restore Page",
         "panel.review.ref.revert": "Revert",
         "panel.review.ref.revert_help": "Revert current proofread text to read-only original (⌃⌥R)",
         "panel.review.ref.added_empty": "(Added in proofread; no original label)",

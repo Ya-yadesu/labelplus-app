@@ -6,9 +6,8 @@
 
 ## 当前工作清单｜合并后专题
 
-> 原生 UI 精修（`macos-native-ui-v1`）与 5 轮架构解耦重构已全部合并至 `main` 并归档至下方。
+> 原生 UI 精修（`macos-native-ui-v1`）与 6 轮架构解耦重构（含校对单轨收敛与画布交互收窄）已全部合并至 `main` 并归档至下方。
 
-- [ ] **校对双轨状态机收敛与画布交互收窄（延后专项，合并排期）**：待彻底厘清「旧双文件校对（`.txt` + `.review.json`）」与「v2 `.proofread.json` 工程」的产品语义与任务流后，再开专项分支一并重构：① 将 `WorkspaceViewModel+Proofread.swift` 与 `WorkspaceViewModel+FileIO.swift` 中缠绕的两套校对状态收敛到统一的校对会话控制器/后端协议；② 按收敛后的校对动作边界，将 `CanvasAppKitViewport` Coordinator 对 `WorkspaceViewModel` 的直接依赖收窄为 `CanvasInteractionDelegate`（保留 FFI `DocumentSnapshot` 直读，不做无收益的全量 DTO 拷贝）。
 - [ ] **性能与体积**：Release 实测大图、长条图、多话工程、密集标号、长时间内存与文件增长；按采样结果决定优化对象。
 - [ ] **备份策略**：评估 `.bak` 格式、跨工程总占用、重复快照和保留周期。现有实现要求文件路径与脏状态，按源目录保留最近 20 份普通备份或校对备份组；先核实实际清理与孤立文件，再评估替代方案。工程当前状态不能替代历史恢复点。
 - [ ] **校对增强（按需）**：跨层分组与删页同步、更新译稿重新挂基、SDK 工程显示名、分组颜色持久化。先收集真实阻塞案例再排期。
@@ -16,6 +15,11 @@
 ---
 
 ## 已完成归档
+
+### 校对双轨状态机收敛与画布交互收窄（`refactor/proofread-single-track-and-canvas-delegate`）
+
+- [x] **校对模式单轨收敛（v2 `.proofread.json` 统一）**：下线旧双文件在线编辑模式（`.txt` + `.review.json`），将校对会话统一收敛至 v2 `.proofread.json` 工程；保留基于坐标距离 + 文本相似度算法从双 `.txt` 匹配生成 `.proofread.json` 工程的兼容迁移路径（含只读 `.review.json` 进度导入）与独立 `.txt` 导出，精简 `WorkspaceViewModel+Proofread.swift`（1,256 → ~520 行）及 16 个相关源码文件并清理 6 条孤立三语文案（三语 577 键 100% 对齐）。
+- [x] **画布交互委托边界收窄（`CanvasInteractionDelegate`）**：抽象 `@MainActor protocol CanvasInteractionDelegate: AnyObject` 并由 `WorkspaceViewModel` 遵循，保留 FFI `ProjectSnapshot` / `PageSnapshot` / `PageDiffSnapshot` 直读不做全量 DTO 拷贝，将 `InteractiveCanvasRepresentable.Coordinator` 与 `CanvasAppKitViewport+Interactions.swift` 彻底与 `WorkspaceViewModel` 解耦，新增轻量 stub 单元测试 `CanvasInteractionDelegateTests`。
 
 ### 架构解耦与可测试性重构（`bd05771`）
 

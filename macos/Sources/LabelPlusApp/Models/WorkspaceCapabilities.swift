@@ -4,8 +4,7 @@ import LabelPlusEngine
 /// Single source of truth for which workspace actions are currently permitted.
 ///
 /// Centralizing these guards prevents menu bar commands, context menus, toolbars,
-/// and sheets from drifting out of sync across translation, legacy dual-file proofread,
-/// and v2 proofread project sessions.
+/// and sheets from drifting out of sync across translation and v2 proofread project sessions.
 struct WorkspaceCapabilities: Equatable {
     // Document & structural capabilities
     let canSaveAs: Bool
@@ -35,7 +34,6 @@ struct WorkspaceCapabilities: Equatable {
     let canToggleSelectedLabelReviewDone: Bool
     let canJumpDiff: Bool
     let canRevertSelectedLabel: Bool
-    let canExitProofreadMode: Bool
 
     @MainActor
     static func resolve(for viewModel: WorkspaceViewModel) -> WorkspaceCapabilities {
@@ -82,10 +80,9 @@ struct WorkspaceCapabilities: Equatable {
             canCycleSelectedLabelCategory: !isSelectedLabelDeleted && viewModel.snapshot.categories.count > 1,
             canMoveSelectedLabelUp: canMoveUp,
             canMoveSelectedLabelDown: canMoveDown,
-            canToggleSelectedLabelReviewDone: viewModel.reviewMode.isInProofreadSession && isSelectedLabelActive,
+            canToggleSelectedLabelReviewDone: isProofreadProject && isSelectedLabelActive,
             canJumpDiff: viewModel.reviewMode == .proofreadDual,
-            canRevertSelectedLabel: canRevert,
-            canExitProofreadMode: viewModel.reviewMode.isInProofreadSession && !isProofreadProject
+            canRevertSelectedLabel: canRevert
         )
     }
 }

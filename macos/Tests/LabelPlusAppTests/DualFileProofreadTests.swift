@@ -20,8 +20,59 @@ final class DualFileProofreadTests: XCTestCase {
         UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
     }
 
+    /// Writes a legacy `.review.json` fixture directly to disk to test read-only migration compatibility.
+    private func writeLegacyReviewProgressFixture(
+        snapshot: ProjectSnapshot,
+        completedRuntimeIDs: Set<UInt64>,
+        proofreadFileURL: URL,
+        referenceFileURL: URL?
+    ) throws {
+        func fnv1a(_ text: String) -> String {
+            let normalized = text
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            var hash: UInt64 = 14695981039346656037
+            for byte in normalized.utf8 {
+                hash ^= UInt64(byte)
+                hash &*= 1099511628211
+            }
+            return String(format: "%016llx", hash)
+        }
+
+        var completedByPage: [String: [CompletedLabelFingerprint]] = [:]
+        for page in snapshot.pages {
+            let fps = page.labels.enumerated().compactMap { idx, lbl -> CompletedLabelFingerprint? in
+                guard completedRuntimeIDs.contains(lbl.runtimeId) else { return nil }
+                let normalized = lbl.effectiveText
+                    .replacingOccurrences(of: "\r\n", with: "\n")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                return CompletedLabelFingerprint(
+                    labelIndex: idx,
+                    x: lbl.x,
+                    y: lbl.y,
+                    textHash: fnv1a(lbl.effectiveText),
+                    textLength: normalized.count
+                )
+            }
+            if !fps.isEmpty {
+                completedByPage[page.name] = fps
+            }
+        }
+
+        let payload = PersistedReviewProgress(
+            version: 1,
+            referenceFilePath: referenceFileURL?.standardizedFileURL.path,
+            updatedAt: Date().timeIntervalSince1970,
+            completedByPage: completedByPage
+        )
+        let dir = ReviewProgressStore.progressDirectory(for: proofreadFileURL)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let data = try JSONEncoder().encode(payload)
+        try data.write(to: ReviewProgressStore.progressFileURL(for: proofreadFileURL), options: .atomic)
+    }
+
     @MainActor
-    func testCloneToProofreadImmediatelyMaterializesOnDiskAndIsolatesReferenceAndBackups() throws {
+    func testCreateProofreadProjectMaterializesOnDiskAndIsolatesReferenceAndBackups() throws {
         let (store, suiteName) = try makeIsolatedStore()
         defer { cleanupDefaults(suiteName) }
 
@@ -45,25 +96,32 @@ final class DualFileProofreadTests: XCTestCase {
         vm.openFile(url: origURL, skipUnsavedCheck: true, promptForBackup: false)
         XCTAssertEqual(vm.reviewMode, .translation)
 
-        // Enter Proofread Mode by cloning -> immediately writes 第01话_校对.txt to disk
-        let entered = vm.enterProofreadModeByCloningCurrentDocument()
+        let proofLPURL = ReviewProgressStore.suggestedProofreadCopyURL(for: origURL)
+        XCTAssertEqual(proofLPURL.lastPathComponent, "第01话_校对.txt")
+        let entered = vm.createProofreadProject(
+            lpText: seed.exportLpText(),
+            proofreadURL: proofLPURL,
+            referenceURL: origURL
+        )
         XCTAssertTrue(entered)
+        XCTAssertTrue(vm.isProofreadSession)
         XCTAssertEqual(vm.reviewMode, .proofreadDual)
 
-        let proofURL = try XCTUnwrap(vm.currentFileURL)
-        XCTAssertEqual(proofURL.lastPathComponent, "第01话_校对.txt")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: proofURL.path))
+        let projectURL = try XCTUnwrap(vm.currentFileURL)
+        XCTAssertEqual(projectURL.lastPathComponent, "第01话_校对.proofread.json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: projectURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: proofLPURL.path))
         XCTAssertEqual(vm.referenceTranslationURL?.standardizedFileURL, origURL.standardizedFileURL)
 
         // Attempting to overwrite the read-only reference translation file must be blocked
         XCTAssertFalse(vm.saveDocument(to: origURL, format: .lpText))
         XCTAssertNotNil(vm.lastErrorMessage)
 
-        // Editing proofread file + triggering backup must ONLY touch proofread file & proofread backup bucket
+        // Editing proofread project + triggering backup must ONLY touch project backup bucket
         vm.selectLabel(0, focusEditor: false, centerCanvas: false)
         vm.updateSelectedTranslation("校对润色后的第一句")
         let bakURL = try XCTUnwrap(vm.performBackupNow(force: true))
-        XCTAssertTrue(bakURL.path.contains(BackupManager.sourceBucketName(for: proofURL)))
+        XCTAssertTrue(bakURL.path.contains(BackupManager.sourceBucketName(for: projectURL)))
         XCTAssertFalse(FileManager.default.fileExists(atPath: BackupManager.backupDirectory(for: origURL).path))
 
         // Original translation file bytes on disk remain 100% untouched
@@ -85,6 +143,7 @@ final class DualFileProofreadTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let origURL = tempDir.appendingPathComponent("ch02.txt")
+        let proofLPURL = tempDir.appendingPathComponent("ch02_校对.txt")
         let seed = try DocumentSession.withPresetsAndPages(
             presets: store.engineCreationPresets,
             pageNames: ["001.jpg", "002.jpg"],
@@ -98,28 +157,34 @@ final class DualFileProofreadTests: XCTestCase {
 
         let vm = WorkspaceViewModel(settingsStore: store)
         vm.openFile(url: origURL, skipUnsavedCheck: true, promptForBackup: false)
-        XCTAssertTrue(vm.enterProofreadModeByCloningCurrentDocument())
-        let proofURL = try XCTUnwrap(vm.currentFileURL)
+        XCTAssertTrue(
+            vm.createProofreadProject(
+                lpText: seed.exportLpText(),
+                proofreadURL: proofLPURL,
+                referenceURL: origURL
+            )
+        )
+        let projectURL = try XCTUnwrap(vm.currentFileURL)
 
-        // Modify #1 ("原句A" -> "校对A") and delete #2 ("待删原句B")
+        // Modify #1 ("原句A" -> "校对A") and soft-delete #2 ("待删原句B")
         vm.selectLabel(0, focusEditor: false, centerCanvas: false)
         vm.updateSelectedTranslation("校对A")
         vm.removeLabel(at: 1)
 
-        // Diff must keep #3 ("原句C", now candidate index 1) aligned & unchanged while flagging #2 as deleted!
+        // Diff must keep #3 ("原句C", raw index 2) aligned & unchanged while flagging #2 as deleted
         let pageDiff = try XCTUnwrap(vm.currentPageDiff)
         XCTAssertEqual(pageDiff.modifiedCount, 1)
         XCTAssertEqual(pageDiff.unchangedCount, 1)
         XCTAssertEqual(pageDiff.deletedCount, 1)
 
-        // Confirm & jump to next unreviewed (`⌘↩`) marks candidate #0 done and jumps to candidate #1 ("原句C")
+        // Confirm & jump to next unreviewed (`⌘↩`) marks #0 done and jumps to #2 ("原句C")
         vm.selectLabel(0, focusEditor: false, centerCanvas: false)
         let firstID = try XCTUnwrap(vm.currentLabel?.runtimeId)
         vm.confirmAndJumpToNextUnreviewed()
         XCTAssertTrue(vm.isLabelReviewCompleted(runtimeID: firstID))
-        XCTAssertEqual(vm.selectedLabelIndex, 1)
+        XCTAssertEqual(vm.selectedLabelIndex, 2)
 
-        // Switch ② -> ③ (pseudo-translation single column): hides dual UI, editing auto-completes edited label
+        // Switch ② -> ③ (hidden reference column): hides dual UI, editing auto-completes edited label
         vm.switchProofreadViewToSingleColumn()
         XCTAssertEqual(vm.reviewMode, .proofreadSingleHidden)
         XCTAssertFalse(vm.reviewMode.showsDualReviewUI)
@@ -127,13 +192,13 @@ final class DualFileProofreadTests: XCTestCase {
         vm.updateSelectedTranslation("在单栏精修的C")
         XCTAssertTrue(vm.isLabelReviewCompleted(runtimeID: secondID))
 
-        // Resume ③ -> ②: continues existing progress seamlessly (both firstID and secondID stay completed!)
+        // Resume ③ -> ②: continues existing progress seamlessly (both firstID and secondID stay completed)
         vm.resumeDualProofreadMode()
         XCTAssertEqual(vm.reviewMode, .proofreadDual)
         XCTAssertTrue(vm.isLabelReviewCompleted(runtimeID: firstID))
         XCTAssertTrue(vm.isLabelReviewCompleted(runtimeID: secondID))
 
-        // Restore deleted reference label ("待删原句B") and verify undo works cleanly
+        // Restore soft-deleted reference label ("待删原句B") and verify undo works cleanly
         let deletedEntry = try XCTUnwrap(vm.currentPageDiff?.entries.first(where: { $0.status == .deleted }))
         vm.restoreDeletedReferenceLabel(deletedEntry)
         XCTAssertEqual(vm.currentPageDiff?.deletedCount, 0)
@@ -143,17 +208,14 @@ final class DualFileProofreadTests: XCTestCase {
         // Revert modified candidate #0 back to original reference text ("原句A")
         vm.selectLabel(0, focusEditor: false, centerCanvas: false)
         vm.revertSelectedLabelToReference()
-        XCTAssertEqual(vm.currentLabel?.translation, "原句A")
+        XCTAssertEqual(vm.currentLabel?.effectiveText, "原句A")
         XCTAssertEqual(vm.diffEntry(forCandidateLabelIndex: 0)?.status, .unchanged)
 
-        // Save proofread file and verify progress reloads in a fresh ViewModel from backup/review_progress/
+        // Save v2 proofread project and verify confirmation progress reloads in a fresh ViewModel
         XCTAssertTrue(vm.saveDocument(bypassFormatCheck: true))
-        let progressFile = ReviewProgressStore.progressFileURL(for: proofURL)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: progressFile.path))
-
         let freshVM = WorkspaceViewModel(settingsStore: store)
-        freshVM.openFile(url: proofURL, skipUnsavedCheck: true, promptForBackup: false)
-        XCTAssertTrue(freshVM.enterProofreadModeWithReference(referenceURL: origURL))
+        freshVM.openFile(url: projectURL, skipUnsavedCheck: true, promptForBackup: false)
+        XCTAssertTrue(freshVM.isProofreadSession)
         XCTAssertEqual(freshVM.reviewCompletionStats.completed, 2)
     }
 
@@ -167,7 +229,7 @@ final class DualFileProofreadTests: XCTestCase {
     }
 
     @MainActor
-    func testProgressFingerprintRejectsOppositeCornerEmptyOrShortFalseMatchesAndPeeksSavedReference() throws {
+    func testLegacyProgressFingerprintRejectsOppositeCornerEmptyOrShortFalseMatchesAndPeeksSavedReference() throws {
         let (store, suiteName) = try makeIsolatedStore()
         defer { cleanupDefaults(suiteName) }
 
@@ -189,25 +251,24 @@ final class DualFileProofreadTests: XCTestCase {
         _ = try s1.addLabel(pageIndex: 0, x: 0.30, y: 0.30, categoryIndex: 0, translation: "这是一句足够长的独特台词")
         try s1.saveToFile(path: origURL.path, format: .lpText)
 
-        // Save progress where all 3 labels were marked completed
+        // Write a legacy .review.json where all 3 labels were marked completed
         let snap1 = s1.snapshot()
         let allIDs = Set(snap1.pages[0].labels.map(\.runtimeId))
-        ReviewProgressStore.saveProgress(
+        try writeLegacyReviewProgressFixture(
             snapshot: snap1,
             completedRuntimeIDs: allIDs,
             proofreadFileURL: proofURL,
             referenceFileURL: origURL
         )
 
-        // Peek saved reference URL for one-click resume
+        // Peek saved reference URL for auto-fill in EnterProofreadSheet
         XCTAssertEqual(
             ReviewProgressStore.peekSavedReferenceURL(for: proofURL)?.standardizedFileURL,
             origURL.standardizedFileURL
         )
 
-        // Now build a modified proofread snapshot where original (0.1,0.1) empty & (0.2,0.2) "嗯" were deleted,
-        // and completely unrelated empty / "嗯" labels exist at the opposite corner (0.9,0.9) / (0.85,0.85),
-        // while the distinctive sentence moved slightly by 0.08.
+        // Build a modified proofread snapshot where original (0.1,0.1) empty & (0.2,0.2) "嗯" were deleted,
+        // and unrelated empty / "嗯" labels exist at the opposite corner, while the distinctive sentence moved slightly.
         let s2 = try DocumentSession.withPresetsAndPages(
             presets: store.engineCreationPresets,
             pageNames: ["01.jpg"],
@@ -222,35 +283,41 @@ final class DualFileProofreadTests: XCTestCase {
             proofreadFileURL: proofURL
         )
         let s2Labels = s2.snapshot().pages[0].labels
-        XCTAssertFalse(restored.completedIDs.contains(s2Labels[0].runtimeId)) // empty at opposite corner NOT matched
-        XCTAssertFalse(restored.completedIDs.contains(s2Labels[1].runtimeId)) // short "嗯" at opposite corner NOT matched
-        XCTAssertTrue(restored.completedIDs.contains(s2Labels[2].runtimeId))  // distinctive sentence moved nearby IS matched
+        XCTAssertFalse(restored.completedIDs.contains(s2Labels[0].runtimeId))
+        XCTAssertFalse(restored.completedIDs.contains(s2Labels[1].runtimeId))
+        XCTAssertTrue(restored.completedIDs.contains(s2Labels[2].runtimeId))
     }
 
     @MainActor
-    func testDeletedGhostSelectionExpandsEditorWithoutJumpAndMissingPageRestoresCleanly() throws {
+    func testDeletedGhostSelectionExpandsEditorWithoutJump() throws {
         let (store, suiteName) = try makeIsolatedStore()
         defer { cleanupDefaults(suiteName) }
 
         let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("lp-proofread-missing-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("lp-proofread-ghost-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let origURL = tempDir.appendingPathComponent("ch03.txt")
+        let proofLPURL = tempDir.appendingPathComponent("ch03_校对.txt")
         let seed = try DocumentSession.withPresetsAndPages(
             presets: store.engineCreationPresets,
-            pageNames: ["01.jpg", "02.jpg"],
+            pageNames: ["01.jpg"],
             defaultFormat: .lpText
         )
         _ = try seed.addLabel(pageIndex: 0, x: 0.25, y: 0.25, categoryIndex: 0, translation: "第一页保留")
         _ = try seed.addLabel(pageIndex: 0, x: 0.65, y: 0.65, categoryIndex: 0, translation: "第一页待删")
-        _ = try seed.addLabel(pageIndex: 1, x: 0.40, y: 0.40, categoryIndex: 0, translation: "第二页整页台词")
         try seed.saveToFile(path: origURL.path, format: .lpText)
 
         let vm = WorkspaceViewModel(settingsStore: store)
         vm.openFile(url: origURL, skipUnsavedCheck: true, promptForBackup: false)
-        XCTAssertTrue(vm.enterProofreadModeByCloningCurrentDocument())
+        XCTAssertTrue(
+            vm.createProofreadProject(
+                lpText: seed.exportLpText(),
+                proofreadURL: proofLPURL,
+                referenceURL: origURL
+            )
+        )
 
         // Delete label #2 on page 1 -> click ghost on canvas (`centerCanvas: false`) must expand editor without jumping
         vm.removeLabel(at: 1)
@@ -259,21 +326,12 @@ final class DualFileProofreadTests: XCTestCase {
         let tokenBefore = vm.canvasCenterRequest?.token
         vm.selectDeletedReferenceEntry(deleted, centerCanvas: false)
         XCTAssertTrue(vm.isEditorExpanded)
+        XCTAssertEqual(vm.selectedLabelIndex, 1)
         XCTAssertEqual(vm.canvasCenterRequest?.token, tokenBefore)
-
-        // Delete entire page 2 ("02.jpg") -> missingReferencePages detects it & restoreMissingReferencePage recovers it
-        vm.selectPage(1)
-        vm.removeSelectedPage()
-        XCTAssertEqual(vm.missingReferencePages.map(\.pageName), ["02.jpg"])
-
-        vm.restoreMissingReferencePage(named: "02.jpg")
-        XCTAssertTrue(vm.missingReferencePages.isEmpty)
-        XCTAssertEqual(vm.snapshot.pages.map(\.name), ["01.jpg", "02.jpg"])
-        XCTAssertEqual(vm.snapshot.pages[1].labels.first?.translation, "第二页整页台词")
     }
 
     @MainActor
-    func testEnterProofreadModeWithPairFromBlankStateLoadsReferenceAndProofreadCorrectly() throws {
+    func testMigrateDualTextPairFromBlankStateMatchesByDistanceAndSimilarityWithImageFallback() throws {
         let (store, suiteName) = try makeIsolatedStore()
         defer { cleanupDefaults(suiteName) }
 
@@ -299,6 +357,7 @@ final class DualFileProofreadTests: XCTestCase {
         try refSeed.saveToFile(path: refURL.path, format: .lpText)
 
         let proofURL = proofDir.appendingPathComponent("ch04_校对.txt")
+        let projectURL = proofDir.appendingPathComponent("ch04_校对.proofread.json")
         let proofSeed = try DocumentSession.withPresetsAndPages(
             presets: store.engineCreationPresets,
             pageNames: ["01.jpg"],
@@ -312,21 +371,29 @@ final class DualFileProofreadTests: XCTestCase {
         let vm = WorkspaceViewModel(settingsStore: store)
         XCTAssertFalse(vm.hasOpenDocumentForProofread)
 
-        // Legacy single-arg path must refuse blank state instead of comparing against an empty document
-        XCTAssertFalse(vm.enterProofreadModeWithExistingProofread(proofreadURL: proofURL))
-        XCTAssertEqual(vm.reviewMode, .translation)
-
         // Same-file pair must be rejected
-        XCTAssertFalse(vm.enterProofreadModeWithPair(referenceURL: refURL, proofreadURL: refURL))
+        XCTAssertFalse(
+            vm.upgradeLegacyDualFileToV2ProofreadProject(
+                referenceURL: refURL,
+                proofreadURL: refURL,
+                projectURL: projectURL
+            )
+        )
         XCTAssertEqual(vm.reviewMode, .translation)
 
-        // Explicit pair loads BOTH reference and proofread cleanly
-        XCTAssertTrue(vm.enterProofreadModeWithPair(referenceURL: refURL, proofreadURL: proofURL))
+        // Migrating dual .txt pair creates a v2 .proofread.json project with matched diffs
+        XCTAssertTrue(
+            vm.upgradeLegacyDualFileToV2ProofreadProject(
+                referenceURL: refURL,
+                proofreadURL: proofURL,
+                projectURL: projectURL
+            )
+        )
+        XCTAssertTrue(vm.isProofreadSession)
         XCTAssertEqual(vm.reviewMode, .proofreadDual)
-        XCTAssertEqual(vm.currentFileURL?.standardizedFileURL, proofURL.standardizedFileURL)
+        XCTAssertEqual(vm.currentFileURL?.standardizedFileURL, projectURL.standardizedFileURL)
         XCTAssertEqual(vm.referenceTranslationURL?.standardizedFileURL, refURL.standardizedFileURL)
-        XCTAssertEqual(vm.referenceTranslationSnapshot?.pages.first?.labels.count, 2)
-        // Images live in transDir while proofURL is in proofDir -> imagesDirectoryURL falls back to transDir
+        // Images live in transDir while projectURL is in proofDir -> imagesDirectoryURL falls back to transDir
         XCTAssertEqual(
             vm.imagesDirectoryURL?.standardizedFileURL.resolvingSymlinksInPath(),
             transDir.standardizedFileURL.resolvingSymlinksInPath()
@@ -581,54 +648,6 @@ extension DualFileProofreadTests {
     }
 
     @MainActor
-    func testLegacyDualFileProofreadTableDeletionPreservesAll20Rows() throws {
-        let (store, suiteName) = try makeIsolatedStore()
-        defer { cleanupDefaults(suiteName) }
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-
-        let refURL = dir.appendingPathComponent("ref.txt")
-        let proofURL = dir.appendingPathComponent("proof.txt")
-        let seed = try DocumentSession.withPresetsAndPages(
-            presets: store.engineCreationPresets,
-            pageNames: ["001.jpg"],
-            defaultFormat: .lpText
-        )
-        for i in 1...20 {
-            let x = 0.05 + Double((i - 1) % 5) * 0.2
-            let y = 0.1 + Double((i - 1) / 5) * 0.2
-            _ = try seed.addLabel(pageIndex: 0, x: x, y: y, categoryIndex: 0, translation: "台词-\(i)")
-        }
-        try seed.saveToFile(path: refURL.path, format: .lpText)
-        try seed.saveToFile(path: proofURL.path, format: .lpText)
-
-        let vm = WorkspaceViewModel(settingsStore: store)
-        XCTAssertTrue(vm.enterProofreadModeWithPair(referenceURL: refURL, proofreadURL: proofURL, skipUnsavedCheck: true))
-
-        // Delete #15 (index 14)
-        vm.removeLabel(at: 14)
-        let page = try XCTUnwrap(vm.currentPage)
-        let rows = vm.proofreadTableRows(for: page)
-        XCTAssertEqual(rows.count, 20)
-        XCTAssertEqual(Set(rows.map(\.id)).count, 20)
-
-        for i in 0..<14 {
-            XCTAssertFalse(rows[i].isDeleted)
-            XCTAssertEqual(rows[i].translationNumber, i + 1)
-            XCTAssertEqual(rows[i].proofreadDisplayNumber, i + 1)
-        }
-        XCTAssertTrue(rows[14].isDeleted)
-        XCTAssertEqual(rows[14].translationNumber, 15)
-        XCTAssertNil(rows[14].proofreadDisplayNumber)
-        for i in 15..<20 {
-            XCTAssertFalse(rows[i].isDeleted)
-            XCTAssertEqual(rows[i].translationNumber, i + 1)
-            XCTAssertEqual(rows[i].proofreadDisplayNumber, i)
-        }
-    }
-
-    @MainActor
     func testV2ProofreadBatchReplaceFormatFixAndScriptConversionWithSingleStepUndo() async throws {
         let (store, suiteName) = try makeIsolatedStore()
         defer { cleanupDefaults(suiteName) }
@@ -741,13 +760,13 @@ extension DualFileProofreadTests {
         _ = try proofSeed.addLabel(pageIndex: 1, x: 0.3, y: 0.3, categoryIndex: 0, translation: "第二页原文")
         try proofSeed.saveToFile(path: proofURL.path, format: .lpText)
 
-        // Persist legacy .review.json progress marking #0 ("校对润色A") and #2 ("校对新增D") as confirmed
+        // Write legacy .review.json progress marking #0 ("校对润色A") and #2 ("校对新增D") as confirmed
         let proofSnap = proofSeed.snapshot()
         let completedIDs: Set<UInt64> = [
             proofSnap.pages[0].labels[0].runtimeId,
             proofSnap.pages[0].labels[2].runtimeId
         ]
-        ReviewProgressStore.saveProgress(
+        try writeLegacyReviewProgressFixture(
             snapshot: proofSnap,
             completedRuntimeIDs: completedIDs,
             proofreadFileURL: proofURL,

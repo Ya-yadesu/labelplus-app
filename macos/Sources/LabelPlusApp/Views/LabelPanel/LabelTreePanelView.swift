@@ -166,29 +166,6 @@ struct LabelTreePanelView: View {
                         .font(DS.Typography.captionDigits)
                         .foregroundStyle(DS.Colors.textSecondary)
                 }
-
-                if !viewModel.missingReferencePages.isEmpty {
-                    let firstMissing = viewModel.missingReferencePages[0]
-                    let missingCount = viewModel.missingReferencePages.count
-                    let missingMessage = missingCount > 1
-                        ? settingsStore.f("panel.review.missing_ref_pages_multi", missingCount, firstMissing.pageName)
-                        : settingsStore.f("panel.review.missing_ref_pages_single", missingCount, firstMissing.pageName)
-                    HStack(spacing: DS.Spacing.xs + 2) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(DS.Colors.warning)
-                        Text(missingMessage)
-                            .font(DS.Typography.caption)
-                            .foregroundStyle(DS.Colors.warning)
-                            .lineLimit(1)
-                        Spacer(minLength: DS.Spacing.xs)
-                        Button(settingsStore.t("panel.review.restore_missing_page")) {
-                            viewModel.restoreMissingReferencePage(named: firstMissing.pageName)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                    }
-                }
             }
             .padding(.horizontal, DS.Spacing.md)
             .padding(.vertical, DS.Spacing.xs + 2)

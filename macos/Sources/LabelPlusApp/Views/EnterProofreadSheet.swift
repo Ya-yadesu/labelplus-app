@@ -146,11 +146,11 @@ struct EnterProofreadSheet: View {
                             detail: t("enter_proofread.v2_detected")
                         )
                         .transition(.opacity)
-                    case .readyLegacyPair:
+                    case .readyDualTextImport:
                         readySummaryCard(
                             icon: "doc.on.doc.fill",
                             tint: DS.Colors.confirmed,
-                            title: t("enter_proofread.start"),
+                            title: t("proofread.upgrade.short"),
                             detail: t("proofread.upgrade.panel_message")
                         )
                         .transition(.opacity)
@@ -184,16 +184,6 @@ struct EnterProofreadSheet: View {
             Spacer()
 
             HStack(spacing: DS.Spacing.sm) {
-                if model.canUpgradeLegacyPairToV2 {
-                    Button(t("proofread.upgrade.short")) {
-                        if model.upgradeLegacyPairToV2() {
-                            dismiss()
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .transition(.opacity)
-                }
-
                 if model.canCreateCopy {
                     Button(t("enter_proofread.create_and_start")) {
                         if model.createProofreadCopy() {
@@ -204,7 +194,7 @@ struct EnterProofreadSheet: View {
                     .keyboardShortcut(.defaultAction)
                     .transition(.opacity)
                 } else {
-                    Button(t("enter_proofread.start")) {
+                    Button(model.lowerSlotStage == .readyDualTextImport ? t("proofread.upgrade.short") : t("enter_proofread.start")) {
                         if model.confirmSelection() {
                             dismiss()
                         }
@@ -215,7 +205,6 @@ struct EnterProofreadSheet: View {
                     .transition(.opacity)
                 }
             }
-            .animation(crossfadeAnimation, value: model.canUpgradeLegacyPairToV2)
             .animation(crossfadeAnimation, value: model.canCreateCopy)
         }
     }

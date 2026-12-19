@@ -105,15 +105,13 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var markedLabelIDs: Set<UInt64> = []
     @Published var isConvertingScript: Bool = false
 
-    // Dual-File Review & Proofread Mode (3-state: translation / proofreadDual / proofreadSingleHidden)
+    // Proofread Project Mode (translation / proofreadDual / proofreadSingleHidden)
     @Published var reviewMode: ReviewSessionMode = .translation
     @Published var reviewFilter: ReviewFilterMode = .all
     @Published var pendingAmbiguousCompanion: AmbiguousProofreadCompanion?
-    @Published var referenceTranslationSnapshot: ProjectSnapshot?
     @Published var referenceTranslationURL: URL?
     @Published var projectDiff: ProjectDiffSnapshot?
     @Published var completedReviewLabelIDs: Set<UInt64> = []
-    @Published var selectedDeletedReferenceEntry: LabelDiffEntry?
 
     @Published var editorSelectionRequest: EditorSelectionRequest?
 
@@ -299,9 +297,7 @@ final class WorkspaceViewModel: ObservableObject {
         let pageIndex: UInt32
         let pageName: String
         let diffRevision: UInt64
-        let isProofreadSession: Bool
         let filter: ReviewFilterMode
-        let completedIDs: Set<UInt64>
         let markedIDs: Set<UInt64>
     }
     var cachedProofreadTableKey: ProofreadTableCacheKey?
@@ -547,9 +543,6 @@ final class WorkspaceViewModel: ObservableObject {
         currentSearchMatchIndex = nil
         recoveredSuggestedBaseName = nil
         if resetReviewSession {
-            if reviewMode.isInProofreadSession {
-                persistReviewProgress()
-            }
             resetReviewSessionState()
         }
         if let token = listenerToken {

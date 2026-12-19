@@ -432,19 +432,16 @@ final class PriorityFeaturesTests: XCTestCase {
         // Selecting via table row AND via canvas ghost must both produce the exact same unified state
         vm.selectProofreadRow(deletedRow)
         XCTAssertEqual(vm.selectedLabelIndex, 0)
-        XCTAssertNil(vm.selectedDeletedReferenceEntry)
         XCTAssertTrue(vm.isProofreadRowSelected(deletedRow))
 
         let deletedEntry = try XCTUnwrap(vm.currentPageDiff?.entries.first(where: { $0.status == .deleted }))
         vm.selectDeletedReferenceEntry(deletedEntry, centerCanvas: false)
         XCTAssertEqual(vm.selectedLabelIndex, 0)
-        XCTAssertNil(vm.selectedDeletedReferenceEntry)
 
         // Starting from deleted slot 0, jumpToNextDiffEntry must visit all 3 diffs cleanly and wrap back to 0
         var visitedForward: [Int] = [try XCTUnwrap(vm.selectedLabelIndex)]
         for _ in 0..<3 {
             vm.jumpToNextDiffEntry()
-            XCTAssertNil(vm.selectedDeletedReferenceEntry)
             visitedForward.append(try XCTUnwrap(vm.selectedLabelIndex))
         }
         XCTAssertEqual(visitedForward, [0, 1, 3, 0])
@@ -453,7 +450,6 @@ final class PriorityFeaturesTests: XCTestCase {
         var visitedBackward: [Int] = []
         for _ in 0..<3 {
             vm.jumpToPreviousDiffEntry()
-            XCTAssertNil(vm.selectedDeletedReferenceEntry)
             visitedBackward.append(try XCTUnwrap(vm.selectedLabelIndex))
         }
         XCTAssertEqual(visitedBackward, [3, 1, 0])
@@ -514,19 +510,6 @@ final class PriorityFeaturesTests: XCTestCase {
         vm2.selectPreviousLabel(crossPage: true)
         XCTAssertEqual(vm2.selectedPageIndex, 1)
         XCTAssertNil(vm2.selectedLabelIndex)
-
-        // Legacy fallback: buildRowsForLegacy with nil pageDiff still shows labels instead of blank list
-        let page0 = try XCTUnwrap(vm2.snapshot.pages.first)
-        let fallbackRows = ProofreadTableBuilder.buildRowsForLegacy(
-            page: page0,
-            categories: vm2.snapshot.categories,
-            pageDiff: nil,
-            completedIDs: [],
-            markedLabelIDs: [],
-            filter: .all
-        )
-        XCTAssertEqual(fallbackRows.count, 1)
-        XCTAssertEqual(fallbackRows[0].proofreadText, "P1-活跃二条")
     }
 
     @MainActor
