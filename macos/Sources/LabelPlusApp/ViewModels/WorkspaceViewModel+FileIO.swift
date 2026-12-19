@@ -416,7 +416,15 @@ extension WorkspaceViewModel {
             hudState.elapsedSeconds = 0
             hudState.lastBackupDate = nil
             replaceSession(loaded, fileURL: projectURL)
-            imagesDirectoryURL = proofreadURL.deletingLastPathComponent()
+            let resolvedImagesDir = Self.resolvePreferredImagesDirectory(
+                primaryDir: proofreadURL.deletingLastPathComponent(),
+                fallbackDir: referenceURL?.deletingLastPathComponent(),
+                pageNames: snapshot.pages.map(\.name)
+            )
+            imagesDirectoryURL = resolvedImagesDir
+            if resolvedImagesDir.standardizedFileURL != projectURL.deletingLastPathComponent().standardizedFileURL {
+                settingsStore.recordImagesDirectory(resolvedImagesDir, for: projectURL)
+            }
             activateV2ProofreadReviewMode()
             syncV2ProofreadMetadataAfterOpen(for: projectURL, fallbackReferenceURL: referenceURL)
             settingsStore.recordRecentFile(
@@ -573,7 +581,15 @@ extension WorkspaceViewModel {
             hudState.elapsedSeconds = 0
             hudState.lastBackupDate = nil
             replaceSession(migrated, fileURL: projectURL)
-            imagesDirectoryURL = proofreadURL.deletingLastPathComponent()
+            let resolvedImagesDir = Self.resolvePreferredImagesDirectory(
+                primaryDir: proofreadURL.deletingLastPathComponent(),
+                fallbackDir: referenceURL.deletingLastPathComponent(),
+                pageNames: snapshot.pages.map(\.name)
+            )
+            imagesDirectoryURL = resolvedImagesDir
+            if resolvedImagesDir.standardizedFileURL != projectURL.deletingLastPathComponent().standardizedFileURL {
+                settingsStore.recordImagesDirectory(resolvedImagesDir, for: projectURL)
+            }
             activateV2ProofreadReviewMode()
             syncV2ProofreadMetadataAfterOpen(for: projectURL, fallbackReferenceURL: referenceURL)
             settingsStore.recordRecentFile(
@@ -892,10 +908,36 @@ extension WorkspaceViewModel {
         }
     }
 
+    /// Picks `primaryDir` when it contains at least one referenced page image (or when no fallback exists),
+    /// otherwise falls back to `fallbackDir` if that directory holds matching page images.
+    private static func resolvePreferredImagesDirectory(
+        primaryDir: URL,
+        fallbackDir: URL?,
+        pageNames: [String]
+    ) -> URL {
+        guard let fallbackDir,
+              fallbackDir.standardizedFileURL.resolvingSymlinksInPath()
+                  != primaryDir.standardizedFileURL.resolvingSymlinksInPath(),
+              !pageNames.isEmpty else {
+            return primaryDir
+        }
+        let fm = FileManager.default
+        if pageNames.contains(where: { fm.fileExists(atPath: primaryDir.appendingPathComponent($0).path) }) {
+            return primaryDir
+        }
+        if pageNames.contains(where: { fm.fileExists(atPath: fallbackDir.appendingPathComponent($0).path) }) {
+            return fallbackDir
+        }
+        return primaryDir
+    }
+
     @discardableResult
     func saveDocument(to url: URL, format: DocumentFormat) -> Bool {
         if isProofreadSession {
-            guard url.standardizedFileURL == currentFileURL?.standardizedFileURL, format == .lpText else { return false }
+            guard url.standardizedFileURL == currentFileURL?.standardizedFileURL, format == .lpText else {
+                lastErrorMessage = "校对工程仅支持原地保存，不能直接覆盖原翻译稿或其他路径。"
+                return false
+            }
             return saveProofreadDocument()
         }
         do {

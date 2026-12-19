@@ -212,11 +212,14 @@ final class DualFileProofreadTests: XCTestCase {
         XCTAssertEqual(vm.diffEntry(forCandidateLabelIndex: 0)?.status, .unchanged)
 
         // Save v2 proofread project and verify confirmation progress reloads in a fresh ViewModel
+        // (Reverting #0 clears its confirmation via engine SetText, leaving #2 confirmed)
         XCTAssertTrue(vm.saveDocument(bypassFormatCheck: true))
         let freshVM = WorkspaceViewModel(settingsStore: store)
         freshVM.openFile(url: projectURL, skipUnsavedCheck: true, promptForBackup: false)
         XCTAssertTrue(freshVM.isProofreadSession)
-        XCTAssertEqual(freshVM.reviewCompletionStats.completed, 2)
+        XCTAssertEqual(freshVM.reviewCompletionStats.completed, 1)
+        XCTAssertFalse(freshVM.snapshot.pages[0].labels[0].proofreadConfirmed)
+        XCTAssertTrue(freshVM.snapshot.pages[0].labels[2].proofreadConfirmed)
     }
 
     func testReviewShortcutConflictReservation() {
