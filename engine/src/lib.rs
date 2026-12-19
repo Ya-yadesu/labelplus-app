@@ -6,6 +6,7 @@ pub mod error;
 pub mod format;
 pub mod format_checker;
 pub mod model;
+pub mod multi_merge;
 pub mod picture_match;
 mod proofread_com;
 mod proofread_command;
@@ -30,6 +31,11 @@ pub use model::{
     LabelLayer, LabelSnapshot, PageRenameEntry, PageSnapshot, ProjectSnapshot,
     ProofreadConfirmedTarget, RestoreLabelInput, SessionEventListener, SessionKind,
     TranslationUpdate,
+};
+pub use multi_merge::{
+    MergeCandidateRef, MergeImageSlot, MergeSlotSelection, MergeSourceInput, MergeTargetSlot,
+    MergeTranslationCandidate, MultiMergePlanResult, build_merged_document_session,
+    build_multi_merge_plan, normalize_merge_basename, normalize_merge_relative_path,
 };
 pub use picture_match::{
     PictureRemapConfidence, PictureRemapSuggestion, extract_numeric_signature, natural_compare,
