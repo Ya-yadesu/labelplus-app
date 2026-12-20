@@ -12,6 +12,20 @@ extension SearchMatch {
 /// Thin macOS facade delegating full-project literal & regex Search & Replace to `LabelPlusEngine`.
 enum SearchReplaceService {
     static func findAllMatches(
+        in session: DocumentSession,
+        query: String,
+        ignoreCase: Bool = true,
+        useRegex: Bool = false
+    ) -> (matches: [SearchMatch], regexError: String?) {
+        let result = session.findAllSearchMatches(
+            query: query,
+            ignoreCase: ignoreCase,
+            useRegex: useRegex
+        )
+        return (result.matches, result.regexError)
+    }
+
+    static func findAllMatches(
         in snapshot: ProjectSnapshot,
         query: String,
         ignoreCase: Bool = true,
@@ -76,6 +90,22 @@ enum SearchReplaceService {
             ignoreCase: ignoreCase,
             useRegex: useRegex
         )
+    }
+
+    static func buildReplaceAllUpdates(
+        in session: DocumentSession,
+        query: String,
+        replacement: String,
+        ignoreCase: Bool = true,
+        useRegex: Bool = false
+    ) -> (updates: [TranslationUpdate], replacementCount: Int, regexError: String?) {
+        let result = session.buildReplaceAllUpdates(
+            query: query,
+            replacement: replacement,
+            ignoreCase: ignoreCase,
+            useRegex: useRegex
+        )
+        return (result.updates, Int(result.replacementCount), result.regexError)
     }
 
     static func buildReplaceAllUpdates(

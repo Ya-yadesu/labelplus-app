@@ -27,10 +27,16 @@ enum FormatCheckerService {
         LabelPlusEngine.normalizeNewlines(text: text)
     }
 
+    static func scan(session: DocumentSession, pageIndex targetPageIndex: Int? = nil) -> [FormatIssue] {
+        session.scanFormatIssues(
+            pageIndex: targetPageIndex.flatMap { $0 >= 0 ? UInt32($0) : nil }
+        )
+    }
+
     static func scan(snapshot: ProjectSnapshot, pageIndex targetPageIndex: Int? = nil) -> [FormatIssue] {
         LabelPlusEngine.scanFormatIssues(
             snapshot: snapshot,
-            pageIndex: targetPageIndex.map(UInt32.init)
+            pageIndex: targetPageIndex.flatMap { $0 >= 0 ? UInt32($0) : nil }
         )
     }
 
@@ -39,12 +45,21 @@ enum FormatCheckerService {
     }
 
     static func buildBatchFixUpdates(
+        session: DocumentSession,
+        pageIndex targetPageIndex: Int? = nil
+    ) -> [TranslationUpdate] {
+        session.buildFormatFixUpdates(
+            pageIndex: targetPageIndex.flatMap { $0 >= 0 ? UInt32($0) : nil }
+        )
+    }
+
+    static func buildBatchFixUpdates(
         snapshot: ProjectSnapshot,
         pageIndex targetPageIndex: Int? = nil
     ) -> [TranslationUpdate] {
         LabelPlusEngine.buildFormatFixUpdates(
             snapshot: snapshot,
-            pageIndex: targetPageIndex.map(UInt32.init)
+            pageIndex: targetPageIndex.flatMap { $0 >= 0 ? UInt32($0) : nil }
         )
     }
 }

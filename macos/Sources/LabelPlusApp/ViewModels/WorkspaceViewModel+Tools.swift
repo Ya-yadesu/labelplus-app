@@ -27,7 +27,7 @@ extension WorkspaceViewModel {
         }()
 
         let result = SearchReplaceService.findAllMatches(
-            in: snapshot,
+            in: session,
             query: searchQuery,
             ignoreCase: searchIgnoreCase,
             useRegex: searchUseRegex
@@ -196,7 +196,7 @@ extension WorkspaceViewModel {
     func replaceAllSearchMatches() {
         guard !searchQuery.isEmpty else { return }
         let plan = SearchReplaceService.buildReplaceAllUpdates(
-            in: snapshot,
+            in: session,
             query: searchQuery,
             replacement: replaceQuery,
             ignoreCase: searchIgnoreCase,
@@ -235,7 +235,7 @@ extension WorkspaceViewModel {
         guard !bypassFormatCheck && settingsStore.checkFormatWhenSave else {
             return false
         }
-        let issues = FormatCheckerService.scan(snapshot: snapshot, pageIndex: pageIndex)
+        let issues = FormatCheckerService.scan(session: session, pageIndex: pageIndex)
         guard !issues.isEmpty else { return false }
         formatCheckerPageIndexFilter = pageIndex
         formatCheckerIssues = issues
@@ -247,7 +247,7 @@ extension WorkspaceViewModel {
     func runManualFormatCheck() {
         pendingSaveAfterFormatCheck = nil
         formatCheckerPageIndexFilter = nil
-        formatCheckerIssues = FormatCheckerService.scan(snapshot: snapshot)
+        formatCheckerIssues = FormatCheckerService.scan(session: session)
         if formatCheckerIssues.isEmpty {
             statusMessage = "格式检查完成：未发现多余空行或不规范省略号"
         } else {
@@ -257,7 +257,7 @@ extension WorkspaceViewModel {
 
     func refreshFormatCheckerIssues() {
         formatCheckerIssues = FormatCheckerService.scan(
-            snapshot: snapshot,
+            session: session,
             pageIndex: formatCheckerPageIndexFilter
         )
     }
@@ -300,7 +300,7 @@ extension WorkspaceViewModel {
 
     func fixAllFormatIssues() {
         let updates = FormatCheckerService.buildBatchFixUpdates(
-            snapshot: snapshot,
+            session: session,
             pageIndex: formatCheckerPageIndexFilter
         )
         guard !updates.isEmpty else {
