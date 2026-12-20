@@ -245,6 +245,21 @@ impl DocumentSession {
         }
         Ok(result)
     }
+
+    /// Resets transient construction undo/redo history on a freshly merged standard session
+    /// while keeping `is_dirty == true` so the user is prompted to save and ⌘Z does not
+    /// delete individual merged labels.
+    pub(crate) fn finalize_merged_session(&self, target_format: DocumentFormat) {
+        let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Backend::Standard(inner) = &mut session_guard.backend {
+            inner.undo_stack.clear();
+            inner.redo_stack.clear();
+            inner.source_format = target_format;
+            inner.saved_undo_depth = None;
+            inner.coalesce_open = false;
+            inner.revision = 1;
+        }
+    }
 }
 
 #[uniffi::export]

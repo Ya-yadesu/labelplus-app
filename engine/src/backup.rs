@@ -161,7 +161,7 @@ pub fn find_newer_different_backup(
     let entries = fs::read_dir(&dir).ok()?;
 
     let file_mod = file_mtime(source_path).unwrap_or(UNIX_EPOCH);
-    let mut latest: Option<(PathBuf, SystemTime)> = None;
+    let mut candidates: Vec<(PathBuf, SystemTime)> = Vec::new();
 
     for entry in entries.flatten() {
         let path = entry.path();
@@ -184,25 +184,27 @@ pub fn find_newer_different_backup(
         let Ok(mtime) = meta.modified() else {
             continue;
         };
-        if latest.as_ref().is_none_or(|(_, best)| mtime > *best) {
-            latest = Some((path, mtime));
-        }
+        candidates.push((path, mtime));
     }
 
-    let (latest_path, latest_mtime) = latest?;
-    if latest_mtime <= file_mod {
-        return None;
-    }
-
-    let latest_str = latest_path.to_string_lossy().into_owned();
-    let backup_session = DocumentSession::from_file(latest_str.clone()).ok()?;
+    candidates.sort_by(|a, b| b.1.cmp(&a.1));
     let compare_colors = current_snapshot.source_format != DocumentFormat::LpText;
-    if project_fingerprint(&current_snapshot, compare_colors)
-        == project_fingerprint(&backup_session.snapshot(), compare_colors)
-    {
-        return None;
+    let current_fp = project_fingerprint(&current_snapshot, compare_colors);
+
+    for (cand_path, mtime) in candidates {
+        if mtime <= file_mod {
+            break;
+        }
+        let cand_str = cand_path.to_string_lossy().into_owned();
+        let Ok(backup_session) = DocumentSession::from_file(cand_str.clone()) else {
+            continue;
+        };
+        if project_fingerprint(&backup_session.snapshot(), compare_colors) == current_fp {
+            return None;
+        }
+        return Some(cand_str);
     }
-    Some(latest_str)
+    None
 }
 
 #[uniffi::export]
@@ -600,6 +602,15 @@ mod tests {
             20,
         )
         .unwrap();
+        assert_eq!(
+            find_newer_different_backup(txt_path.to_string_lossy().into_owned(), baseline.clone()),
+            Some(diff_bak.clone())
+        );
+
+        // A newer corrupt .bak must be skipped so the previous valid backup is still surfaced
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let corrupt_bak = backup_dir_for_path(&txt_path).join("26-12-20#01-00-03.bak");
+        fs::write(&corrupt_bak, "{not valid backup content").unwrap();
         assert_eq!(
             find_newer_different_backup(txt_path.to_string_lossy().into_owned(), baseline),
             Some(diff_bak)
