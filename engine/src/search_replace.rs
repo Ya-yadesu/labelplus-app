@@ -1,0 +1,484 @@
+use regex::{Regex, RegexBuilder};
+
+use crate::model::{ProjectSnapshot, TranslationUpdate};
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SearchMatch {
+    pub id: String,
+    pub page_index: u32,
+    pub page_name: String,
+    pub label_index: u32,
+    pub runtime_id: u64,
+    pub utf16_location: u32,
+    pub utf16_length: u32,
+    pub matched_text: String,
+    pub preview_snippet: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SearchMatchesResult {
+    pub matches: Vec<SearchMatch>,
+    pub regex_error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReplaceAllResult {
+    pub updates: Vec<TranslationUpdate>,
+    pub replacement_count: u32,
+    pub regex_error: Option<String>,
+}
+
+fn build_search_regex(query: &str, ignore_case: bool, use_regex: bool) -> Result<Regex, String> {
+    let pattern = if use_regex {
+        query.to_string()
+    } else {
+        regex::escape(query)
+    };
+    RegexBuilder::new(&pattern)
+        .case_insensitive(ignore_case)
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+fn utf16_range_to_byte_range(
+    text: &str,
+    utf16_location: u32,
+    utf16_length: u32,
+) -> Option<(usize, usize)> {
+    let target_start = utf16_location as usize;
+    let target_end = target_start.checked_add(utf16_length as usize)?;
+
+    let mut cur_utf16 = 0usize;
+    let mut byte_start: Option<usize> = None;
+    let mut byte_end: Option<usize> = None;
+
+    for (byte_idx, ch) in text.char_indices() {
+        if cur_utf16 == target_start {
+            byte_start = Some(byte_idx);
+        }
+        if cur_utf16 == target_end {
+            byte_end = Some(byte_idx);
+            break;
+        }
+        cur_utf16 += ch.len_utf16();
+    }
+    if byte_start.is_none() && cur_utf16 == target_start {
+        byte_start = Some(text.len());
+    }
+    if byte_end.is_none() && cur_utf16 == target_end {
+        byte_end = Some(text.len());
+    }
+
+    match (byte_start, byte_end) {
+        (Some(s), Some(e)) if s <= e => Some((s, e)),
+        _ => None,
+    }
+}
+
+fn make_snippet(text: &str, match_byte_start: usize, match_byte_end: usize) -> String {
+    const CONTEXT_RADIUS: usize = 18;
+    let char_offsets: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
+    let total_chars = char_offsets.len();
+    let start_char = char_offsets
+        .binary_search(&match_byte_start)
+        .unwrap_or(0);
+    let end_char = if match_byte_end >= text.len() {
+        total_chars
+    } else {
+        char_offsets
+            .binary_search(&match_byte_end)
+            .unwrap_or(total_chars)
+    };
+
+    let win_start_char = start_char.saturating_sub(CONTEXT_RADIUS);
+    let win_end_char = (end_char + CONTEXT_RADIUS).min(total_chars);
+
+    let win_start_byte = char_offsets.get(win_start_char).copied().unwrap_or(0);
+    let win_end_byte = if win_end_char >= total_chars {
+        text.len()
+    } else {
+        char_offsets[win_end_char]
+    };
+
+    let mut snippet = text[win_start_byte..win_end_byte]
+        .replace("\r\n", " ")
+        .replace('\r', " ")
+        .replace('\n', " ");
+    if win_start_char > 0 {
+        snippet.insert(0, '…');
+    }
+    if win_end_char < total_chars {
+        snippet.push('…');
+    }
+    snippet
+}
+
+#[uniffi::export]
+pub fn find_all_search_matches(
+    snapshot: ProjectSnapshot,
+    query: String,
+    ignore_case: bool,
+    use_regex: bool,
+) -> SearchMatchesResult {
+    if query.is_empty() {
+        return SearchMatchesResult {
+            matches: Vec::new(),
+            regex_error: None,
+        };
+    }
+
+    let regex = match build_search_regex(&query, ignore_case, use_regex) {
+        Ok(r) => r,
+        Err(err) => {
+            return SearchMatchesResult {
+                matches: Vec::new(),
+                regex_error: Some(err),
+            };
+        }
+    };
+
+    let mut results = Vec::new();
+    for (page_idx, page) in snapshot.pages.iter().enumerate() {
+        for (label_idx, label) in page.labels.iter().enumerate() {
+            if label.is_deleted || label.effective_text.is_empty() {
+                continue;
+            }
+            let text = &label.effective_text;
+            let mut m_idx = 0usize;
+            for m in regex.find_iter(text) {
+                if m.start() == m.end() {
+                    continue;
+                }
+                let utf16_loc = text[..m.start()].encode_utf16().count() as u32;
+                let utf16_len = text[m.start()..m.end()].encode_utf16().count() as u32;
+                results.push(SearchMatch {
+                    id: format!(
+                        "{page_idx}-{label_idx}-{}-{utf16_loc}-{utf16_len}-{m_idx}",
+                        label.runtime_id
+                    ),
+                    page_index: page_idx as u32,
+                    page_name: page.name.clone(),
+                    label_index: label_idx as u32,
+                    runtime_id: label.runtime_id,
+                    utf16_location: utf16_loc,
+                    utf16_length: utf16_len,
+                    matched_text: m.as_str().to_string(),
+                    preview_snippet: make_snippet(text, m.start(), m.end()),
+                });
+                m_idx += 1;
+            }
+        }
+    }
+
+    SearchMatchesResult {
+        matches: results,
+        regex_error: None,
+    }
+}
+
+#[uniffi::export]
+pub fn next_search_match_index(
+    matches: Vec<SearchMatch>,
+    current_index: Option<u32>,
+    anchor_page_index: Option<u32>,
+    anchor_label_index: Option<u32>,
+    wrap_around: bool,
+) -> Option<u32> {
+    if matches.is_empty() {
+        return None;
+    }
+    if let Some(cur) = current_index {
+        let cur_usize = cur as usize;
+        if cur_usize < matches.len() {
+            if cur_usize + 1 < matches.len() {
+                return Some((cur_usize + 1) as u32);
+            }
+            return wrap_around.then_some(0);
+        }
+    }
+
+    if let Some(p) = anchor_page_index {
+        let l = anchor_label_index.unwrap_or(0);
+        if let Some(first_after) = matches
+            .iter()
+            .position(|m| m.page_index > p || (m.page_index == p && m.label_index >= l))
+        {
+            return Some(first_after as u32);
+        }
+        return wrap_around.then_some(0);
+    }
+    Some(0)
+}
+
+#[uniffi::export]
+pub fn previous_search_match_index(
+    matches: Vec<SearchMatch>,
+    current_index: Option<u32>,
+    anchor_page_index: Option<u32>,
+    anchor_label_index: Option<u32>,
+    wrap_around: bool,
+) -> Option<u32> {
+    if matches.is_empty() {
+        return None;
+    }
+    let last = (matches.len() - 1) as u32;
+    if let Some(cur) = current_index {
+        let cur_usize = cur as usize;
+        if cur_usize < matches.len() {
+            if cur_usize > 0 {
+                return Some((cur_usize - 1) as u32);
+            }
+            return wrap_around.then_some(last);
+        }
+    }
+
+    if let Some(p) = anchor_page_index {
+        let l = anchor_label_index.unwrap_or(u32::MAX);
+        if let Some(last_before) = matches
+            .iter()
+            .rposition(|m| m.page_index < p || (m.page_index == p && m.label_index <= l))
+        {
+            return Some(last_before as u32);
+        }
+        return wrap_around.then_some(last);
+    }
+    Some(last)
+}
+
+#[uniffi::export]
+pub fn replace_single_search_match(
+    text: String,
+    utf16_location: u32,
+    utf16_length: u32,
+    replacement: String,
+    query: String,
+    ignore_case: bool,
+    use_regex: bool,
+) -> Option<String> {
+    let (byte_start, byte_end) = utf16_range_to_byte_range(&text, utf16_location, utf16_length)?;
+
+    if !use_regex {
+        let mut out = String::with_capacity(text.len() - (byte_end - byte_start) + replacement.len());
+        out.push_str(&text[..byte_start]);
+        out.push_str(&replacement);
+        out.push_str(&text[byte_end..]);
+        return Some(out);
+    }
+
+    let regex = build_search_regex(&query, ignore_case, true).ok()?;
+    for caps in regex.captures_iter(&text) {
+        if let Some(m) = caps.get(0)
+            && m.start() == byte_start
+            && m.end() == byte_end
+        {
+            let mut expanded = String::new();
+            caps.expand(&replacement, &mut expanded);
+            let mut out = String::with_capacity(text.len() - (byte_end - byte_start) + expanded.len());
+            out.push_str(&text[..byte_start]);
+            out.push_str(&expanded);
+            out.push_str(&text[byte_end..]);
+            return Some(out);
+        }
+    }
+
+    let replaced_slice = regex.replace_all(&text[byte_start..byte_end], replacement.as_str());
+    let mut out = String::with_capacity(text.len() - (byte_end - byte_start) + replaced_slice.len());
+    out.push_str(&text[..byte_start]);
+    out.push_str(&replaced_slice);
+    out.push_str(&text[byte_end..]);
+    Some(out)
+}
+
+#[uniffi::export]
+pub fn build_replace_all_updates(
+    snapshot: ProjectSnapshot,
+    query: String,
+    replacement: String,
+    ignore_case: bool,
+    use_regex: bool,
+) -> ReplaceAllResult {
+    if query.is_empty() {
+        return ReplaceAllResult {
+            updates: Vec::new(),
+            replacement_count: 0,
+            regex_error: None,
+        };
+    }
+
+    let regex = match build_search_regex(&query, ignore_case, use_regex) {
+        Ok(r) => r,
+        Err(err) => {
+            return ReplaceAllResult {
+                updates: Vec::new(),
+                replacement_count: 0,
+                regex_error: Some(err),
+            };
+        }
+    };
+
+    let mut updates = Vec::new();
+    let mut total_replaced = 0u32;
+
+    for (page_idx, page) in snapshot.pages.iter().enumerate() {
+        for (label_idx, label) in page.labels.iter().enumerate() {
+            if label.is_deleted || label.effective_text.is_empty() {
+                continue;
+            }
+            let text = &label.effective_text;
+            let mut out = String::with_capacity(text.len());
+            let mut last_byte = 0usize;
+            let mut label_match_count = 0u32;
+
+            for caps in regex.captures_iter(text) {
+                let Some(m) = caps.get(0) else { continue };
+                if m.start() == m.end() {
+                    continue;
+                }
+                out.push_str(&text[last_byte..m.start()]);
+                if use_regex {
+                    caps.expand(&replacement, &mut out);
+                } else {
+                    out.push_str(&replacement);
+                }
+                last_byte = m.end();
+                label_match_count += 1;
+            }
+
+            if label_match_count == 0 {
+                continue;
+            }
+            out.push_str(&text[last_byte..]);
+            total_replaced += label_match_count;
+            if out != *text {
+                updates.push(TranslationUpdate {
+                    page_index: page_idx as u32,
+                    label_index: label_idx as u32,
+                    translation: out,
+                });
+            }
+        }
+    }
+
+    ReplaceAllResult {
+        updates,
+        replacement_count: total_replaced,
+        regex_error: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{DocumentFormat, LabelLayer, LabelSnapshot, PageSnapshot};
+
+    fn make_label(idx: u32, id: u64, text: &str, is_deleted: bool) -> LabelSnapshot {
+        LabelSnapshot {
+            index: idx,
+            runtime_id: id,
+            x: 0.2,
+            y: 0.3,
+            category_index: 0,
+            translation: text.into(),
+            proofread_text: String::new(),
+            proofread_confirmed: false,
+            effective_text: text.into(),
+            layer: LabelLayer::Translation,
+            origin_index: None,
+            origin_x: None,
+            origin_y: None,
+            origin_category_index: None,
+            origin_text: None,
+            is_deleted,
+        }
+    }
+
+    fn sample_snapshot() -> ProjectSnapshot {
+        ProjectSnapshot {
+            lp_version_major: 1,
+            lp_version_minor: 0,
+            comment: String::new(),
+            categories: vec![],
+            pages: vec![
+                PageSnapshot {
+                    index: 0,
+                    name: "p1.jpg".into(),
+                    labels: vec![
+                        make_label(0, 1, "😀Hello world, hello!", false),
+                        make_label(1, 2, "Deleted hello", true),
+                    ],
+                },
+                PageSnapshot {
+                    index: 1,
+                    name: "p2.jpg".into(),
+                    labels: vec![make_label(0, 3, "Say HELLO again", false)],
+                },
+            ],
+            source_format: DocumentFormat::LpText,
+            is_dirty: false,
+            can_undo: false,
+            can_redo: false,
+            undo_description: None,
+            redo_description: None,
+            revision: 1,
+        }
+    }
+
+    #[test]
+    fn finds_utf16_offsets_and_skips_deleted_labels() {
+        let res = find_all_search_matches(sample_snapshot(), "hello".into(), true, false);
+        assert!(res.regex_error.is_none());
+        assert_eq!(res.matches.len(), 3);
+        // "😀" is 2 UTF-16 code units
+        assert_eq!(res.matches[0].utf16_location, 2);
+        assert_eq!(res.matches[0].utf16_length, 5);
+        assert_eq!(res.matches[0].matched_text, "Hello");
+        assert_eq!(res.matches[2].page_index, 1);
+        assert_eq!(res.matches[2].utf16_location, 4);
+    }
+
+    #[test]
+    fn replace_single_and_replace_all_support_regex_captures_and_literal_dollars() {
+        let single = replace_single_search_match(
+            "😀Hello world, hello!".into(),
+            2,
+            5,
+            "[$1]".into(),
+            "(hello)".into(),
+            true,
+            true,
+        )
+        .unwrap();
+        assert_eq!(single, "😀[Hello] world, hello!");
+
+        let all = build_replace_all_updates(
+            sample_snapshot(),
+            "(hello)!?".into(),
+            "[$1]".into(),
+            true,
+            true,
+        );
+        assert!(all.regex_error.is_none());
+        assert_eq!(all.replacement_count, 3);
+        assert_eq!(all.updates.len(), 2);
+        assert_eq!(all.updates[0].translation, "😀[Hello] world, [hello]");
+        assert_eq!(all.updates[1].translation, "Say [HELLO] again");
+
+        // Literal mode must not interpret `$1`
+        let literal = build_replace_all_updates(
+            sample_snapshot(),
+            "HELLO".into(),
+            "$1".into(),
+            false,
+            false,
+        );
+        assert_eq!(literal.replacement_count, 1);
+        assert_eq!(literal.updates[0].translation, "Say $1 again");
+    }
+
+    #[test]
+    fn invalid_regex_returns_error_without_panicking() {
+        let res = find_all_search_matches(sample_snapshot(), "[unclosed".into(), true, true);
+        assert!(res.regex_error.is_some());
+        assert!(res.matches.is_empty());
+    }
+}

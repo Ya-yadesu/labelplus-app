@@ -173,7 +173,7 @@ enum MultiTranslationMergeError: LocalizedError {
     }
 }
 
-/// Loads, aligns, and merges multiple translator `.txt` / `.json` files against a single project image directory.
+/// Thin macOS facade delegating multi-translation alignment and session merging to `LabelPlusEngine`.
 enum MultiTranslationMergeService {
     static func loadSource(from url: URL) throws -> LoadedTranslationSource {
         if isProofreadProjectFile(path: url.path) {
@@ -183,27 +183,14 @@ enum MultiTranslationMergeService {
         return LoadedTranslationSource(url: url, snapshot: session.snapshot())
     }
 
-    /// Normalizes a full relative page path (unifies `\` -> `/`, trims leading `./` & `/`, lowercases).
     static func normalizedRelativePathKey(for rawName: String) -> String {
-        let unified = rawName
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "\\", with: "/")
-        let components = unified
-            .split(separator: "/", omittingEmptySubsequences: true)
-            .filter { $0 != "." }
-        return components.joined(separator: "/").lowercased()
+        LabelPlusEngine.normalizeMergeRelativePath(rawName: rawName)
     }
 
-    /// Normalizes a page name to its lowercased basename (handles Windows backslash paths like `sub\001.jpg`).
     static func normalizedMatchKey(for rawName: String) -> String {
-        let rel = normalizedRelativePathKey(for: rawName)
-        return (rel as NSString).lastPathComponent
+        LabelPlusEngine.normalizeMergeBasename(rawName: rawName)
     }
 
-    /// Builds an alignment plan mapping each image in `imagesDirectory` to matching pages across `sources`.
-    /// Matching priority:
-    /// 1. Exact normalized relative path match.
-    /// 2. Basename fallback (retaining all matching pages as distinct page-level candidates).
     static func buildPlan(
         imagesDirectory: URL,
         sources: [LoadedTranslationSource],
@@ -218,114 +205,74 @@ enum MultiTranslationMergeService {
         )
     }
 
-    /// Pure alignment plan builder using a pre-scanned list of disk image names,
-    /// allowing callers to reuse cached directory listings across source edits and UI updates.
     static func buildPlan(
         imagesDirectory: URL,
         diskImages: [String],
         sources: [LoadedTranslationSource],
         existingSelections: [String: TranslationCandidateID?] = [:]
     ) -> MultiTranslationMergePlan {
-        let diskRelKeys = Set(diskImages.map { normalizedRelativePathKey(for: $0) })
-        let diskBaseKeys = Set(diskImages.map { normalizedMatchKey(for: $0) })
-
-        // Index pages by both full normalized relative path and basename for O(1) lookup.
-        var candidatesByRelKey: [String: [ImageTranslationCandidate]] = [:]
-        var candidatesByBaseKey: [String: [ImageTranslationCandidate]] = [:]
-        var extraNamesByRelKey: [String: String] = [:]
-
-        for source in sources {
-            for (pageIndex, page) in source.snapshot.pages.enumerated() {
-                let relKey = normalizedRelativePathKey(for: page.name)
-                let baseKey = normalizedMatchKey(for: page.name)
-                let preview = page.labels
-                    .first(where: { !$0.effectiveText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?
-                    .effectiveText
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                    .replacingOccurrences(of: "\n", with: " ↵ ") ?? ""
-                let candidate = ImageTranslationCandidate(
-                    sourceID: source.id,
-                    pageIndex: pageIndex,
-                    sourceFileName: source.fileName,
-                    pageNameInSource: page.name,
-                    labelCount: page.labels.count,
-                    firstLinePreview: String(preview.prefix(48))
-                )
-                candidatesByRelKey[relKey, default: []].append(candidate)
-                candidatesByBaseKey[baseKey, default: []].append(candidate)
-                if !diskRelKeys.contains(relKey) && !diskBaseKeys.contains(baseKey),
-                   extraNamesByRelKey[relKey] == nil {
-                    extraNamesByRelKey[relKey] = page.name
-                }
-            }
+        let uuidByString = Dictionary(
+            sources.map { ($0.id.uuidString, $0.id) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let engineSources = sources.map {
+            MergeSourceInput(
+                sourceId: $0.id.uuidString,
+                fileName: $0.fileName,
+                snapshot: $0.snapshot
+            )
         }
-
-        func resolveDefaultSelection(
-            imageName: String,
-            candidates: [ImageTranslationCandidate]
-        ) -> TranslationCandidateID? {
-            if let existingEntry = existingSelections[imageName] {
-                if let keptID = existingEntry, candidates.contains(where: { $0.id == keptID }) {
-                    return keptID
-                }
-                if existingEntry == nil {
-                    return nil
-                }
-            }
-            // Prefer the first candidate that actually has labels for this page; fall back to first match.
-            if let nonEmpty = candidates.first(where: { $0.labelCount > 0 }) {
-                return nonEmpty.id
-            }
-            return candidates.first?.id
-        }
-
-        let diskSlots: [ImageMergeSlot] = diskImages.map { imageName in
-            let relKey = normalizedRelativePathKey(for: imageName)
-            let baseKey = normalizedMatchKey(for: imageName)
-            let exactRelMatches = candidatesByRelKey[relKey] ?? []
-            let cands: [ImageTranslationCandidate]
-            if !exactRelMatches.isEmpty {
-                // If an exact normalized path match exists, prefer it unless another basename candidate
-                // also exists for flat disk names (where relKey == baseKey, e.g. `1.jpg` vs `sub\1.jpg`).
-                if relKey == baseKey {
-                    let baseMatches = candidatesByBaseKey[baseKey] ?? exactRelMatches
-                    cands = baseMatches
-                } else {
-                    cands = exactRelMatches
-                }
-            } else {
-                cands = candidatesByBaseKey[baseKey] ?? []
-            }
-            return ImageMergeSlot(
+        let engineSelections = existingSelections.map { imageName, selectedID in
+            MergeSlotSelection(
                 imageName: imageName,
-                isOnDisk: true,
-                candidates: cands,
-                selectedCandidateID: resolveDefaultSelection(imageName: imageName, candidates: cands)
+                selectedCandidate: selectedID.map {
+                    MergeCandidateRef(sourceId: $0.sourceID.uuidString, pageIndex: UInt32($0.pageIndex))
+                }
             )
         }
 
-        let sortedExtraNames = ProjectImageScanner.naturalSort(Array(extraNamesByRelKey.values))
-        let extraSlots: [ImageMergeSlot] = sortedExtraNames.map { pageName in
-            let relKey = normalizedRelativePathKey(for: pageName)
-            let cands = candidatesByRelKey[relKey] ?? []
+        let result = LabelPlusEngine.buildMultiMergePlan(
+            diskImages: diskImages,
+            sources: engineSources,
+            existingSelections: engineSelections
+        )
+
+        func mapSlot(_ slot: MergeImageSlot) -> ImageMergeSlot {
+            let candidates: [ImageTranslationCandidate] = slot.candidates.compactMap { cand in
+                guard let uuid = uuidByString[cand.sourceId] ?? UUID(uuidString: cand.sourceId) else {
+                    return nil
+                }
+                return ImageTranslationCandidate(
+                    sourceID: uuid,
+                    pageIndex: Int(cand.pageIndex),
+                    sourceFileName: cand.sourceFileName,
+                    pageNameInSource: cand.pageNameInSource,
+                    labelCount: Int(cand.labelCount),
+                    firstLinePreview: cand.firstLinePreview
+                )
+            }
+            let selectedID: TranslationCandidateID? = slot.selectedCandidate.flatMap { ref in
+                guard let uuid = uuidByString[ref.sourceId] ?? UUID(uuidString: ref.sourceId) else {
+                    return nil
+                }
+                return TranslationCandidateID(sourceID: uuid, pageIndex: Int(ref.pageIndex))
+            }
             return ImageMergeSlot(
-                imageName: pageName,
-                isOnDisk: false,
-                candidates: cands,
-                selectedCandidateID: resolveDefaultSelection(imageName: pageName, candidates: cands)
+                imageName: slot.imageName,
+                isOnDisk: slot.isOnDisk,
+                candidates: candidates,
+                selectedCandidateID: selectedID
             )
         }
 
         return MultiTranslationMergePlan(
             imagesDirectory: imagesDirectory,
             sources: sources,
-            diskSlots: diskSlots,
-            extraSlots: extraSlots
+            diskSlots: result.diskSlots.map(mapSlot),
+            extraSlots: result.extraSlots.map(mapSlot)
         )
     }
 
-    /// Merges the selected slots into a brand-new `DocumentSession`, unifying categories by name
-    /// and remapping every label's `categoryIndex` seamlessly in O(1) per page/label.
     static func buildMergedSession(
         plan: MultiTranslationMergePlan,
         includeUnmatchedDiskImages: Bool = true,
@@ -333,103 +280,37 @@ enum MultiTranslationMergeService {
         presets: [CategoryPreset],
         defaultFormat: DocumentFormat = .lpText
     ) throws -> DocumentSession {
-        let sourceByID = Dictionary(
-            plan.sources.map { ($0.id, $0) },
-            uniquingKeysWith: { _, last in last }
-        )
-
         var targetSlots: [ImageMergeSlot] = plan.diskSlots.filter {
             includeUnmatchedDiskImages || $0.selectedCandidateID != nil
         }
         if includeExtraNonDiskPages {
             targetSlots.append(contentsOf: plan.extraSlots.filter { $0.selectedCandidateID != nil })
         }
-
         guard !targetSlots.isEmpty else {
             throw MultiTranslationMergeError.noPagesToMerge
         }
 
-        // 1. Unify categories across all sources (preserving order & matching preset colors).
-        var unifiedPresets: [CategoryPreset] = []
-        var catIndexByName: [String: UInt32] = [:]
-        let presetColorByName: [String: String] = Dictionary(
-            presets.map { ($0.name.trimmingCharacters(in: .whitespacesAndNewlines), $0.colorHex) },
-            uniquingKeysWith: { _, last in last }
-        )
-
-        for source in plan.sources {
-            for cat in source.snapshot.categories {
-                let name = cat.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !name.isEmpty, catIndexByName[name] == nil else { continue }
-                let idx = UInt32(unifiedPresets.count)
-                catIndexByName[name] = idx
-                let colorHex = presetColorByName[name] ?? cat.colorHex
-                unifiedPresets.append(CategoryPreset(name: name, colorHex: colorHex))
-            }
+        let engineSources = plan.sources.map {
+            MergeSourceInput(
+                sourceId: $0.id.uuidString,
+                fileName: $0.fileName,
+                snapshot: $0.snapshot
+            )
         }
-        if unifiedPresets.isEmpty {
-            unifiedPresets = presets
-            for (idx, preset) in presets.enumerated() {
-                catIndexByName[preset.name.trimmingCharacters(in: .whitespacesAndNewlines)] = UInt32(idx)
-            }
+        let engineTargets = targetSlots.map { slot in
+            MergeTargetSlot(
+                imageName: slot.imageName,
+                selectedCandidate: slot.selectedCandidateID.map {
+                    MergeCandidateRef(sourceId: $0.sourceID.uuidString, pageIndex: UInt32($0.pageIndex))
+                }
+            )
         }
 
-        // Precompute per-source category index remap table once (R8).
-        var categoryRemapBySourceID: [UUID: [UInt32: UInt32]] = [:]
-        categoryRemapBySourceID.reserveCapacity(plan.sources.count)
-        for source in plan.sources {
-            var remap: [UInt32: UInt32] = [:]
-            remap.reserveCapacity(source.snapshot.categories.count)
-            for cat in source.snapshot.categories {
-                let name = cat.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                remap[cat.index] = catIndexByName[name] ?? 0
-            }
-            categoryRemapBySourceID[source.id] = remap
-        }
-
-        let pageNames = targetSlots.map(\.imageName)
-        let session = try DocumentSession.withPresetsAndPages(
-            presets: unifiedPresets,
-            pageNames: pageNames,
+        return try LabelPlusEngine.buildMergedDocumentSession(
+            sources: engineSources,
+            targetSlots: engineTargets,
+            presets: presets,
             defaultFormat: defaultFormat
         )
-
-        // 2. Merge unique non-empty project comments
-        var seenComments = Set<String>()
-        var mergedComments: [String] = []
-        for source in plan.sources {
-            let trimmed = source.snapshot.comment.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty, seenComments.insert(trimmed).inserted {
-                mergedComments.append(trimmed)
-            }
-        }
-        if !mergedComments.isEmpty {
-            try session.setComment(comment: mergedComments.joined(separator: "\n"))
-        }
-
-        // 3. Populate labels for each page directly via O(1) pageIndex & precomputed category remap.
-        for (pageIdx, slot) in targetSlots.enumerated() {
-            guard let candidateID = slot.selectedCandidateID,
-                  let source = sourceByID[candidateID.sourceID],
-                  candidateID.pageIndex >= 0,
-                  candidateID.pageIndex < source.snapshot.pages.count else {
-                continue
-            }
-            let sourcePage = source.snapshot.pages[candidateID.pageIndex]
-            let remap = categoryRemapBySourceID[source.id] ?? [:]
-            for label in sourcePage.labels where !label.isDeleted {
-                let targetCat = remap[label.categoryIndex] ?? 0
-                _ = try session.addLabel(
-                    pageIndex: UInt32(pageIdx),
-                    x: min(max(label.x, 0.0), 1.0),
-                    y: min(max(label.y, 0.0), 1.0),
-                    categoryIndex: targetCat,
-                    translation: label.effectiveText
-                )
-            }
-        }
-
-        session.markRecovered(targetFormat: defaultFormat)
-        return session
     }
 }

@@ -416,7 +416,15 @@ extension WorkspaceViewModel {
             hudState.elapsedSeconds = 0
             hudState.lastBackupDate = nil
             replaceSession(loaded, fileURL: projectURL)
-            imagesDirectoryURL = proofreadURL.deletingLastPathComponent()
+            let resolvedImagesDir = Self.resolvePreferredImagesDirectory(
+                primaryDir: proofreadURL.deletingLastPathComponent(),
+                fallbackDir: referenceURL?.deletingLastPathComponent(),
+                pageNames: snapshot.pages.map(\.name)
+            )
+            imagesDirectoryURL = resolvedImagesDir
+            if resolvedImagesDir.standardizedFileURL != projectURL.deletingLastPathComponent().standardizedFileURL {
+                settingsStore.recordImagesDirectory(resolvedImagesDir, for: projectURL)
+            }
             activateV2ProofreadReviewMode()
             syncV2ProofreadMetadataAfterOpen(for: projectURL, fallbackReferenceURL: referenceURL)
             settingsStore.recordRecentFile(
@@ -440,69 +448,9 @@ extension WorkspaceViewModel {
     }
 
     /// Detects an associated `.proofread.json` project in the same directory when opening a `.txt` file.
-    /// Priority:
-    /// 1) A project whose portable `.meta.json` sidecar explicitly binds `companion_lp_path` to `txtURL`
-    ///    (never matching a project whose `reference_lp_path` is `txtURL`).
-    /// 2) A same-stem `<stem>.proofread.json` project that does not treat `txtURL` as its read-only reference
-    ///    or bind a different companion LP.
     nonisolated static func detectCompanionProofreadProject(forTextURL txtURL: URL) -> URL? {
-        guard txtURL.pathExtension.lowercased() == "txt" else { return nil }
-        let targetResolved = txtURL.standardizedFileURL.resolvingSymlinksInPath()
-        let dir = txtURL.deletingLastPathComponent()
-        let fm = FileManager.default
-        guard let entries = try? fm.contentsOfDirectory(
-            at: dir,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return nil
-        }
-
-        struct PortableMetaPeek: Decodable {
-            let companion_lp_path: String?
-            let reference_lp_path: String?
-        }
-
-        func resolvePortable(_ raw: String?, baseDir: URL) -> URL? {
-            guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                return nil
-            }
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            let candidate = trimmed.hasPrefix("/")
-                ? URL(fileURLWithPath: trimmed)
-                : baseDir.appendingPathComponent(trimmed)
-            return candidate.standardizedFileURL.resolvingSymlinksInPath()
-        }
-
-        let proofreadProjects = entries
-            .filter { $0.lastPathComponent.lowercased().hasSuffix(".proofread.json") }
-            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-
-        var sameStemCandidate: URL?
-        let expectedSameStemName = "\(txtURL.deletingPathExtension().lastPathComponent).proofread.json".lowercased()
-
-        for projURL in proofreadProjects {
-            guard isProofreadProjectFile(path: projURL.path) else { continue }
-            let metaURL = dir.appendingPathComponent(".\(projURL.lastPathComponent).meta.json")
-            var meta: PortableMetaPeek?
-            if let data = try? Data(contentsOf: metaURL) {
-                meta = try? JSONDecoder().decode(PortableMetaPeek.self, from: data)
-            }
-
-            let refResolved = resolvePortable(meta?.reference_lp_path, baseDir: dir)
-            if refResolved == targetResolved {
-                continue
-            }
-            let compResolved = resolvePortable(meta?.companion_lp_path, baseDir: dir)
-            if compResolved == targetResolved {
-                return projURL
-            }
-            if projURL.lastPathComponent.lowercased() == expectedSameStemName,
-               compResolved == nil {
-                sameStemCandidate = projURL
-            }
-        }
-        return sameStemCandidate
+        LabelPlusEngine.detectCompanionProofreadProject(txtPath: txtURL.path)
+            .map(URL.init(fileURLWithPath:))
     }
 
     /// Creates a v2 `.proofread.json` project from a pair of `.txt` files (`referenceURL` + `proofreadURL`),
@@ -573,7 +521,15 @@ extension WorkspaceViewModel {
             hudState.elapsedSeconds = 0
             hudState.lastBackupDate = nil
             replaceSession(migrated, fileURL: projectURL)
-            imagesDirectoryURL = proofreadURL.deletingLastPathComponent()
+            let resolvedImagesDir = Self.resolvePreferredImagesDirectory(
+                primaryDir: proofreadURL.deletingLastPathComponent(),
+                fallbackDir: referenceURL.deletingLastPathComponent(),
+                pageNames: snapshot.pages.map(\.name)
+            )
+            imagesDirectoryURL = resolvedImagesDir
+            if resolvedImagesDir.standardizedFileURL != projectURL.deletingLastPathComponent().standardizedFileURL {
+                settingsStore.recordImagesDirectory(resolvedImagesDir, for: projectURL)
+            }
             activateV2ProofreadReviewMode()
             syncV2ProofreadMetadataAfterOpen(for: projectURL, fallbackReferenceURL: referenceURL)
             settingsStore.recordRecentFile(
@@ -892,10 +848,36 @@ extension WorkspaceViewModel {
         }
     }
 
+    /// Picks `primaryDir` when it contains at least one referenced page image (or when no fallback exists),
+    /// otherwise falls back to `fallbackDir` if that directory holds matching page images.
+    private static func resolvePreferredImagesDirectory(
+        primaryDir: URL,
+        fallbackDir: URL?,
+        pageNames: [String]
+    ) -> URL {
+        guard let fallbackDir,
+              fallbackDir.standardizedFileURL.resolvingSymlinksInPath()
+                  != primaryDir.standardizedFileURL.resolvingSymlinksInPath(),
+              !pageNames.isEmpty else {
+            return primaryDir
+        }
+        let fm = FileManager.default
+        if pageNames.contains(where: { fm.fileExists(atPath: primaryDir.appendingPathComponent($0).path) }) {
+            return primaryDir
+        }
+        if pageNames.contains(where: { fm.fileExists(atPath: fallbackDir.appendingPathComponent($0).path) }) {
+            return fallbackDir
+        }
+        return primaryDir
+    }
+
     @discardableResult
     func saveDocument(to url: URL, format: DocumentFormat) -> Bool {
         if isProofreadSession {
-            guard url.standardizedFileURL == currentFileURL?.standardizedFileURL, format == .lpText else { return false }
+            guard url.standardizedFileURL == currentFileURL?.standardizedFileURL, format == .lpText else {
+                lastErrorMessage = "校对工程仅支持原地保存，不能直接覆盖原翻译稿或其他路径。"
+                return false
+            }
             return saveProofreadDocument()
         }
         do {

@@ -1,4 +1,5 @@
 import Foundation
+import LabelPlusEngine
 
 enum DroppedItemKind: Equatable {
     case translationFile(URL)
@@ -23,13 +24,7 @@ enum ProjectImageScanner {
     }
 
     static func naturalSort(_ names: [String]) -> [String] {
-        names.sorted { lhs, rhs in
-            let cmp = lhs.localizedStandardCompare(rhs)
-            if cmp != .orderedSame {
-                return cmp == .orderedAscending
-            }
-            return lhs < rhs
-        }
+        LabelPlusEngine.naturalSortStrings(names: names)
     }
 
     /// Scans top-level regular image files inside `directory`, sorted naturally (e.g. `1.jpg < 2.jpg < 10.jpg`).
