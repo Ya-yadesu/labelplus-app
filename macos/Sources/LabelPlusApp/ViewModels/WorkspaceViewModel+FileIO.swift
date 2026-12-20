@@ -448,69 +448,9 @@ extension WorkspaceViewModel {
     }
 
     /// Detects an associated `.proofread.json` project in the same directory when opening a `.txt` file.
-    /// Priority:
-    /// 1) A project whose portable `.meta.json` sidecar explicitly binds `companion_lp_path` to `txtURL`
-    ///    (never matching a project whose `reference_lp_path` is `txtURL`).
-    /// 2) A same-stem `<stem>.proofread.json` project that does not treat `txtURL` as its read-only reference
-    ///    or bind a different companion LP.
     nonisolated static func detectCompanionProofreadProject(forTextURL txtURL: URL) -> URL? {
-        guard txtURL.pathExtension.lowercased() == "txt" else { return nil }
-        let targetResolved = txtURL.standardizedFileURL.resolvingSymlinksInPath()
-        let dir = txtURL.deletingLastPathComponent()
-        let fm = FileManager.default
-        guard let entries = try? fm.contentsOfDirectory(
-            at: dir,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return nil
-        }
-
-        struct PortableMetaPeek: Decodable {
-            let companion_lp_path: String?
-            let reference_lp_path: String?
-        }
-
-        func resolvePortable(_ raw: String?, baseDir: URL) -> URL? {
-            guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                return nil
-            }
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            let candidate = trimmed.hasPrefix("/")
-                ? URL(fileURLWithPath: trimmed)
-                : baseDir.appendingPathComponent(trimmed)
-            return candidate.standardizedFileURL.resolvingSymlinksInPath()
-        }
-
-        let proofreadProjects = entries
-            .filter { $0.lastPathComponent.lowercased().hasSuffix(".proofread.json") }
-            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-
-        var sameStemCandidate: URL?
-        let expectedSameStemName = "\(txtURL.deletingPathExtension().lastPathComponent).proofread.json".lowercased()
-
-        for projURL in proofreadProjects {
-            guard isProofreadProjectFile(path: projURL.path) else { continue }
-            let metaURL = dir.appendingPathComponent(".\(projURL.lastPathComponent).meta.json")
-            var meta: PortableMetaPeek?
-            if let data = try? Data(contentsOf: metaURL) {
-                meta = try? JSONDecoder().decode(PortableMetaPeek.self, from: data)
-            }
-
-            let refResolved = resolvePortable(meta?.reference_lp_path, baseDir: dir)
-            if refResolved == targetResolved {
-                continue
-            }
-            let compResolved = resolvePortable(meta?.companion_lp_path, baseDir: dir)
-            if compResolved == targetResolved {
-                return projURL
-            }
-            if projURL.lastPathComponent.lowercased() == expectedSameStemName,
-               compResolved == nil {
-                sameStemCandidate = projURL
-            }
-        }
-        return sameStemCandidate
+        LabelPlusEngine.detectCompanionProofreadProject(txtPath: txtURL.path)
+            .map(URL.init(fileURLWithPath:))
     }
 
     /// Creates a v2 `.proofread.json` project from a pair of `.txt` files (`referenceURL` + `proofreadURL`),

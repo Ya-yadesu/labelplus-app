@@ -1,5 +1,6 @@
 uniffi::setup_scaffolding!();
 
+pub mod backup;
 pub mod command;
 pub mod diff;
 pub mod error;
@@ -17,6 +18,13 @@ pub mod search_replace;
 pub mod session;
 pub mod text_tools;
 
+pub use backup::{
+    ProofreadBackupPairInfo, backup_directory, backup_root_directory, backup_source_bucket_name,
+    create_proofread_backup_pair, create_standard_backup, find_newer_different_backup,
+    find_newer_different_proofread_backup, inferred_project_directory_for_backup,
+    inferred_source_filename_for_backup, inferred_source_format_for_backup,
+    is_proofread_backup_path, prune_old_backups, prune_old_proofread_backups,
+};
 pub use diff::{
     DiffSegment, DiffSegmentKind, LabelDiffEntry, LabelDiffStatus, PageDiffSnapshot,
     ProjectDiffSnapshot, diff_projects, diff_single_page,
@@ -41,7 +49,7 @@ pub use picture_match::{
     PictureRemapConfidence, PictureRemapSuggestion, extract_numeric_signature, natural_compare,
     natural_sort_strings, plan_safe_rename_steps, suggest_picture_remaps,
 };
-pub use proofread_meta::ProofreadCompanionStatus;
+pub use proofread_meta::{ProofreadCompanionStatus, detect_companion_proofread_project};
 pub use reconcile::{
     ReconcileChangeItem, ReconcileChangeKind, ReconcileReport, ReconcileStatus,
 };

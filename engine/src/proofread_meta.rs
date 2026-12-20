@@ -151,6 +151,89 @@ pub(crate) fn paths_refer_to_same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// Detects an associated `.proofread.json` project in the same directory when opening a `.txt` file.
+/// Priority:
+/// 1) A project whose portable `.meta.json` sidecar explicitly binds `companion_lp_path` to `txt_path`
+///    (never matching a project whose `reference_lp_path` is `txt_path`).
+/// 2) A same-stem `<stem>.proofread.json` project that does not treat `txt_path` as its read-only
+///    reference or bind a different companion LP.
+#[uniffi::export]
+pub fn detect_companion_proofread_project(txt_path: String) -> Option<String> {
+    let target = Path::new(&txt_path);
+    if !crate::format::has_extension_ignore_ascii_case(target, "txt") {
+        return None;
+    }
+    let dir = target.parent()?;
+    let entries = fs::read_dir(dir).ok()?;
+
+    let mut projects: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|name| {
+                    !name.starts_with('.') && name.to_lowercase().ends_with(".proofread.json")
+                })
+        })
+        .collect();
+    projects.sort_by(|a, b| {
+        let an = a.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let bn = b.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        crate::picture_match::natural_compare(an, bn)
+    });
+
+    let expected_same_stem = target
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|stem| format!("{stem}.proofread.json").to_lowercase())
+        .unwrap_or_default();
+
+    let mut same_stem_candidate: Option<PathBuf> = None;
+
+    for proj_path in projects {
+        let is_valid = fs::read_to_string(&proj_path)
+            .map(|c| crate::format::is_proofread_json(&c))
+            .unwrap_or(false);
+        if !is_valid {
+            continue;
+        }
+        let meta = load_meta(&proj_path);
+        let ref_path = meta
+            .as_ref()
+            .and_then(|m| m.reference_lp_path.as_deref())
+            .filter(|s| !s.trim().is_empty())
+            .map(|raw| decode_portable_path(dir, raw));
+        if ref_path
+            .as_deref()
+            .is_some_and(|r| paths_refer_to_same_file(r, target))
+        {
+            continue;
+        }
+        let comp_path = meta
+            .as_ref()
+            .and_then(|m| m.companion_lp_path.as_deref())
+            .filter(|s| !s.trim().is_empty())
+            .map(|raw| decode_portable_path(dir, raw));
+        if comp_path
+            .as_deref()
+            .is_some_and(|c| paths_refer_to_same_file(c, target))
+        {
+            return Some(proj_path.to_string_lossy().into_owned());
+        }
+        let proj_name_lower = proj_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|s| s.to_lowercase())
+            .unwrap_or_default();
+        if proj_name_lower == expected_same_stem && comp_path.is_none() {
+            same_stem_candidate = Some(proj_path);
+        }
+    }
+
+    same_stem_candidate.map(|p| p.to_string_lossy().into_owned())
+}
+
 pub(crate) fn normalize_lp_for_digest(raw: &str) -> String {
     raw.strip_prefix('\u{FEFF}')
         .unwrap_or(raw)
