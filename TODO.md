@@ -6,7 +6,7 @@
 
 ## 当前工作清单｜合并后专题
 
-> 原生 UI 精修（`macos-native-ui-v1`）与 6 轮架构解耦重构（含校对单轨收敛与画布交互收窄）已全部合并至 `main` 并归档至下方。
+> 原生 UI 精修（`macos-native-ui-v1`）与 7 轮架构解耦/引擎收敛重构（含校对单轨收敛、画布交互收窄与核心服务 Rust 下沉）已全部合并至 `main` 并归档至下方。
 
 - [ ] **性能与体积**：Release 实测大图、长条图、多话工程、密集标号、长时间内存与文件增长；按采样结果决定优化对象。
 - [ ] **备份策略**：评估 `.bak` 格式、跨工程总占用、重复快照和保留周期。现有实现要求文件路径与脏状态，按源目录保留最近 20 份普通备份或校对备份组；先核实实际清理与孤立文件，再评估替代方案。工程当前状态不能替代历史恢复点。
@@ -15,6 +15,13 @@
 ---
 
 ## 已完成归档
+
+### 核心业务服务下沉 Rust 引擎（`refactor/engine-core-services-batch1` / `bb729f8`）
+
+- [x] **Batch 1（格式检查、连字/导出模板、图片匹配与 Windows 原子写加固）**：新增 `format_checker.rs`、`text_tools.rs`、`picture_match.rs`（含跨平台一致的 `natural_compare` / `natural_sort_strings`）；在 `format.rs` 补齐 Windows 原子替换瞬态锁退避重试与 FAT32/exFAT/SMB 硬链接错误码识别；Swift 侧收敛为薄 Facade。
+- [x] **Batch 2（全项目搜索与替换）**：引入 `regex = "1"` 并新增 `search_replace.rs`，将字面量/正则查找、UTF-16 范围映射、单条/批量替换迁入引擎。
+- [x] **Batch 3（多译文合并引擎）**：新增 `multi_merge.rs`，将多译稿相对路径/基名对齐、冲突检测、分组统一重映射与合并 `DocumentSession` 构建迁入引擎。
+- [x] **Batch 4（备份管理与伴生校对工程探测）**：新增 `backup.rs`（备份目录布局、按桶留存清理、语义指纹比对）与 `proofread_meta.rs` 中的 `detect_companion_proofread_project`；同步修复 `11d3b9a` 3 处校对回归。
 
 ### 校对双轨状态机收敛与画布交互收窄（`refactor/proofread-single-track-and-canvas-delegate`）
 

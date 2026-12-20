@@ -642,5 +642,7 @@ extension L10n {
         "sidebar.pages.proofread_progress": "已校 %d/%d",
         "sidebar.pages.proofread_empty": "0/0",
         "sidebar.pages.proofread_done": "已完成",
+        "proofread.save.in_place_only": "校對工程僅支援原地儲存，無法直接覆蓋原翻譯稿或其他路徑。",
+        "proofread.save.in_place_or_export": "校對工程僅支援原地儲存或匯出 LP 副本。",
     ]
 }
