@@ -33,7 +33,10 @@ extension WorkspaceViewModel {
             useRegex: searchUseRegex
         )
         searchMatches = result.matches
-        searchRegexError = result.regexError
+        searchRegexError = SearchReplaceService.localizedRegexError(
+            result.regexError,
+            language: settingsStore.appLanguage
+        )
 
         guard !result.matches.isEmpty else {
             currentSearchMatchIndex = nil
@@ -202,7 +205,10 @@ extension WorkspaceViewModel {
             ignoreCase: searchIgnoreCase,
             useRegex: searchUseRegex
         )
-        searchRegexError = plan.regexError
+        searchRegexError = SearchReplaceService.localizedRegexError(
+            plan.regexError,
+            language: settingsStore.appLanguage
+        )
         if plan.regexError != nil {
             return
         }

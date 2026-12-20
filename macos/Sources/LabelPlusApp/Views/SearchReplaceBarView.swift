@@ -102,7 +102,7 @@ struct SearchReplaceBarView: View {
 
     private var counterText: String {
         if searchState.regexError != nil {
-            return "正则错误"
+            return settingsStore.t("snr.regex_err.badge")
         }
         if searchState.searchQuery.isEmpty {
             return ""
@@ -257,6 +257,7 @@ struct SearchReplaceBarView: View {
                             .foregroundStyle(DS.Colors.destructive)
                             .lineLimit(1)
                             .truncationMode(.tail)
+                            .help(err)
                     } else if !searchState.matches.isEmpty {
                         Button {
                             withAnimation(ds.standardAnimation) {

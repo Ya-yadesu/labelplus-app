@@ -644,5 +644,8 @@ extension L10n {
         "sidebar.pages.proofread_done": "已完成",
         "proofread.save.in_place_only": "校對工程僅支援原地儲存，無法直接覆蓋原翻譯稿或其他路徑。",
         "proofread.save.in_place_or_export": "校對工程僅支援原地儲存或匯出 LP 副本。",
+        "snr.regex_err.badge": "正則錯誤",
+        "snr.regex_err.lookaround": "不支援環視斷言（(?=...) / (?<=...)）",
+        "snr.regex_err.backreference": "不支援反向引用（\\1、\\2）",
     ]
 }

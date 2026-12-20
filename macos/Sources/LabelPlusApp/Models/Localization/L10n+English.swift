@@ -644,5 +644,8 @@ extension L10n {
         "sidebar.pages.proofread_done": "Done",
         "proofread.save.in_place_only": "Proofread projects can only be saved in place and cannot overwrite the original translation or another path.",
         "proofread.save.in_place_or_export": "Proofread projects only support saving in place or exporting an LP copy.",
+        "snr.regex_err.badge": "Regex Error",
+        "snr.regex_err.lookaround": "Look-around assertions ((?=...) / (?<=...)) are not supported",
+        "snr.regex_err.backreference": "Backreferences (\\1, \\2) are not supported",
     ]
 }
