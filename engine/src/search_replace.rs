@@ -75,9 +75,13 @@ fn utf16_range_to_byte_range(
     }
 }
 
-fn make_snippet(text: &str, match_byte_start: usize, match_byte_end: usize) -> String {
+fn make_snippet(
+    text: &str,
+    char_offsets: &[usize],
+    match_byte_start: usize,
+    match_byte_end: usize,
+) -> String {
     const CONTEXT_RADIUS: usize = 18;
-    let char_offsets: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
     let total_chars = char_offsets.len();
     let start_char = char_offsets
         .binary_search(&match_byte_start)
@@ -113,10 +117,9 @@ fn make_snippet(text: &str, match_byte_start: usize, match_byte_end: usize) -> S
     snippet
 }
 
-#[uniffi::export]
-pub fn find_all_search_matches(
-    snapshot: ProjectSnapshot,
-    query: String,
+pub(crate) fn find_all_search_matches_in_snapshot(
+    snapshot: &ProjectSnapshot,
+    query: &str,
     ignore_case: bool,
     use_regex: bool,
 ) -> SearchMatchesResult {
@@ -127,7 +130,7 @@ pub fn find_all_search_matches(
         };
     }
 
-    let regex = match build_search_regex(&query, ignore_case, use_regex) {
+    let regex = match build_search_regex(query, ignore_case, use_regex) {
         Ok(r) => r,
         Err(err) => {
             return SearchMatchesResult {
@@ -145,12 +148,23 @@ pub fn find_all_search_matches(
             }
             let text = &label.effective_text;
             let mut m_idx = 0usize;
+            let mut last_byte = 0usize;
+            let mut last_utf16 = 0usize;
+            let mut char_offsets: Option<Vec<usize>> = None;
+
             for m in regex.find_iter(text) {
                 if m.start() == m.end() {
                     continue;
                 }
-                let utf16_loc = text[..m.start()].encode_utf16().count() as u32;
+                last_utf16 += text[last_byte..m.start()].encode_utf16().count();
+                let utf16_loc = last_utf16 as u32;
                 let utf16_len = text[m.start()..m.end()].encode_utf16().count() as u32;
+                last_utf16 += utf16_len as usize;
+                last_byte = m.end();
+
+                let offsets = char_offsets
+                    .get_or_insert_with(|| text.char_indices().map(|(i, _)| i).collect());
+
                 results.push(SearchMatch {
                     id: format!(
                         "{page_idx}-{label_idx}-{}-{utf16_loc}-{utf16_len}-{m_idx}",
@@ -163,7 +177,7 @@ pub fn find_all_search_matches(
                     utf16_location: utf16_loc,
                     utf16_length: utf16_len,
                     matched_text: m.as_str().to_string(),
-                    preview_snippet: make_snippet(text, m.start(), m.end()),
+                    preview_snippet: make_snippet(text, offsets, m.start(), m.end()),
                 });
                 m_idx += 1;
             }
@@ -174,6 +188,16 @@ pub fn find_all_search_matches(
         matches: results,
         regex_error: None,
     }
+}
+
+#[uniffi::export]
+pub fn find_all_search_matches(
+    snapshot: ProjectSnapshot,
+    query: String,
+    ignore_case: bool,
+    use_regex: bool,
+) -> SearchMatchesResult {
+    find_all_search_matches_in_snapshot(&snapshot, &query, ignore_case, use_regex)
 }
 
 #[uniffi::export]
@@ -289,11 +313,10 @@ pub fn replace_single_search_match(
     Some(out)
 }
 
-#[uniffi::export]
-pub fn build_replace_all_updates(
-    snapshot: ProjectSnapshot,
-    query: String,
-    replacement: String,
+pub(crate) fn build_replace_all_updates_in_snapshot(
+    snapshot: &ProjectSnapshot,
+    query: &str,
+    replacement: &str,
     ignore_case: bool,
     use_regex: bool,
 ) -> ReplaceAllResult {
@@ -305,7 +328,7 @@ pub fn build_replace_all_updates(
         };
     }
 
-    let regex = match build_search_regex(&query, ignore_case, use_regex) {
+    let regex = match build_search_regex(query, ignore_case, use_regex) {
         Ok(r) => r,
         Err(err) => {
             return ReplaceAllResult {
@@ -336,9 +359,9 @@ pub fn build_replace_all_updates(
                 }
                 out.push_str(&text[last_byte..m.start()]);
                 if use_regex {
-                    caps.expand(&replacement, &mut out);
+                    caps.expand(replacement, &mut out);
                 } else {
-                    out.push_str(&replacement);
+                    out.push_str(replacement);
                 }
                 last_byte = m.end();
                 label_match_count += 1;
@@ -364,6 +387,17 @@ pub fn build_replace_all_updates(
         replacement_count: total_replaced,
         regex_error: None,
     }
+}
+
+#[uniffi::export]
+pub fn build_replace_all_updates(
+    snapshot: ProjectSnapshot,
+    query: String,
+    replacement: String,
+    ignore_case: bool,
+    use_regex: bool,
+) -> ReplaceAllResult {
+    build_replace_all_updates_in_snapshot(&snapshot, &query, &replacement, ignore_case, use_regex)
 }
 
 #[cfg(test)]
@@ -480,5 +514,30 @@ mod tests {
         let res = find_all_search_matches(sample_snapshot(), "[unclosed".into(), true, true);
         assert!(res.regex_error.is_some());
         assert!(res.matches.is_empty());
+    }
+
+    #[test]
+    fn session_search_and_replace_match_snapshot_results_including_multi_match_utf16() {
+        let session = crate::session::DocumentSession::with_presets_and_pages(
+            vec![],
+            vec!["p1.jpg".into()],
+            DocumentFormat::LpText,
+        )
+        .unwrap();
+        session
+            .add_label(0, 0.2, 0.3, 0, "😀Hello 😀hello!".into())
+            .unwrap();
+
+        let res = session.find_all_search_matches("hello".into(), true, false);
+        assert!(res.regex_error.is_none());
+        assert_eq!(res.matches.len(), 2);
+        // "😀" = 2 UTF-16 units; "😀Hello 😀" = 2 + 5 + 1 + 2 = 10 UTF-16 units
+        assert_eq!(res.matches[0].utf16_location, 2);
+        assert_eq!(res.matches[1].utf16_location, 10);
+
+        let plan = session.build_replace_all_updates("hello".into(), "hi".into(), true, false);
+        assert_eq!(plan.replacement_count, 2);
+        assert_eq!(plan.updates.len(), 1);
+        assert_eq!(plan.updates[0].translation, "😀hi 😀hi!");
     }
 }

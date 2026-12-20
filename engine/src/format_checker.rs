@@ -116,9 +116,8 @@ pub fn normalize_newlines(text: String) -> String {
     normalize_newlines_str(&text)
 }
 
-#[uniffi::export]
-pub fn scan_format_issues(
-    snapshot: ProjectSnapshot,
+pub(crate) fn scan_format_issues_in_snapshot(
+    snapshot: &ProjectSnapshot,
     page_index: Option<u32>,
 ) -> Vec<FormatIssue> {
     let mut issues = Vec::new();
@@ -163,6 +162,14 @@ pub fn scan_format_issues(
 }
 
 #[uniffi::export]
+pub fn scan_format_issues(
+    snapshot: ProjectSnapshot,
+    page_index: Option<u32>,
+) -> Vec<FormatIssue> {
+    scan_format_issues_in_snapshot(&snapshot, page_index)
+}
+
+#[uniffi::export]
 pub fn auto_fix_format_text(text: String, only_kind: Option<FormatIssueKind>) -> String {
     let mut result = normalize_newlines_str(&text);
     match only_kind {
@@ -178,9 +185,8 @@ pub fn auto_fix_format_text(text: String, only_kind: Option<FormatIssueKind>) ->
     result
 }
 
-#[uniffi::export]
-pub fn build_format_fix_updates(
-    snapshot: ProjectSnapshot,
+pub(crate) fn build_format_fix_updates_in_snapshot(
+    snapshot: &ProjectSnapshot,
     page_index: Option<u32>,
 ) -> Vec<TranslationUpdate> {
     let mut updates = Vec::new();
@@ -207,6 +213,14 @@ pub fn build_format_fix_updates(
         }
     }
     updates
+}
+
+#[uniffi::export]
+pub fn build_format_fix_updates(
+    snapshot: ProjectSnapshot,
+    page_index: Option<u32>,
+) -> Vec<TranslationUpdate> {
+    build_format_fix_updates_in_snapshot(&snapshot, page_index)
 }
 
 #[cfg(test)]
@@ -301,6 +315,25 @@ mod tests {
         assert_eq!(updates.len(), 1);
         assert_eq!(updates[0].page_index, 0);
         assert_eq!(updates[0].label_index, 0);
+        assert_eq!(updates[0].translation, "你好…\n世界…");
+    }
+
+    #[test]
+    fn session_format_scan_and_fix_updates_work_in_process() {
+        let session = crate::session::DocumentSession::with_presets_and_pages(
+            vec![],
+            vec!["001.jpg".into()],
+            DocumentFormat::LpText,
+        )
+        .unwrap();
+        session
+            .add_label(0, 0.2, 0.3, 0, "你好...\n\n世界。。".into())
+            .unwrap();
+
+        let issues = session.scan_format_issues(None);
+        assert_eq!(issues.len(), 3);
+        let updates = session.build_format_fix_updates(Some(0));
+        assert_eq!(updates.len(), 1);
         assert_eq!(updates[0].translation, "你好…\n世界…");
     }
 }
