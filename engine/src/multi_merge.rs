@@ -167,7 +167,12 @@ pub fn build_multi_merge_plan(
                     if trimmed.is_empty() {
                         None
                     } else {
-                        Some(trimmed.replace('\n', " ↵ "))
+                        Some(
+                            trimmed
+                                .replace("\r\n", "\n")
+                                .replace('\r', "\n")
+                                .replace('\n', " ↵ "),
+                        )
                     }
                 })
                 .unwrap_or_default()
@@ -371,7 +376,7 @@ pub fn build_merged_document_session(
         }
     }
 
-    session.mark_recovered(default_format);
+    session.finalize_merged_session(default_format);
     Ok(session)
 }
 
@@ -464,7 +469,7 @@ mod tests {
             "A备注",
             &[("框内", "FF0000"), ("框外", "00FF00")],
             vec![
-                ("1.jpg", vec![make_label(0, 1, 0, "A第一页")]),
+                ("1.jpg", vec![make_label(0, 1, 0, "A第一页\r\n第二行")]),
                 ("2.jpg", vec![]),
                 ("extra_10.jpg", vec![make_label(0, 2, 0, "额外页10")]),
                 ("extra_2.jpg", vec![make_label(0, 3, 0, "额外页2")]),
@@ -524,13 +529,16 @@ mod tests {
             snap.categories.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
             vec!["框内", "框外", "拟声"]
         );
-        assert_eq!(snap.pages[0].labels[0].effective_text, "A第一页");
+        assert_eq!(plan.disk_slots[0].candidates[0].first_line_preview, "A第一页 ↵ 第二行");
+        assert_eq!(snap.pages[0].labels[0].effective_text, "A第一页\r\n第二行");
         assert_eq!(snap.pages[0].labels[0].category_index, 0);
         assert_eq!(snap.pages[1].labels[0].effective_text, "轰隆");
         assert_eq!(snap.pages[1].labels[0].category_index, 2);
         assert!(snap.pages[2].labels.is_empty());
         assert_eq!(snap.comment, "A备注\nB备注");
         assert!(snap.is_dirty);
+        assert!(!snap.can_undo);
+        assert!(!snap.can_redo);
     }
 
     #[test]

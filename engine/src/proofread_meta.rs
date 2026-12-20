@@ -416,4 +416,47 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn detects_companion_proofread_project_by_sidecar_and_same_stem_while_excluding_reference() {
+        let dir = proofread_temp_dir("lp-detect-companion");
+        let ref_txt = dir.join("ch01.txt");
+        let comp_txt = dir.join("ch01_校对.txt");
+        let proj = dir.join("ch01.proofread.json");
+        std::fs::write(&ref_txt, PROOFREAD_LP).unwrap();
+
+        let _session = DocumentSession::create_proofread_from_lp_text_with_paths(
+            PROOFREAD_LP.to_string(),
+            proj.to_string_lossy().into_owned(),
+            comp_txt.to_string_lossy().into_owned(),
+            Some(ref_txt.to_string_lossy().into_owned()),
+            Vec::new(),
+            false,
+        )
+        .unwrap();
+
+        // 1. Companion .txt resolves to the bound project via sidecar
+        assert_eq!(
+            super::detect_companion_proofread_project(comp_txt.to_string_lossy().into_owned()),
+            Some(proj.to_string_lossy().into_owned())
+        );
+        // 2. Read-only reference .txt is strictly excluded even though it shares the same stem
+        assert_eq!(
+            super::detect_companion_proofread_project(ref_txt.to_string_lossy().into_owned()),
+            None
+        );
+
+        // 3. Without sidecar metadata, same-stem .txt falls back to <stem>.proofread.json
+        crate::proofread_meta::remove_meta(&proj);
+        assert_eq!(
+            super::detect_companion_proofread_project(ref_txt.to_string_lossy().into_owned()),
+            Some(proj.to_string_lossy().into_owned())
+        );
+        assert_eq!(
+            super::detect_companion_proofread_project(comp_txt.to_string_lossy().into_owned()),
+            None
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

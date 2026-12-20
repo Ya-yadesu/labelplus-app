@@ -776,7 +776,7 @@ extension WorkspaceViewModel {
         bypassFormatCheck: Bool = false
     ) -> Bool {
         if isProofreadSession && (!useExportTemplate || format != .lpText) {
-            lastErrorMessage = "校对工程仅支持原地保存或导出 LP 副本。"
+            lastErrorMessage = settingsStore.t("proofread.save.in_place_or_export")
             return false
         }
         if interceptWithFormatCheckIfNeeded(bypassFormatCheck: bypassFormatCheck, onProceed: { [weak self] in
@@ -875,7 +875,7 @@ extension WorkspaceViewModel {
     func saveDocument(to url: URL, format: DocumentFormat) -> Bool {
         if isProofreadSession {
             guard url.standardizedFileURL == currentFileURL?.standardizedFileURL, format == .lpText else {
-                lastErrorMessage = "校对工程仅支持原地保存，不能直接覆盖原翻译稿或其他路径。"
+                lastErrorMessage = settingsStore.t("proofread.save.in_place_only")
                 return false
             }
             return saveProofreadDocument()

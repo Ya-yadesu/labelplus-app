@@ -642,5 +642,7 @@ extension L10n {
         "sidebar.pages.proofread_progress": "%d/%d done",
         "sidebar.pages.proofread_empty": "0/0",
         "sidebar.pages.proofread_done": "Done",
+        "proofread.save.in_place_only": "Proofread projects can only be saved in place and cannot overwrite the original translation or another path.",
+        "proofread.save.in_place_or_export": "Proofread projects only support saving in place or exporting an LP copy.",
     ]
 }

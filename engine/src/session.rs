@@ -14,6 +14,13 @@ use crate::format::{
     load_meo_json, load_proofread_file, load_proofread_file_with_lp_path, load_proofread_json,
     proofread_project_path, write_file_for_format,
 };
+use crate::format_checker::{
+    FormatIssue, build_format_fix_updates_in_snapshot, scan_format_issues_in_snapshot,
+};
+use crate::search_replace::{
+    ReplaceAllResult, SearchMatchesResult, build_replace_all_updates_in_snapshot,
+    find_all_search_matches_in_snapshot,
+};
 use crate::proofread_com::{self, ProjectHandle};
 use crate::proofread_meta::{
     ProofreadCompanionStatus, normalize_lp_for_digest, paths_refer_to_same_file, sha256_hex,
@@ -244,6 +251,21 @@ impl DocumentSession {
             dispatch_event(event, listeners);
         }
         Ok(result)
+    }
+
+    /// Resets transient construction undo/redo history on a freshly merged standard session
+    /// while keeping `is_dirty == true` so the user is prompted to save and ⌘Z does not
+    /// delete individual merged labels.
+    pub(crate) fn finalize_merged_session(&self, target_format: DocumentFormat) {
+        let mut session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Backend::Standard(inner) = &mut session_guard.backend {
+            inner.undo_stack.clear();
+            inner.redo_stack.clear();
+            inner.source_format = target_format;
+            inner.saved_undo_depth = None;
+            inner.coalesce_open = false;
+            inner.revision = 1;
+        }
     }
 }
 
@@ -660,6 +682,43 @@ impl DocumentSession {
             Backend::Standard(inner) => inner.snapshot(),
             Backend::Proofread(state) => state.snapshot(),
         }
+    }
+
+    pub fn find_all_search_matches(
+        &self,
+        query: String,
+        ignore_case: bool,
+        use_regex: bool,
+    ) -> SearchMatchesResult {
+        let snapshot = self.snapshot();
+        find_all_search_matches_in_snapshot(&snapshot, &query, ignore_case, use_regex)
+    }
+
+    pub fn build_replace_all_updates(
+        &self,
+        query: String,
+        replacement: String,
+        ignore_case: bool,
+        use_regex: bool,
+    ) -> ReplaceAllResult {
+        let snapshot = self.snapshot();
+        build_replace_all_updates_in_snapshot(
+            &snapshot,
+            &query,
+            &replacement,
+            ignore_case,
+            use_regex,
+        )
+    }
+
+    pub fn scan_format_issues(&self, page_index: Option<u32>) -> Vec<FormatIssue> {
+        let snapshot = self.snapshot();
+        scan_format_issues_in_snapshot(&snapshot, page_index)
+    }
+
+    pub fn build_format_fix_updates(&self, page_index: Option<u32>) -> Vec<TranslationUpdate> {
+        let snapshot = self.snapshot();
+        build_format_fix_updates_in_snapshot(&snapshot, page_index)
     }
 
     pub fn page_snapshot(&self, page_index: u32) -> Result<PageSnapshot, EngineError> {
