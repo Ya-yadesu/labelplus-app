@@ -76,6 +76,24 @@ final class AppSettingsPhase1Tests: XCTestCase {
         )
         XCTAssertEqual(text2.replacingCharacters(in: match2.replaceRange, with: match2.replacement), "「")
 
+        // Long prefix with emoji surrogate pair straddling the 17-UTF-16-unit fast-path window boundary
+        let text3 = "前置文本😀12345678901\\star" as NSString
+        let match3 = try XCTUnwrap(
+            LigatureEngine.matchReplacement(
+                in: text3,
+                caretLocation: text3.length,
+                rules: reloaded.ligatureRules
+            )
+        )
+        XCTAssertEqual(text3.replacingCharacters(in: match3.replaceRange, with: match3.replacement), "前置文本😀12345678901⭐")
+        XCTAssertNil(
+            LigatureEngine.matchReplacement(
+                in: "这是一段不含反斜杠的普通长译文" as NSString,
+                caretLocation: 15,
+                rules: reloaded.ligatureRules
+            )
+        )
+
         // Export template substitution
         let exportBase = ExportTemplateFormatter.resolveBaseName(
             useTemplate: true,
