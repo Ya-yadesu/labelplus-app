@@ -14,6 +14,10 @@ use crate::format::{
     load_meo_json, load_proofread_file, load_proofread_file_with_lp_path, load_proofread_json,
     proofread_project_path, write_file_for_format,
 };
+use crate::diff::{
+    PageDiffSnapshot, ProjectDiffSnapshot, diff_v2_proofread_page_in_snapshot,
+    diff_v2_proofread_project_in_snapshot,
+};
 use crate::format_checker::{
     FormatIssue, build_format_fix_updates_in_snapshot, scan_format_issues_in_snapshot,
 };
@@ -719,6 +723,54 @@ impl DocumentSession {
     pub fn build_format_fix_updates(&self, page_index: Option<u32>) -> Vec<TranslationUpdate> {
         let snapshot = self.snapshot();
         build_format_fix_updates_in_snapshot(&snapshot, page_index)
+    }
+
+    pub fn proofread_project_diff(&self) -> ProjectDiffSnapshot {
+        let snapshot = self.snapshot();
+        diff_v2_proofread_project_in_snapshot(&snapshot)
+    }
+
+    pub fn proofread_page_diff(&self, page_index: u32) -> Result<PageDiffSnapshot, EngineError> {
+        let (page, categories) = {
+            let session_guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            match &session_guard.backend {
+                Backend::Proofread(state) => {
+                    (state.build_page_snapshot(page_index)?, state.build_categories())
+                }
+                Backend::Standard(inner) => {
+                    let idx = inner.state.validate_page_index(page_index)?;
+                    let guard = inner.state.project.pages[idx]
+                        .read()
+                        .unwrap_or_else(|e| e.into_inner());
+                    let label_ids = inner
+                        .state
+                        .page_label_ids
+                        .get(idx)
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]);
+                    let page = page_to_snapshot(page_index, &guard, label_ids);
+                    let categories = inner
+                        .state
+                        .project
+                        .categories
+                        .iter()
+                        .enumerate()
+                        .map(|(i, name)| crate::model::CategorySnapshot {
+                            index: i as u32,
+                            name: name.clone(),
+                            color_hex: inner
+                                .state
+                                .category_colors
+                                .get(i)
+                                .cloned()
+                                .unwrap_or_else(|| crate::model::default_color_for_index(i)),
+                        })
+                        .collect();
+                    (page, categories)
+                }
+            }
+        };
+        Ok(diff_v2_proofread_page_in_snapshot(&page, &categories))
     }
 
     pub fn page_snapshot(&self, page_index: u32) -> Result<PageSnapshot, EngineError> {

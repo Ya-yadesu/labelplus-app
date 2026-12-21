@@ -287,61 +287,8 @@ impl ProofreadState {
         self.listeners.retain(|entry| entry.token != token);
     }
 
-    pub(crate) fn snapshot(&self) -> ProjectSnapshot {
-        let page_count = proofread_com::page_count(&self.project);
-        let mut pages = Vec::with_capacity(page_count as usize);
-        for page_index in 0..page_count {
-            let name = proofread_com::page_name(&self.project, page_index).unwrap_or_default();
-            let label_count =
-                proofread_com::proofread_count(&self.project, page_index).unwrap_or(0);
-            let mut labels = Vec::with_capacity(label_count as usize);
-            for label_index in 0..label_count {
-                let Ok(view) =
-                    proofread_com::proofread_label(&self.project, page_index, label_index)
-                else {
-                    continue;
-                };
-                let origin_index = self
-                    .origins
-                    .get(page_index as usize)
-                    .and_then(|page| page.get(label_index as usize))
-                    .copied()
-                    .flatten();
-                let origin = origin_index.and_then(|index| {
-                    proofread_com::translation_label(&self.project, page_index, index).ok()
-                });
-                labels.push(LabelSnapshot {
-                    index: label_index,
-                    runtime_id: self
-                        .label_ids
-                        .get(page_index as usize)
-                        .and_then(|ids| ids.get(label_index as usize))
-                        .copied()
-                        .unwrap_or(label_index as u64 + 1),
-                    x: view.x,
-                    y: view.y,
-                    category_index: view.category_index,
-                    translation: view.text.clone(),
-                    proofread_text: String::new(),
-                    proofread_confirmed: view.confirmed,
-                    effective_text: view.text,
-                    layer: LabelLayer::Proofread,
-                    origin_index,
-                    origin_x: origin.as_ref().map(|item| item.x),
-                    origin_y: origin.as_ref().map(|item| item.y),
-                    origin_category_index: origin.as_ref().map(|item| item.category_index),
-                    origin_text: origin.map(|item| item.text),
-                    is_deleted: view.deleted,
-                });
-            }
-            pages.push(PageSnapshot {
-                index: page_index,
-                name,
-                labels,
-            });
-        }
-
-        let categories = (0..proofread_com::category_count(&self.project))
+    pub(crate) fn build_categories(&self) -> Vec<CategorySnapshot> {
+        (0..proofread_com::category_count(&self.project))
             .map(|index| CategorySnapshot {
                 index,
                 name: proofread_com::category_name(&self.project, index).unwrap_or_default(),
@@ -351,7 +298,73 @@ impl ProofreadState {
                     .cloned()
                     .unwrap_or_else(|| default_color_for_index(index as usize)),
             })
-            .collect();
+            .collect()
+    }
+
+    pub(crate) fn build_page_snapshot(&self, page_index: u32) -> Result<PageSnapshot, EngineError> {
+        let page_count = proofread_com::page_count(&self.project);
+        if page_index >= page_count {
+            return Err(EngineError::OutOfBounds {
+                message: format!("page index {page_index} out of bounds"),
+            });
+        }
+        let name = proofread_com::page_name(&self.project, page_index).unwrap_or_default();
+        let label_count = proofread_com::proofread_count(&self.project, page_index).unwrap_or(0);
+        let mut labels = Vec::with_capacity(label_count as usize);
+        for label_index in 0..label_count {
+            let Ok(view) = proofread_com::proofread_label(&self.project, page_index, label_index)
+            else {
+                continue;
+            };
+            let origin_index = self
+                .origins
+                .get(page_index as usize)
+                .and_then(|page| page.get(label_index as usize))
+                .copied()
+                .flatten();
+            let origin = origin_index.and_then(|index| {
+                proofread_com::translation_label(&self.project, page_index, index).ok()
+            });
+            labels.push(LabelSnapshot {
+                index: label_index,
+                runtime_id: self
+                    .label_ids
+                    .get(page_index as usize)
+                    .and_then(|ids| ids.get(label_index as usize))
+                    .copied()
+                    .unwrap_or(label_index as u64 + 1),
+                x: view.x,
+                y: view.y,
+                category_index: view.category_index,
+                translation: view.text.clone(),
+                proofread_text: String::new(),
+                proofread_confirmed: view.confirmed,
+                effective_text: view.text,
+                layer: LabelLayer::Proofread,
+                origin_index,
+                origin_x: origin.as_ref().map(|item| item.x),
+                origin_y: origin.as_ref().map(|item| item.y),
+                origin_category_index: origin.as_ref().map(|item| item.category_index),
+                origin_text: origin.map(|item| item.text),
+                is_deleted: view.deleted,
+            });
+        }
+        Ok(PageSnapshot {
+            index: page_index,
+            name,
+            labels,
+        })
+    }
+
+    pub(crate) fn snapshot(&self) -> ProjectSnapshot {
+        let page_count = proofread_com::page_count(&self.project);
+        let mut pages = Vec::with_capacity(page_count as usize);
+        for page_index in 0..page_count {
+            if let Ok(page) = self.build_page_snapshot(page_index) {
+                pages.push(page);
+            }
+        }
+        let categories = self.build_categories();
 
         ProjectSnapshot {
             lp_version_major: DEFAULT_LP_VERSION.0,

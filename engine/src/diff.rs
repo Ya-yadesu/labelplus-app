@@ -221,6 +221,192 @@ pub fn diff_single_page(
     )
 }
 
+/// Synthesizes a full-project diff directly from a v2 proofread `ProjectSnapshot` using exact
+/// `origin_*` and `is_deleted` fields (no heuristic Hungarian matching needed).
+pub(crate) fn diff_v2_proofread_project_in_snapshot(
+    snapshot: &ProjectSnapshot,
+) -> ProjectDiffSnapshot {
+    let mut pages = Vec::with_capacity(snapshot.pages.len());
+    let mut total_unchanged = 0u32;
+    let mut total_modified = 0u32;
+    let mut total_added = 0u32;
+    let mut total_deleted = 0u32;
+
+    for page in &snapshot.pages {
+        let page_diff = diff_v2_proofread_page_in_snapshot(page, &snapshot.categories);
+        total_unchanged += page_diff.unchanged_count;
+        total_modified += page_diff.modified_count;
+        total_added += page_diff.added_count;
+        total_deleted += page_diff.deleted_count;
+        pages.push(page_diff);
+    }
+
+    ProjectDiffSnapshot {
+        pages,
+        total_unchanged,
+        total_modified,
+        total_added,
+        total_deleted,
+    }
+}
+
+/// Synthesizes a single-page diff directly from a v2 proofread `PageSnapshot` and its categories.
+pub(crate) fn diff_v2_proofread_page_in_snapshot(
+    page: &PageSnapshot,
+    categories: &[CategorySnapshot],
+) -> PageDiffSnapshot {
+    let cat_names: HashMap<u32, &str> = categories
+        .iter()
+        .map(|c| (c.index, c.name.as_str()))
+        .collect();
+
+    let mut entries = Vec::with_capacity(page.labels.len());
+    let mut unchanged_count = 0u32;
+    let mut modified_count = 0u32;
+    let mut added_count = 0u32;
+    let mut deleted_count = 0u32;
+
+    for (raw_idx, label) in page.labels.iter().enumerate() {
+        let cand_cat_name = cat_names
+            .get(&label.category_index)
+            .map(|s| (*s).to_string());
+        if label.is_deleted {
+            deleted_count += 1;
+            let ref_cat_index = label.origin_category_index.unwrap_or(label.category_index);
+            let ref_cat_name = cat_names.get(&ref_cat_index).map(|s| (*s).to_string());
+            let ref_text = label
+                .origin_text
+                .as_deref()
+                .unwrap_or(label.effective_text.as_str());
+            let text_diff = if ref_text.is_empty() {
+                Vec::new()
+            } else {
+                vec![DiffSegment {
+                    kind: DiffSegmentKind::Delete,
+                    text: ref_text.to_string(),
+                }]
+            };
+            entries.push(LabelDiffEntry {
+                status: LabelDiffStatus::Deleted,
+                reference_index: label.origin_index,
+                candidate_index: None,
+                candidate_runtime_id: Some(label.runtime_id),
+                reference_x: Some(label.origin_x.unwrap_or(label.x)),
+                reference_y: Some(label.origin_y.unwrap_or(label.y)),
+                candidate_x: None,
+                candidate_y: None,
+                reference_category_name: ref_cat_name,
+                candidate_category_name: None,
+                reference_text: ref_text.to_string(),
+                candidate_text: String::new(),
+                text_changed: true,
+                position_changed: false,
+                category_changed: false,
+                text_diff,
+            });
+        } else if let Some(origin_idx) = label.origin_index {
+            let ref_text = label.origin_text.as_deref().unwrap_or("");
+            let cand_text = label.effective_text.as_str();
+            let ref_x = label.origin_x.unwrap_or(label.x);
+            let ref_y = label.origin_y.unwrap_or(label.y);
+            let ref_cat_index = label.origin_category_index.unwrap_or(label.category_index);
+            let ref_cat_name = cat_names.get(&ref_cat_index).map(|s| (*s).to_string());
+
+            let text_changed = ref_text != cand_text;
+            let position_changed = (ref_x - label.x).hypot(ref_y - label.y) > POSITION_CHANGED_EPSILON;
+            let category_changed = ref_cat_index != label.category_index;
+
+            let (status, text_diff) = if text_changed || position_changed || category_changed {
+                modified_count += 1;
+                let diff = if text_changed {
+                    compute_text_diff(ref_text, cand_text)
+                } else {
+                    Vec::new()
+                };
+                (LabelDiffStatus::Modified, diff)
+            } else {
+                unchanged_count += 1;
+                (LabelDiffStatus::Unchanged, Vec::new())
+            };
+
+            entries.push(LabelDiffEntry {
+                status,
+                reference_index: Some(origin_idx),
+                candidate_index: Some(raw_idx as u32),
+                candidate_runtime_id: Some(label.runtime_id),
+                reference_x: Some(ref_x),
+                reference_y: Some(ref_y),
+                candidate_x: Some(label.x),
+                candidate_y: Some(label.y),
+                reference_category_name: ref_cat_name,
+                candidate_category_name: cand_cat_name,
+                reference_text: ref_text.to_string(),
+                candidate_text: cand_text.to_string(),
+                text_changed,
+                position_changed,
+                category_changed,
+                text_diff,
+            });
+        } else {
+            added_count += 1;
+            let cand_text = label.effective_text.as_str();
+            let text_diff = if cand_text.is_empty() {
+                Vec::new()
+            } else {
+                vec![DiffSegment {
+                    kind: DiffSegmentKind::Insert,
+                    text: cand_text.to_string(),
+                }]
+            };
+            entries.push(LabelDiffEntry {
+                status: LabelDiffStatus::Added,
+                reference_index: None,
+                candidate_index: Some(raw_idx as u32),
+                candidate_runtime_id: Some(label.runtime_id),
+                reference_x: None,
+                reference_y: None,
+                candidate_x: Some(label.x),
+                candidate_y: Some(label.y),
+                reference_category_name: None,
+                candidate_category_name: cand_cat_name,
+                reference_text: String::new(),
+                candidate_text: cand_text.to_string(),
+                text_changed: true,
+                position_changed: false,
+                category_changed: false,
+                text_diff,
+            });
+        }
+    }
+
+    PageDiffSnapshot {
+        page_name: page.name.clone(),
+        entries,
+        unchanged_count,
+        modified_count,
+        added_count,
+        deleted_count,
+    }
+}
+
+#[uniffi::export]
+pub fn diff_v2_proofread_project(snapshot: ProjectSnapshot) -> ProjectDiffSnapshot {
+    diff_v2_proofread_project_in_snapshot(&snapshot)
+}
+
+#[uniffi::export]
+pub fn diff_v2_proofread_page(
+    page: PageSnapshot,
+    categories: Vec<CategorySnapshot>,
+) -> PageDiffSnapshot {
+    diff_v2_proofread_page_in_snapshot(&page, &categories)
+}
+
+#[uniffi::export]
+pub fn compute_inline_text_diff(old_text: String, new_text: String) -> Vec<DiffSegment> {
+    compute_text_diff(&old_text, &new_text)
+}
+
 fn diff_page(
     page_name: &str,
     ref_labels: &[LabelSnapshot],
@@ -675,4 +861,105 @@ fn push_char(out: &mut Vec<DiffSegment>, kind: DiffSegmentKind, ch: char) {
     let mut text = String::with_capacity(4);
     text.push(ch);
     out.push(DiffSegment { kind, text });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::DocumentSession;
+
+    const SAMPLE_LP: &str = "1,0\n-\n框内\n框外\n-\n备注\n\n\n>>>>>>>>[001.jpg]<<<<<<<<\n----------------[1]----------------[0.2000,0.3000,1]\n第一句原文\n\n----------------[2]----------------[0.5000,0.5000,1]\n将被删除\n\n----------------[3]----------------[0.8000,0.8000,1]\n未改内容\n\n";
+
+    #[test]
+    fn v2_session_project_and_page_diff_cover_all_statuses_and_inline_segments() {
+        let dir = std::env::temp_dir().join(format!(
+            "lp-v2-diff-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let proj_path = dir.join("ch01.proofread.json");
+        let comp_path = dir.join("ch01_校对.txt");
+
+        let session = DocumentSession::create_proofread_from_lp_text_with_paths(
+            SAMPLE_LP.to_string(),
+            proj_path.to_string_lossy().into_owned(),
+            comp_path.to_string_lossy().into_owned(),
+            None,
+            Vec::new(),
+            false,
+        )
+        .unwrap();
+
+        // Modify label 0 text, position, and category
+        session
+            .set_label_translation(0, 0, "第一句校对".into(), false)
+            .unwrap();
+        session.move_label_position(0, 0, 0.25, 0.35, false).unwrap();
+        session.set_label_category(0, 0, 1).unwrap();
+        // Soft-delete label 1
+        session.remove_label(0, 1).unwrap();
+        // Add a new proofread label
+        session
+            .add_label(0, 0.1, 0.9, 1, "校对新增".into())
+            .unwrap();
+
+        let proj_diff = session.proofread_project_diff();
+        assert_eq!(proj_diff.pages.len(), 1);
+        assert_eq!(proj_diff.total_unchanged, 1);
+        assert_eq!(proj_diff.total_modified, 1);
+        assert_eq!(proj_diff.total_deleted, 1);
+        assert_eq!(proj_diff.total_added, 1);
+
+        let page_diff = session.proofread_page_diff(0).unwrap();
+        assert_eq!(page_diff, proj_diff.pages[0]);
+        assert_eq!(
+            page_diff,
+            diff_v2_proofread_page(
+                session.snapshot().pages[0].clone(),
+                session.snapshot().categories
+            )
+        );
+        assert!(session.proofread_page_diff(99).is_err());
+
+        let modified = &page_diff.entries[0];
+        assert_eq!(modified.status, LabelDiffStatus::Modified);
+        assert!(modified.text_changed);
+        assert!(modified.position_changed);
+        assert!(modified.category_changed);
+        assert_eq!(modified.reference_category_name.as_deref(), Some("框内"));
+        assert_eq!(modified.candidate_category_name.as_deref(), Some("框外"));
+        assert_eq!(
+            modified.text_diff,
+            compute_inline_text_diff("第一句原文".into(), "第一句校对".into())
+        );
+
+        let deleted = &page_diff.entries[1];
+        assert_eq!(deleted.status, LabelDiffStatus::Deleted);
+        assert_eq!(deleted.reference_index, Some(1));
+        assert_eq!(deleted.candidate_index, None);
+        assert!(deleted.candidate_runtime_id.is_some());
+        assert_eq!(deleted.reference_text, "将被删除");
+
+        let unchanged = &page_diff.entries[2];
+        assert_eq!(unchanged.status, LabelDiffStatus::Unchanged);
+        assert!(unchanged.text_diff.is_empty());
+
+        let added = &page_diff.entries[3];
+        assert_eq!(added.status, LabelDiffStatus::Added);
+        assert_eq!(added.reference_index, None);
+        assert_eq!(added.candidate_text, "校对新增");
+        assert_eq!(
+            added.text_diff,
+            vec![DiffSegment {
+                kind: DiffSegmentKind::Insert,
+                text: "校对新增".into(),
+            }]
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

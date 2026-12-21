@@ -49,8 +49,6 @@ struct ProofreadTableRow: Identifiable, Equatable {
 }
 
 enum ProofreadTableBuilder {
-    static let positionChangedEpsilon: Double = 0.015
-
     /// Maps each active (`!isDeleted`) raw label index on `page` to its 1-based sequential display number.
     static func displayNumberMap(for page: PageSnapshot) -> [Int: Int] {
         var map: [Int: Int] = [:]
@@ -91,160 +89,29 @@ enum ProofreadTableBuilder {
         return active[targetPos]
     }
 
-    // MARK: - v2 Proofread Project Diff Synthesis
+    // MARK: - v2 Proofread Project Diff Facades (Engine-Backed)
+
+    static func buildV2ProjectDiff(session: DocumentSession) -> ProjectDiffSnapshot {
+        session.proofreadProjectDiff()
+    }
 
     static func buildV2ProjectDiff(snapshot: ProjectSnapshot) -> ProjectDiffSnapshot {
-        var pages: [PageDiffSnapshot] = []
-        pages.reserveCapacity(snapshot.pages.count)
-        var totalUnchanged: UInt32 = 0
-        var totalModified: UInt32 = 0
-        var totalAdded: UInt32 = 0
-        var totalDeleted: UInt32 = 0
+        LabelPlusEngine.diffV2ProofreadProject(snapshot: snapshot)
+    }
 
-        for page in snapshot.pages {
-            let pageDiff = buildV2PageDiff(page: page, categories: snapshot.categories)
-            totalUnchanged += pageDiff.unchangedCount
-            totalModified += pageDiff.modifiedCount
-            totalAdded += pageDiff.addedCount
-            totalDeleted += pageDiff.deletedCount
-            pages.append(pageDiff)
-        }
-
-        return ProjectDiffSnapshot(
-            pages: pages,
-            totalUnchanged: totalUnchanged,
-            totalModified: totalModified,
-            totalAdded: totalAdded,
-            totalDeleted: totalDeleted
-        )
+    static func buildV2PageDiff(
+        session: DocumentSession,
+        pageIndex: Int
+    ) -> PageDiffSnapshot? {
+        guard pageIndex >= 0 else { return nil }
+        return try? session.proofreadPageDiff(pageIndex: UInt32(pageIndex))
     }
 
     static func buildV2PageDiff(
         page: PageSnapshot,
         categories: [CategorySnapshot]
     ) -> PageDiffSnapshot {
-        let catNames: [UInt32: String] = Dictionary(
-            uniqueKeysWithValues: categories.map { ($0.index, $0.name) }
-        )
-
-        var entries: [LabelDiffEntry] = []
-        entries.reserveCapacity(page.labels.count)
-        var unchangedCount: UInt32 = 0
-        var modifiedCount: UInt32 = 0
-        var addedCount: UInt32 = 0
-        var deletedCount: UInt32 = 0
-
-        for (rawIdx, label) in page.labels.enumerated() {
-            let candCatName = catNames[label.categoryIndex]
-            if label.isDeleted {
-                deletedCount += 1
-                let refCatIndex = label.originCategoryIndex ?? label.categoryIndex
-                let refCatName = catNames[refCatIndex]
-                let refText = label.originText ?? label.effectiveText
-                let textDiff: [DiffSegment] = refText.isEmpty
-                    ? []
-                    : [DiffSegment(kind: .delete, text: refText)]
-                entries.append(
-                    LabelDiffEntry(
-                        status: .deleted,
-                        referenceIndex: label.originIndex,
-                        candidateIndex: nil,
-                        candidateRuntimeId: label.runtimeId,
-                        referenceX: label.originX ?? label.x,
-                        referenceY: label.originY ?? label.y,
-                        candidateX: nil,
-                        candidateY: nil,
-                        referenceCategoryName: refCatName,
-                        candidateCategoryName: nil,
-                        referenceText: refText,
-                        candidateText: "",
-                        textChanged: true,
-                        positionChanged: false,
-                        categoryChanged: false,
-                        textDiff: textDiff
-                    )
-                )
-            } else if let originIdx = label.originIndex {
-                let refText = label.originText ?? ""
-                let candText = label.effectiveText
-                let refX = label.originX ?? label.x
-                let refY = label.originY ?? label.y
-                let refCatIndex = label.originCategoryIndex ?? label.categoryIndex
-                let refCatName = catNames[refCatIndex]
-
-                let textChanged = refText != candText
-                let positionChanged = hypot(refX - label.x, refY - label.y) > positionChangedEpsilon
-                let categoryChanged = refCatIndex != label.categoryIndex
-
-                let status: LabelDiffStatus
-                let textDiff: [DiffSegment]
-                if textChanged || positionChanged || categoryChanged {
-                    modifiedCount += 1
-                    status = .modified
-                    textDiff = textChanged ? computeInlineTextDiff(old: refText, new: candText) : []
-                } else {
-                    unchangedCount += 1
-                    status = .unchanged
-                    textDiff = []
-                }
-
-                entries.append(
-                    LabelDiffEntry(
-                        status: status,
-                        referenceIndex: originIdx,
-                        candidateIndex: UInt32(rawIdx),
-                        candidateRuntimeId: label.runtimeId,
-                        referenceX: refX,
-                        referenceY: refY,
-                        candidateX: label.x,
-                        candidateY: label.y,
-                        referenceCategoryName: refCatName,
-                        candidateCategoryName: candCatName,
-                        referenceText: refText,
-                        candidateText: candText,
-                        textChanged: textChanged,
-                        positionChanged: positionChanged,
-                        categoryChanged: categoryChanged,
-                        textDiff: textDiff
-                    )
-                )
-            } else {
-                addedCount += 1
-                let candText = label.effectiveText
-                let textDiff: [DiffSegment] = candText.isEmpty
-                    ? []
-                    : [DiffSegment(kind: .insert, text: candText)]
-                entries.append(
-                    LabelDiffEntry(
-                        status: .added,
-                        referenceIndex: nil,
-                        candidateIndex: UInt32(rawIdx),
-                        candidateRuntimeId: label.runtimeId,
-                        referenceX: nil,
-                        referenceY: nil,
-                        candidateX: label.x,
-                        candidateY: label.y,
-                        referenceCategoryName: nil,
-                        candidateCategoryName: candCatName,
-                        referenceText: "",
-                        candidateText: candText,
-                        textChanged: true,
-                        positionChanged: false,
-                        categoryChanged: false,
-                        textDiff: textDiff
-                    )
-                )
-            }
-        }
-
-        return PageDiffSnapshot(
-            pageName: page.name,
-            entries: entries,
-            unchangedCount: unchangedCount,
-            modifiedCount: modifiedCount,
-            addedCount: addedCount,
-            deletedCount: deletedCount
-        )
+        LabelPlusEngine.diffV2ProofreadPage(page: page, categories: categories)
     }
 
     // MARK: - Unified Table Row Builders
@@ -367,93 +234,9 @@ enum ProofreadTableBuilder {
         }
     }
 
-    // MARK: - Character-level inline diff (mirrors engine/src/diff.rs)
+    // MARK: - Character-level inline diff (Engine-Backed)
 
     static func computeInlineTextDiff(old: String, new: String) -> [DiffSegment] {
-        if old == new {
-            return old.isEmpty ? [] : [DiffSegment(kind: .equal, text: old)]
-        }
-
-        let a = Array(old)
-        let b = Array(new)
-        let n = a.count
-        let m = b.count
-
-        var prefix = 0
-        while prefix < n && prefix < m && a[prefix] == b[prefix] {
-            prefix += 1
-        }
-        var suffix = 0
-        while suffix < (n - prefix) && suffix < (m - prefix) && a[n - 1 - suffix] == b[m - 1 - suffix] {
-            suffix += 1
-        }
-
-        var segments: [DiffSegment] = []
-        func append(_ kind: DiffSegmentKind, _ text: String) {
-            guard !text.isEmpty else { return }
-            if let last = segments.last, last.kind == kind {
-                segments[segments.count - 1] = DiffSegment(kind: kind, text: last.text + text)
-            } else {
-                segments.append(DiffSegment(kind: kind, text: text))
-            }
-        }
-
-        if prefix > 0 {
-            append(.equal, String(a[0..<prefix]))
-        }
-
-        let aMid = Array(a[prefix..<(n - suffix)])
-        let bMid = Array(b[prefix..<(m - suffix)])
-        let na = aMid.count
-        let nb = bMid.count
-
-        if na == 0 && nb > 0 {
-            append(.insert, String(bMid))
-        } else if nb == 0 && na > 0 {
-            append(.delete, String(aMid))
-        } else if na * nb <= 250_000 {
-            var dp = Array(repeating: Array(repeating: 0, count: nb + 1), count: na + 1)
-            for i in stride(from: na - 1, through: 0, by: -1) {
-                for j in stride(from: nb - 1, through: 0, by: -1) {
-                    if aMid[i] == bMid[j] {
-                        dp[i][j] = dp[i + 1][j + 1] + 1
-                    } else {
-                        dp[i][j] = max(dp[i + 1][j], dp[i][j + 1])
-                    }
-                }
-            }
-            var i = 0
-            var j = 0
-            while i < na && j < nb {
-                if aMid[i] == bMid[j] {
-                    append(.equal, String(aMid[i]))
-                    i += 1
-                    j += 1
-                } else if dp[i + 1][j] >= dp[i][j + 1] {
-                    append(.delete, String(aMid[i]))
-                    i += 1
-                } else {
-                    append(.insert, String(bMid[j]))
-                    j += 1
-                }
-            }
-            while i < na {
-                append(.delete, String(aMid[i]))
-                i += 1
-            }
-            while j < nb {
-                append(.insert, String(bMid[j]))
-                j += 1
-            }
-        } else {
-            append(.delete, String(aMid))
-            append(.insert, String(bMid))
-        }
-
-        if suffix > 0 {
-            append(.equal, String(a[(n - suffix)..<n]))
-        }
-
-        return segments
+        LabelPlusEngine.computeInlineTextDiff(oldText: old, newText: new)
     }
 }

@@ -206,7 +206,7 @@ extension WorkspaceViewModel {
         }()
 
         if !canUseIncrementalV2 {
-            let full = ProofreadTableBuilder.buildV2ProjectDiff(snapshot: snapshot)
+            let full = ProofreadTableBuilder.buildV2ProjectDiff(session: session)
             projectDiff = full
             diffCacheCandidateSnapshot = snapshot
             diffCacheByPageName = Dictionary(
@@ -224,6 +224,9 @@ extension WorkspaceViewModel {
             if currPage != prev.pages[i] {
                 anyPageUpdated = true
                 diffCacheByPageName[currPage.name] = ProofreadTableBuilder.buildV2PageDiff(
+                    session: session,
+                    pageIndex: i
+                ) ?? ProofreadTableBuilder.buildV2PageDiff(
                     page: currPage,
                     categories: snapshot.categories
                 )

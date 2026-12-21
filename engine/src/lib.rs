@@ -27,7 +27,8 @@ pub use backup::{
 };
 pub use diff::{
     DiffSegment, DiffSegmentKind, LabelDiffEntry, LabelDiffStatus, PageDiffSnapshot,
-    ProjectDiffSnapshot, diff_projects, diff_single_page,
+    ProjectDiffSnapshot, compute_inline_text_diff, diff_projects, diff_single_page,
+    diff_v2_proofread_page, diff_v2_proofread_project,
 };
 pub use error::EngineError;
 pub use format_checker::{
