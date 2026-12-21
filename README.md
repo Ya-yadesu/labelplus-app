@@ -56,3 +56,34 @@ engine/（Rust crate：labelplus-engine）
 
 - 仅修改 `macos/` 下的 Swift 代码时，直接在 Xcode 或通过 `swift run` 运行即可。
 - 修改 `engine/` 下的 Rust 代码后，先执行一次 `./scripts/build-macos-engine.sh` 更新动态框架与 Swift 绑定，再重新运行 App（若 Xcode 缓存未刷新，可执行 `Product → Clean Build Folder`）。
+
+## 版本管理与打包发布（macOS）
+
+项目采用仓库根目录 `VERSION` 作为唯一版本真源，完整规范见 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
+
+### 常规打包
+
+```bash
+./scripts/build-macos-app.sh --release
+```
+
+- 打包脚本会自动读取根目录 `VERSION` 与当前 `git rev-list --count HEAD` 作为构建号，并将 `CFBundleShortVersionString` 与 `CFBundleVersion` 动态写入产出物 `dist/LabelPlus.app` 和 `labelplus_engineFFI.framework` 的 `Info.plist`。
+- 该过程仅写入打包产物，不会修改仓库中受 Git 跟踪的源码文件。
+
+### 升版与打包注意事项
+
+1. **统一通过脚本升版**：需要升级版本号（如 `2.0.0-beta.2` 或正式版 `2.0.0`）时，运行：
+   ```bash
+   ./scripts/sync-version.sh 2.0.0-beta.2
+   ```
+   脚本会自动同步 `VERSION`、`engine/Cargo.toml`、`macos/Sources/LabelPlusApp/Info.plist` 和 `UpdateCheckerService.swift`。
+2. **打包前自动一致性校验**：`build-macos-app.sh` 与 `build-macos-engine.sh` 会在构建前自动执行 `./scripts/sync-version.sh --check`；若仅手动修改了某处版本号而未同步，脚本会提前拦截并提示先同步，避免打出客户端与 Rust 引擎版本不一致的包。
+3. **升版后首次打包勿加 `--skip-engine`**：`engineVersion()` 在编译期写入 Rust 动态库，升版后的首次打包应保持默认行为（重编引擎），不要传 `--skip-engine`。
+
+### 按需使用的选项与发版细节
+
+- **手动指定构建号**：在 CI 或脱离 `.git` 目录打包时，可通过环境变量覆盖自动递增的 commit 计数：
+  ```bash
+  LABELPLUS_BUILD_NUMBER=200 ./scripts/build-macos-app.sh --release
+  ```
+- **GitHub Releases 预发布通道**：发布带 `-beta.x` / `-rc.x` 后缀的测试版（如 `v2.0.0-beta.1`）时，在 GitHub Releases 页面勾选 **"Set as a pre-release"**。应用内更新检测会自动分流：测试版客户端可收到后续测试版及最终正式版更新，正式版客户端仅接收正式版更新。
