@@ -12,6 +12,13 @@
 - [ ] **备份策略**：评估 `.bak` 格式、跨工程总占用、重复快照和保留周期。现有实现要求文件路径与脏状态，按源目录保留最近 20 份普通备份或校对备份组；先核实实际清理与孤立文件，再评估替代方案。工程当前状态不能替代历史恢复点。
 - [ ] **校对增强（按需）**：跨层分组与删页同步、更新译稿重新挂基、SDK 工程显示名、分组颜色持久化。先收集真实阻塞案例再排期。
 
+### 架构与工程优化（按需 / 实测驱动）
+
+- [ ] **编辑/拖拽热路径单页增量快照 patch**：将 `DocumentSession::page_snapshot(page_index)` 扩展支持 `Proofread` 后端并附带轻量元状态，使 `WorkspaceViewModel.perform()` 在打字/60fps 拖拽时仅局部 patch 当前页，将 FFI 流量从 O(全工程) 降至 O(单页)（待 Release 大工程实测采样后按数据落地）。
+- [ ] **拆分 `engine/src/session.rs` 标准后端**：将 `StandardBackend` 抽离至独立 `engine/src/standard_state.rs`（与 `proofread_state.rs` 对称），让 `session.rs` 收敛为纯锁控、双后端路由与 UniFFI 门面。
+- [ ] **跨平台小边界收口（Windows 迁移前置）**：为 `DocumentSession` 补齐 `find_newer_different*Backup` 免整份 `ProjectSnapshot` 回传接口；将 `safeImageURL` 中的纯路径规整与越界校验规则抽入 Engine，确保 macOS / Windows 行为一致。
+- [ ] **macOS 热点文件与统计缓存精简**：将 `WorkspaceViewModel+FileIO.swift`（938 行）按普通文档与校对工程拆分；为 `reviewCompletionStats` 增加按页增量统计缓存，减少大工程高频重算。
+
 ---
 
 ## 已完成归档
