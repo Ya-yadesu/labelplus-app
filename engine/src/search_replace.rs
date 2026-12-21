@@ -425,11 +425,16 @@ pub fn replace_single_search_match(
         }
     }
 
+    let mut matched_any = false;
     let replaced_slice = regex.replace_all(&text[byte_start..byte_end], |caps: &Captures| {
+        matched_any = true;
         let mut expanded = String::new();
         expand_replacement_template(caps, &replacement, &mut expanded);
         expanded
     });
+    if !matched_any {
+        return None;
+    }
     let mut out = String::with_capacity(text.len() - (byte_end - byte_start) + replaced_slice.len());
     out.push_str(&text[..byte_start]);
     out.push_str(&replaced_slice);
@@ -474,7 +479,7 @@ pub(crate) fn build_replace_all_updates_in_snapshot(
             let text = &label.effective_text;
             let mut out = String::with_capacity(text.len());
             let mut last_byte = 0usize;
-            let mut label_match_count = 0u32;
+            let mut label_changed_count = 0u32;
 
             for caps in regex.captures_iter(text) {
                 let Some(m) = caps.get(0) else { continue };
@@ -482,21 +487,24 @@ pub(crate) fn build_replace_all_updates_in_snapshot(
                     continue;
                 }
                 out.push_str(&text[last_byte..m.start()]);
+                let before_len = out.len();
                 if use_regex {
                     expand_replacement_template(&caps, replacement, &mut out);
                 } else {
                     out.push_str(replacement);
                 }
+                if &out[before_len..] != m.as_str() {
+                    label_changed_count += 1;
+                }
                 last_byte = m.end();
-                label_match_count += 1;
             }
 
-            if label_match_count == 0 {
+            if label_changed_count == 0 {
                 continue;
             }
             out.push_str(&text[last_byte..]);
-            total_replaced += label_match_count;
             if out != *text {
+                total_replaced += label_changed_count;
                 updates.push(TranslationUpdate {
                     page_index: page_idx as u32,
                     label_index: label_idx as u32,
@@ -706,5 +714,29 @@ mod tests {
         let back_err = backref.regex_error.unwrap();
         assert!(!back_err.contains('\n'));
         assert!(back_err.to_lowercase().contains("backreference"));
+
+        // Stale regex range with zero matches returns None instead of no-op Some(original)
+        let stale = replace_single_search_match(
+            "Hello world".into(),
+            6,
+            5,
+            "X".into(),
+            "missing".into(),
+            true,
+            true,
+        );
+        assert_eq!(stale, None);
+
+        // Replace All counts only matches that actually change text
+        let noop_all = build_replace_all_updates(
+            sample_snapshot(),
+            "(Hello|hello)".into(),
+            "Hello".into(),
+            false,
+            true,
+        );
+        // "Hello" -> "Hello" (no-op), "hello" -> "Hello" (1 actual change)
+        assert_eq!(noop_all.replacement_count, 1);
+        assert_eq!(noop_all.updates.len(), 1);
     }
 }

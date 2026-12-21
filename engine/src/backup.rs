@@ -25,7 +25,7 @@ pub fn is_proofread_backup_path(path: String) -> bool {
     Path::new(&path)
         .file_name()
         .and_then(|n| n.to_str())
-        .is_some_and(|name| name.to_lowercase().ends_with(PROOFREAD_BACKUP_JSON_SUFFIX))
+        .is_some_and(|name| strip_ascii_suffix_ignore_case(name, PROOFREAD_BACKUP_JSON_SUFFIX).is_some())
 }
 
 #[uniffi::export]
@@ -227,10 +227,11 @@ pub fn find_newer_different_proofread_backup(
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        let lower = name.to_lowercase();
-        if !lower.ends_with(PROOFREAD_BACKUP_JSON_SUFFIX) {
+        let Some(base_name) = strip_ascii_suffix_ignore_case(name, PROOFREAD_BACKUP_JSON_SUFFIX)
+            .map(str::to_string)
+        else {
             continue;
-        }
+        };
         let Ok(meta) = entry.metadata() else {
             continue;
         };
@@ -240,8 +241,6 @@ pub fn find_newer_different_proofread_backup(
         let Ok(mtime) = meta.modified() else {
             continue;
         };
-        let base_len = name.len().saturating_sub(PROOFREAD_BACKUP_JSON_SUFFIX.len());
-        let base_name = name[..base_len].to_string();
         candidates.push((path, base_name, mtime));
     }
 
@@ -309,6 +308,13 @@ fn backup_dir_for_path(file_path: &Path) -> PathBuf {
     backup_root_dir_for_path(file_path).join(source_bucket_name_for_path(file_path))
 }
 
+fn strip_ascii_suffix_ignore_case<'a>(name: &'a str, ascii_suffix: &str) -> Option<&'a str> {
+    let offset = name.len().checked_sub(ascii_suffix.len())?;
+    let tail = name.get(offset..)?;
+    tail.eq_ignore_ascii_case(ascii_suffix)
+        .then(|| &name[..offset])
+}
+
 fn is_hidden_entry(path: &Path) -> bool {
     path.file_name()
         .and_then(|n| n.to_str())
@@ -344,7 +350,11 @@ fn prune_old_backups_in_dir(dir: &Path, keep: usize) {
             if !is_bak {
                 return None;
             }
-            let mtime = entry.metadata().ok()?.modified().ok().unwrap_or(UNIX_EPOCH);
+            let meta = entry.metadata().ok()?;
+            if !meta.is_file() {
+                return None;
+            }
+            let mtime = meta.modified().ok().unwrap_or(UNIX_EPOCH);
             Some((path, mtime))
         })
         .collect();
@@ -370,12 +380,13 @@ fn prune_old_proofread_backups_in_dir(dir: &Path, keep: usize) {
                 return None;
             }
             let name = path.file_name()?.to_str()?;
-            if !name.to_lowercase().ends_with(PROOFREAD_BACKUP_JSON_SUFFIX) {
+            let base_name =
+                strip_ascii_suffix_ignore_case(name, PROOFREAD_BACKUP_JSON_SUFFIX)?.to_string();
+            let meta = entry.metadata().ok()?;
+            if !meta.is_file() {
                 return None;
             }
-            let base_len = name.len().saturating_sub(PROOFREAD_BACKUP_JSON_SUFFIX.len());
-            let base_name = name[..base_len].to_string();
-            let mtime = entry.metadata().ok()?.modified().ok().unwrap_or(UNIX_EPOCH);
+            let mtime = meta.modified().ok().unwrap_or(UNIX_EPOCH);
             Some((path, base_name, mtime))
         })
         .collect();
@@ -615,6 +626,36 @@ mod tests {
             find_newer_different_backup(txt_path.to_string_lossy().into_owned(), baseline),
             Some(diff_bak)
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ascii_suffix_stripping_is_utf8_safe_and_pruning_ignores_directories() {
+        assert_eq!(
+            strip_ascii_suffix_ignore_case("26-12-20#01-02-03.PROOFREAD.JSON.BAK", PROOFREAD_BACKUP_JSON_SUFFIX),
+            Some("26-12-20#01-02-03")
+        );
+        // U+212A Kelvin sign lowercases to ASCII 'k' with different UTF-8 byte length; must not match or mis-slice.
+        assert_eq!(
+            strip_ascii_suffix_ignore_case("26-12-20.proofread.json.ba\u{212A}", PROOFREAD_BACKUP_JSON_SUFFIX),
+            None
+        );
+        assert!(!is_proofread_backup_path(
+            "/tmp/26-12-20.proofread.json.ba\u{212A}".into()
+        ));
+
+        let dir = temp_dir("lp-backup-prune-dir");
+        fs::create_dir(dir.join("nested.bak")).unwrap();
+        fs::write(dir.join("a.bak"), "one").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        fs::write(dir.join("b.bak"), "two").unwrap();
+
+        prune_old_backups_in_dir(&dir, 2);
+        // The `nested.bak` directory must not count toward the file quota and evict `a.bak`.
+        assert!(dir.join("a.bak").is_file());
+        assert!(dir.join("b.bak").is_file());
+        assert!(dir.join("nested.bak").is_dir());
 
         let _ = fs::remove_dir_all(&dir);
     }

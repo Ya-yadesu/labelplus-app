@@ -147,21 +147,19 @@ pub fn build_multi_merge_plan(
     sources: Vec<MergeSourceInput>,
     existing_selections: Vec<MergeSlotSelection>,
 ) -> MultiMergePlanResult {
-    let disk_rel_keys: HashSet<String> = disk_images.iter().map(|n| normalize_rel_path(n)).collect();
-    let disk_base_keys: HashSet<String> =
-        disk_images.iter().map(|n| normalize_base_name(n)).collect();
-
     let mut candidates_by_rel: HashMap<String, Vec<MergeTranslationCandidate>> = HashMap::new();
     let mut candidates_by_base: HashMap<String, Vec<MergeTranslationCandidate>> = HashMap::new();
-    let mut extra_names_by_rel: HashMap<String, String> = HashMap::new();
+    let mut all_source_pages: Vec<(String, String, MergeTranslationCandidate)> = Vec::new();
 
     for source in &sources {
         for (page_idx, page) in source.snapshot.pages.iter().enumerate() {
             let rel_key = normalize_rel_path(&page.name);
             let base_key = normalize_base_name(&page.name);
+            let active_label_count = page.labels.iter().filter(|lbl| !lbl.is_deleted).count() as u32;
             let first_line_preview: String = page
                 .labels
                 .iter()
+                .filter(|lbl| !lbl.is_deleted)
                 .find_map(|lbl| {
                     let trimmed = lbl.effective_text.trim();
                     if trimmed.is_empty() {
@@ -185,7 +183,7 @@ pub fn build_multi_merge_plan(
                 page_index: page_idx as u32,
                 source_file_name: source.file_name.clone(),
                 page_name_in_source: page.name.clone(),
-                label_count: page.labels.len() as u32,
+                label_count: active_label_count,
                 first_line_preview,
             };
 
@@ -194,15 +192,10 @@ pub fn build_multi_merge_plan(
                 .or_default()
                 .push(candidate.clone());
             candidates_by_base
-                .entry(base_key.clone())
+                .entry(base_key)
                 .or_default()
-                .push(candidate);
-
-            if !disk_rel_keys.contains(&rel_key) && !disk_base_keys.contains(&base_key) {
-                extra_names_by_rel
-                    .entry(rel_key)
-                    .or_insert_with(|| page.name.clone());
-            }
+                .push(candidate.clone());
+            all_source_pages.push((rel_key, page.name.clone(), candidate));
         }
     }
 
@@ -211,6 +204,7 @@ pub fn build_multi_merge_plan(
         .map(|sel| (sel.image_name.as_str(), sel.selected_candidate.as_ref()))
         .collect();
 
+    let mut consumed_candidates: HashSet<(String, u32)> = HashSet::new();
     let disk_slots: Vec<MergeImageSlot> = disk_images
         .into_iter()
         .map(|image_name| {
@@ -231,19 +225,36 @@ pub fn build_multi_merge_plan(
                     .cloned()
                     .unwrap_or_default()
             };
+            for c in &cands {
+                consumed_candidates.insert((c.source_id.clone(), c.page_index));
+            }
             let selected = resolve_default_selection(&image_name, &cands, &existing_map);
             make_slot(image_name, true, cands, selected)
         })
         .collect();
+
+    let mut extra_names_by_rel: HashMap<String, String> = HashMap::new();
+    let mut extra_candidates_by_rel: HashMap<String, Vec<MergeTranslationCandidate>> = HashMap::new();
+    for (rel_key, page_name, candidate) in all_source_pages {
+        if consumed_candidates.contains(&(candidate.source_id.clone(), candidate.page_index)) {
+            continue;
+        }
+        extra_names_by_rel
+            .entry(rel_key.clone())
+            .or_insert(page_name);
+        extra_candidates_by_rel
+            .entry(rel_key)
+            .or_default()
+            .push(candidate);
+    }
 
     let sorted_extra_names = natural_sort_strings(extra_names_by_rel.into_values().collect());
     let extra_slots: Vec<MergeImageSlot> = sorted_extra_names
         .into_iter()
         .map(|page_name| {
             let rel_key = normalize_rel_path(&page_name);
-            let cands = candidates_by_rel
-                .get(&rel_key)
-                .cloned()
+            let cands = extra_candidates_by_rel
+                .remove(&rel_key)
                 .unwrap_or_default();
             let selected = resolve_default_selection(&page_name, &cands, &existing_map);
             make_slot(page_name, false, cands, selected)
@@ -584,5 +595,37 @@ mod tests {
             }],
         );
         assert!(plan_none.disk_slots[0].selected_candidate.is_none());
+    }
+
+    #[test]
+    fn subdirectory_same_basename_unmatched_page_goes_to_extra_slots_and_skips_deleted_labels() {
+        let mut deleted_lbl = make_label(0, 1, 0, "已删译文");
+        deleted_lbl.is_deleted = true;
+        let active_lbl = make_label(1, 2, 0, "有效译文");
+
+        let src = make_source(
+            "src-sub",
+            "vol.txt",
+            "",
+            &[("框内", "FF0000")],
+            vec![
+                ("ch1/001.jpg", vec![deleted_lbl, active_lbl]),
+                ("ch2/001.jpg", vec![make_label(0, 3, 0, "第二话首图")]),
+            ],
+        );
+
+        let plan = build_multi_merge_plan(vec!["ch1/001.jpg".into()], vec![src], vec![]);
+        assert_eq!(plan.disk_slots.len(), 1);
+        assert_eq!(plan.disk_slots[0].candidates.len(), 1);
+        assert_eq!(plan.disk_slots[0].candidates[0].page_name_in_source, "ch1/001.jpg");
+        assert_eq!(plan.disk_slots[0].candidates[0].label_count, 1);
+        assert_eq!(plan.disk_slots[0].candidates[0].first_line_preview, "有效译文");
+
+        // `ch2/001.jpg` shares basename `001.jpg` with disk image `ch1/001.jpg`,
+        // but was not consumed by the exact-relative disk slot so it must be preserved in `extra_slots`.
+        assert_eq!(plan.extra_slots.len(), 1);
+        assert_eq!(plan.extra_slots[0].image_name, "ch2/001.jpg");
+        assert_eq!(plan.extra_slots[0].candidates.len(), 1);
+        assert_eq!(plan.extra_slots[0].candidates[0].first_line_preview, "第二话首图");
     }
 }
