@@ -23,6 +23,13 @@
 
 ## 已完成归档
 
+### 沉浸校对模式（阶段一–三）与标签栏体验升级（`feat/macos-focus-proofreading` / `775be91`）
+
+- [x] **沉浸校对工作空间与严格单编辑器闭环**：新增 `ProofreadPresentation`（`.classic` / `.focus`）与 `Views/FocusProofread/`（`FocusProofreadWorkspace`、`FocusProofreadCard`、`FocusProofreadLayout`、`FocusOptionPreviewController`）；复用 `ProportionalWorkspaceSplitView` 实现默认全幅画布、左右侧栏按比例平滑推挤与对称外沿隐藏收起手柄（`CanvasLeftCollapseHandle` / `CanvasRightCollapseHandle`），右侧栏通过 `showsEditorSection: false` 彻底卸载底部 `MacTextEditor` 保障单编辑器约束。
+- [x] **自由拖动悬浮校对卡、镜像翻转与长按 `⌥` 预览原图**：浮窗顶边集成磨砂拖动手柄（持久化相对标号锚点偏移 `focusCardCustomOffset`，支持下半区停靠、顶边锁定防跳动与双击/一键复位），新增可配置 `⌘⌥L` 快捷镜像翻转与窄窗三级降级链；长按纯 `⌥`（230ms，IME 组合态与任意组合键防误触，失焦自动复位）同步淡出浮窗与标号圆点预览原图。
+- [x] **标签栏自动换行、「上下堆叠」样式与加载默认模式**：标准列表与双栏校对表全量改为多行自动换行不截断；「设置 → 通用 → 列表密度」下方与「显示」菜单新增全局标签栏样式（`DSLabelListStyle`：左右分栏 / 上下堆叠）；打开任意已有 `.txt`/`.json` 文件默认进入输入模式 + 顺序浏览；对齐经典校对标号模式右键直接软删，抑制沉浸模式下已选标号的重复悬停预览。
+- [x] **跨页搜索结果与筛选回选闭环**：`⌘F` 支持再次按下双向开关、关闭自动归还浮窗焦点与智能收回自动拉开的右侧栏；沉浸模式搜索栏下方提供「当前页标号 | 搜索结果 (N)」全高切换与 UTF-16 精确高亮、跨页原子跳转定位；筛选切换自动跳至队列首项且支持误点切回自动恢复原标号；设置页补齐经典/沉浸双锚点点选与三语本地化（双端测试 Swift `151/151`、Rust `75/75` 全量通过）。
+
 ### 自定义画布定位锚点（阶段零）与设置体验精修（`feat/macos-canvas-custom-anchor` / `cc699e2`）
 
 - [x] **非对称动态舞台留白与自定义锚点点选**：升级 `CanvasViewportMath` 支持四边非对称 `CanvasStageInsets`、`anchoredClipOrigin` 与视口变化锚定；落地 `CanvasAnchorPickerOverlay` Excel 式交互点选（含 `[15%, 85%]²` 安全区、虚线模拟气泡与全屏安全窗口切换恢复），独立持久化经典/沉浸双套锚点。
