@@ -106,8 +106,24 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var isConvertingScript: Bool = false
 
     // Proofread Project Mode (translation / proofreadDual / proofreadSingleHidden)
-    @Published var reviewMode: ReviewSessionMode = .translation
-    @Published var reviewFilter: ReviewFilterMode = .all
+    @Published var reviewMode: ReviewSessionMode = .translation {
+        didSet {
+            if oldValue != reviewMode {
+                isFocusQueueCompleted = false
+            }
+        }
+    }
+    @Published var reviewFilter: ReviewFilterMode = .all {
+        didSet {
+            if oldValue != reviewFilter {
+                isFocusQueueCompleted = false
+                if isFocusProofreadActive {
+                    syncSelectionAfterFocusFilterChange()
+                }
+            }
+        }
+    }
+    @Published var isFocusQueueCompleted: Bool = false
     @Published var pendingAmbiguousCompanion: AmbiguousProofreadCompanion?
     @Published var referenceTranslationURL: URL?
     @Published var projectDiff: ProjectDiffSnapshot?
@@ -306,6 +322,7 @@ final class WorkspaceViewModel: ObservableObject {
     var lastCheckedPageNamesForMissingCount: [String] = []
     var lastCheckedImagesDirForMissingCount: URL?
     var recoveredSuggestedBaseName: String?
+    var focusPreFilterAnchor: LabelNavigationQueue.Position?
     var onAnchorPickingEnded: (@MainActor () -> Void)?
 
     init(
@@ -332,7 +349,9 @@ final class WorkspaceViewModel: ObservableObject {
             store.$uiTheme.dropFirst().map { _ in () }.eraseToAnyPublisher(),
             store.$showStatsBar.dropFirst().map { _ in () }.eraseToAnyPublisher(),
             store.$shortcuts.dropFirst().map { _ in () }.eraseToAnyPublisher(),
-            store.$defaultSaveFormat.dropFirst().map { _ in () }.eraseToAnyPublisher()
+            store.$defaultSaveFormat.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            store.$preferredProofreadPresentation.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            store.$focusAutoConfirmOnNext.dropFirst().map { _ in () }.eraseToAnyPublisher()
         ).sink { [weak self] _ in
             self?.objectWillChange.send()
         }
@@ -472,6 +491,28 @@ final class WorkspaceViewModel: ObservableObject {
         cachedSessionKind == .proofread
     }
 
+    /// Active presentation mode for the workspace:
+    /// - Always `.classic` when `reviewMode == .translation` (preserving `preferredProofreadPresentation`).
+    /// - Restores `settingsStore.preferredProofreadPresentation` whenever in a proofread session.
+    var activeProofreadPresentation: ProofreadPresentation {
+        reviewMode.isInProofreadSession ? settingsStore.preferredProofreadPresentation : .classic
+    }
+
+    var isFocusProofreadActive: Bool {
+        activeProofreadPresentation == .focus
+    }
+
+    var activeCanvasAnchor: CanvasViewportAnchor {
+        if isFocusProofreadActive {
+            return (viewportState.focusEffectiveAnchor ?? settingsStore.focusCanvasAnchor).clamped
+        }
+        return settingsStore.classicCanvasAnchor.clamped
+    }
+
+    var isRawImagePreviewActive: Bool {
+        isFocusProofreadActive && viewportState.isRawImagePreviewActive
+    }
+
 
     // MARK: - Internal
 
@@ -540,6 +581,9 @@ final class WorkspaceViewModel: ObservableObject {
     ) {
         resetTranslationCoalescing()
         markedLabelIDs.removeAll()
+        isFocusQueueCompleted = false
+        focusPreFilterAnchor = nil
+        viewportState.focusEffectiveAnchor = nil
         editorSelectionRequest = nil
         currentSearchMatchIndex = nil
         recoveredSuggestedBaseName = nil

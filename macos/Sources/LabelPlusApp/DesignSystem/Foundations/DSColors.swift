@@ -115,6 +115,24 @@ enum DSListDensity: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// Visual layout style for the label list & proofread table across Translation, Classic Proofread,
+/// and Focus Proofread modes.
+enum DSLabelListStyle: String, Codable, CaseIterable, Identifiable {
+    /// Modern badge layout with side-by-side two-column proofread comparison.
+    case sideBySide = "side_by_side"
+    /// Classic vertical stacked layout: group color dot + `01:` prefix, with proofread text directly underneath.
+    case stacked = "stacked"
+
+    var id: String { rawValue }
+
+    func localizedName(for language: AppLanguage) -> String {
+        switch self {
+        case .sideBySide: return L10n.t("ds.label_list_style.side_by_side", language: language)
+        case .stacked: return L10n.t("ds.label_list_style.stacked", language: language)
+        }
+    }
+}
+
 extension DS {
     /// Semantic dynamic colors aligned with Apple macOS HIG (§2.2, §2.4).
     enum Colors {

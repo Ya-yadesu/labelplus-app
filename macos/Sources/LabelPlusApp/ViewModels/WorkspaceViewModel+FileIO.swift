@@ -183,6 +183,7 @@ extension WorkspaceViewModel {
 
             let savedProgress = settingsStore.recentProgress(for: url)
             replaceSession(loaded, fileURL: url)
+            applyLoadedDocumentDefaultModes()
             imagesDirectoryURL = settingsStore.savedImagesDirectory(for: url) ?? url.deletingLastPathComponent()
             hudState.elapsedSeconds = 0
             hudState.lastBackupDate = nil
@@ -342,6 +343,7 @@ extension WorkspaceViewModel {
                 }
             }
             replaceSession(loaded, fileURL: url)
+            applyLoadedDocumentDefaultModes()
             imagesDirectoryURL = url.deletingLastPathComponent()
             hudState.elapsedSeconds = 0
             hudState.lastBackupDate = nil
@@ -416,6 +418,7 @@ extension WorkspaceViewModel {
             hudState.elapsedSeconds = 0
             hudState.lastBackupDate = nil
             replaceSession(loaded, fileURL: projectURL)
+            applyLoadedDocumentDefaultModes()
             let resolvedImagesDir = Self.resolvePreferredImagesDirectory(
                 primaryDir: proofreadURL.deletingLastPathComponent(),
                 fallbackDir: referenceURL?.deletingLastPathComponent(),
@@ -521,6 +524,7 @@ extension WorkspaceViewModel {
             hudState.elapsedSeconds = 0
             hudState.lastBackupDate = nil
             replaceSession(migrated, fileURL: projectURL)
+            applyLoadedDocumentDefaultModes()
             let resolvedImagesDir = Self.resolvePreferredImagesDirectory(
                 primaryDir: proofreadURL.deletingLastPathComponent(),
                 fallbackDir: referenceURL.deletingLastPathComponent(),
@@ -697,6 +701,7 @@ extension WorkspaceViewModel {
                     lpPath: targetLPURL.path
                 )
                 replaceSession(loaded, fileURL: targetProjectURL)
+                applyLoadedDocumentDefaultModes()
                 imagesDirectoryURL = projectDir
                 hudState.elapsedSeconds = 0
                 hudState.lastBackupDate = nil
@@ -714,6 +719,7 @@ extension WorkspaceViewModel {
             )
             loaded.markRecovered(targetFormat: inferredFormat)
             replaceSession(loaded, fileURL: nil)
+            applyLoadedDocumentDefaultModes()
             recoveredSuggestedBaseName = BackupManager.inferredSourceFilename(forBackupURL: bakURL).map {
                 let stem = ($0 as NSString).deletingPathExtension
                 return stem.isEmpty ? $0 : stem

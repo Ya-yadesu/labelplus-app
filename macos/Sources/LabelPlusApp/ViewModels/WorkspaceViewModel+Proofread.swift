@@ -145,8 +145,136 @@ extension WorkspaceViewModel {
         guard isProofreadSession else { return }
         reviewMode = .proofreadDual
         reviewFilter = .all
+        isFocusQueueCompleted = false
         syncCompletedIDsFromV2Snapshot()
         recomputeProjectDiff(forceFull: true)
+        if isFocusProofreadActive, currentLabel != nil {
+            requestAutoCenterOnCurrentLabel(animated: false)
+        }
+    }
+
+    // MARK: - Focus / Classic Presentation Controls
+
+    func setProofreadPresentation(_ presentation: ProofreadPresentation) {
+        isFocusQueueCompleted = false
+        focusPreFilterAnchor = nil
+        if settingsStore.preferredProofreadPresentation != presentation {
+            settingsStore.preferredProofreadPresentation = presentation
+        }
+        if presentation == .classic {
+            viewportState.focusEffectiveAnchor = nil
+            viewportState.isRawImagePreviewActive = false
+        }
+        guard reviewMode.isInProofreadSession else { return }
+        if presentation == .focus {
+            if currentLabel != nil {
+                focusEditorTrigger &+= 1
+                requestAutoCenterOnCurrentLabel(animated: true)
+            }
+            statusMessage = settingsStore.t("focus.status.entered")
+        } else {
+            statusMessage = settingsStore.t("focus.status.exited_classic")
+        }
+    }
+
+    func toggleProofreadPresentation() {
+        guard reviewMode.isInProofreadSession else { return }
+        setProofreadPresentation(activeProofreadPresentation.toggled)
+    }
+
+    /// Returns the active filtered label navigation queue for Focus proofreading.
+    func focusNavigationQueue() -> [LabelNavigationQueue.Position] {
+        guard isProofreadSession else {
+            return LabelNavigationQueue.activePositions(in: snapshot)
+        }
+        return LabelNavigationQueue.filteredProofreadPositions(
+            in: snapshot,
+            diffByPageName: diffCacheByPageName,
+            filter: reviewFilter
+        )
+    }
+
+    /// Returns the 1-based position of the currently selected active label within `focusNavigationQueue()`.
+    func focusQueueProgress() -> (currentOneBased: Int?, total: Int) {
+        let queue = focusNavigationQueue()
+        guard let pageIndex = selectedPageIndex,
+              let labelIndex = selectedLabelIndex,
+              let idx = queue.firstIndex(where: { $0.pageIndex == pageIndex && $0.labelIndex == labelIndex }) else {
+            return (nil, queue.count)
+        }
+        return (idx + 1, queue.count)
+    }
+
+    /// Selects the first available label in `focusNavigationQueue()` (used when resetting from endpoint state).
+    func jumpToFirstLabelInFocusQueue() {
+        isFocusQueueCompleted = false
+        let queue = focusNavigationQueue()
+        guard let first = queue.first else { return }
+        if selectedPageIndex != first.pageIndex {
+            selectPage(first.pageIndex, selectingLabel: first.labelIndex)
+            focusEditorTrigger &+= 1
+        } else {
+            selectLabel(first.labelIndex, focusEditor: true, centerCanvas: true)
+        }
+    }
+
+    /// Ensures switching `reviewFilter` in Focus mode immediately lands on a valid entry in the new
+    /// filtered queue (or displays the completion/empty-filter summary when no entries match).
+    /// Remembers the pre-filter label so switching back (e.g. after a misclick) restores the original
+    /// selection automatically unless the user explicitly navigated/edited elsewhere in the meantime.
+    func syncSelectionAfterFocusFilterChange() {
+        guard isFocusProofreadActive, !snapshot.pages.isEmpty else { return }
+        let queue = focusNavigationQueue()
+
+        // 1. If we previously auto-jumped away on a filter switch, restore that remembered label
+        //    the moment the user switches back to any filter that includes it.
+        if let saved = focusPreFilterAnchor,
+           let restored = queue.first(where: { $0.runtimeId == saved.runtimeId }) {
+            focusPreFilterAnchor = nil
+            isFocusQueueCompleted = false
+            if selectedPageIndex != restored.pageIndex {
+                selectPagePreservingFilterAnchor(restored.pageIndex, selectingLabel: restored.labelIndex)
+                focusEditorTrigger &+= 1
+            } else {
+                selectLabelPreservingFilterAnchor(restored.labelIndex, focusEditor: true, centerCanvas: true)
+            }
+            return
+        }
+
+        // Capture the user's current active label before auto-jumping away (preserve across chained filter clicks).
+        if focusPreFilterAnchor == nil,
+           let pIdx = selectedPageIndex,
+           let lIdx = selectedLabelIndex,
+           let label = currentLabel,
+           !label.isDeleted {
+            let currentlyMatches = queue.contains(where: { $0.pageIndex == pIdx && $0.labelIndex == lIdx })
+            if !currentlyMatches {
+                focusPreFilterAnchor = LabelNavigationQueue.Position(
+                    pageIndex: pIdx,
+                    labelIndex: lIdx,
+                    runtimeId: label.runtimeId
+                )
+            }
+        }
+
+        guard !queue.isEmpty else {
+            isFocusQueueCompleted = true
+            return
+        }
+        isFocusQueueCompleted = false
+        if let pIdx = selectedPageIndex,
+           let lIdx = selectedLabelIndex,
+           currentLabel?.isDeleted == false,
+           queue.contains(where: { $0.pageIndex == pIdx && $0.labelIndex == lIdx }) {
+            return
+        }
+        let first = queue[0]
+        if selectedPageIndex != first.pageIndex {
+            selectPagePreservingFilterAnchor(first.pageIndex, selectingLabel: first.labelIndex)
+            focusEditorTrigger &+= 1
+        } else {
+            selectLabelPreservingFilterAnchor(first.labelIndex, focusEditor: true, centerCanvas: true)
+        }
     }
 
     // MARK: - Proofread View Mode Controls
@@ -290,11 +418,13 @@ extension WorkspaceViewModel {
     }
 
     func confirmAndJumpToNextUnreviewed() {
-        guard isProofreadSession, reviewMode == .proofreadDual else {
+        guard isProofreadSession, (reviewMode == .proofreadDual || isFocusProofreadActive) else {
             selectNextLabel(crossPage: true)
             return
         }
-        if let label = currentLabel,
+        let shouldAutoConfirm = settingsStore.focusAutoConfirmOnNext
+        if shouldAutoConfirm,
+           let label = currentLabel,
            !label.isDeleted,
            let pageIndex = selectedPageIndex,
            let labelIndex = selectedLabelIndex,
@@ -309,21 +439,53 @@ extension WorkspaceViewModel {
         }
 
         guard !snapshot.pages.isEmpty else { return }
-        let unreviewedQueue = LabelNavigationQueue.filteredProofreadPositions(
-            in: snapshot,
-            diffByPageName: diffCacheByPageName,
-            filter: .unreviewed
-        )
+        let targetQueue: [LabelNavigationQueue.Position]
+        let wrapAround: Bool
+        if shouldAutoConfirm {
+            switch reviewFilter {
+            case .all, .unreviewed:
+                targetQueue = LabelNavigationQueue.filteredProofreadPositions(
+                    in: snapshot,
+                    diffByPageName: diffCacheByPageName,
+                    filter: .unreviewed
+                )
+                wrapAround = true
+            case .changedOnly:
+                targetQueue = LabelNavigationQueue.filteredProofreadPositions(
+                    in: snapshot,
+                    diffByPageName: diffCacheByPageName,
+                    filter: .changedOnly
+                ).filter { pos in
+                    !snapshot.pages[pos.pageIndex].labels[pos.labelIndex].proofreadConfirmed
+                }
+                wrapAround = true
+            case .completed:
+                targetQueue = LabelNavigationQueue.filteredProofreadPositions(
+                    in: snapshot,
+                    diffByPageName: diffCacheByPageName,
+                    filter: .completed
+                )
+                wrapAround = !isFocusProofreadActive
+            }
+        } else {
+            targetQueue = focusNavigationQueue()
+            wrapAround = !isFocusProofreadActive
+        }
+
         guard case .target(let dest) = LabelNavigationQueue.step(
-            in: unreviewedQueue,
+            in: targetQueue,
             from: selectedPageIndex,
             currentLabelIndex: selectedLabelIndex,
             direction: .forward,
-            wrapAround: true
+            wrapAround: wrapAround
         ) else {
+            if isFocusProofreadActive {
+                isFocusQueueCompleted = true
+            }
             statusMessage = "全项目标号均已校对完成 ✓"
             return
         }
+        isFocusQueueCompleted = false
         if selectedPageIndex != dest.pageIndex {
             selectPage(dest.pageIndex, selectingLabel: dest.labelIndex)
             selectLabel(dest.labelIndex, focusEditor: true, centerCanvas: false)
@@ -426,6 +588,7 @@ extension WorkspaceViewModel {
             page.labels.firstIndex(where: { $0.originIndex == refIdx && $0.isDeleted })
         }
         guard let rawIdx else { return }
+        isFocusQueueCompleted = false
         selectedLabelIndex = rawIdx
         isEditorExpanded = true
         if centerCanvas {
@@ -515,6 +678,10 @@ extension WorkspaceViewModel {
     func resetReviewSessionState() {
         reviewMode = .translation
         reviewFilter = .all
+        isFocusQueueCompleted = false
+        focusPreFilterAnchor = nil
+        viewportState.focusEffectiveAnchor = nil
+        viewportState.isRawImagePreviewActive = false
         referenceTranslationURL = nil
         projectDiff = nil
         diffCacheCandidateSnapshot = nil

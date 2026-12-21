@@ -105,6 +105,7 @@ extension WorkspaceViewModel {
         guard let pageIndex = selectedPageIndex,
               let labelIndex = selectedLabelIndex,
               currentLabel?.isDeleted == false, currentLabel?.effectiveText != text else { return }
+        focusPreFilterAnchor = nil
 
         let now = Date()
         let isSameTarget = lastTranslationEditTarget?.pageIndex == pageIndex
@@ -186,6 +187,7 @@ extension WorkspaceViewModel {
 
     func undo() {
         guard snapshot.canUndo else { return }
+        isFocusQueueCompleted = false
         let beforeSnapshot = snapshot
         let previousSelectedRuntimeID = currentLabel?.runtimeId
         perform {
@@ -195,8 +197,11 @@ extension WorkspaceViewModel {
            let target = Self.singleUnconfirmedTarget(before: beforeSnapshot, after: snapshot) {
             if selectedPageIndex != target.pageIndex {
                 selectPage(target.pageIndex, selectingLabel: target.labelIndex)
+                if isFocusProofreadActive {
+                    focusEditorTrigger &+= 1
+                }
             } else {
-                selectLabel(target.labelIndex, focusEditor: false, centerCanvas: true)
+                selectLabel(target.labelIndex, focusEditor: isFocusProofreadActive, centerCanvas: true)
             }
             return
         }
@@ -205,6 +210,7 @@ extension WorkspaceViewModel {
 
     func redo() {
         guard snapshot.canRedo else { return }
+        isFocusQueueCompleted = false
         let previousSelectedRuntimeID = currentLabel?.runtimeId
         perform {
             try session.redo()

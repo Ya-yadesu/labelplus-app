@@ -100,6 +100,20 @@ struct GeneralSettingsTab: View {
                 }
                 .pickerStyle(.segmented)
 
+                Picker(
+                    settingsStore.t("ds.label_list_style.label"),
+                    selection: $settingsStore.labelListStyle
+                ) {
+                    ForEach(DSLabelListStyle.allCases) { style in
+                        Text(style.localizedName(for: settingsStore.appLanguage)).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                Text(settingsStore.t("ds.label_list_style.hint"))
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Colors.textSecondary)
+
                 Toggle(
                     settingsStore.t("settings.general.canvas_dim_enabled"),
                     isOn: $settingsStore.darkModeCanvasDimEnabled

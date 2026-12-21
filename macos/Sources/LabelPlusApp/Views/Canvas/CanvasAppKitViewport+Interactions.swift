@@ -56,7 +56,11 @@ extension InteractiveCanvasRepresentable.Coordinator {
 
     func handlePinSelected(_ index: Int) {
         // Clicking directly on a pin on the canvas should never jump the viewport away from the cursor
-        delegate.selectLabel(index, focusEditor: delegate.workMode == .input, centerCanvas: false)
+        delegate.selectLabel(
+            index,
+            focusEditor: delegate.isFocusProofreadActive || delegate.workMode == .input,
+            centerCanvas: false
+        )
         if let page = delegate.currentPage, page.labels.indices.contains(index) {
             delegate.canvasHoverState.suppressUntilExit(
                 id: CanvasHoverPreviewModel.labelID(page.labels[index].runtimeId)
@@ -80,7 +84,10 @@ extension InteractiveCanvasRepresentable.Coordinator {
 
         let cmdPressed = modifiers.contains(.command)
         let shouldAdd: Bool
-        if delegate.workMode == .label {
+        if delegate.isFocusProofreadActive {
+            // Focus proofreading prevents accidental label creation on plain clicks; only ⌘ + Left Click adds.
+            shouldAdd = (cmdPressed && clickCount == 1)
+        } else if delegate.workMode == .label {
             shouldAdd = (clickCount == 1)
         } else {
             shouldAdd = (cmdPressed && clickCount == 1) || (!cmdPressed && clickCount == 2)
@@ -100,13 +107,20 @@ extension InteractiveCanvasRepresentable.Coordinator {
 
         if let idx = hitTestLabel(atDocumentPoint: point), idx < page.labels.count {
             let cmdPressed = event.modifierFlags.contains(.command)
-            if (delegate.workMode == .label && !delegate.reviewMode.showsDualReviewUI)
-                || (delegate.workMode == .input && cmdPressed) {
+            let shouldDirectDelete: Bool
+            if delegate.isFocusProofreadActive {
+                shouldDirectDelete = cmdPressed
+            } else if delegate.workMode == .label {
+                shouldDirectDelete = true
+            } else {
+                shouldDirectDelete = cmdPressed
+            }
+            if shouldDirectDelete {
                 delegate.removeLabel(at: idx)
                 return
             }
 
-            // Input mode or Proofread Mode: native context menu on label pin
+            // Input mode or Focus Proofread Mode: native context menu on label pin
             let label = page.labels[idx]
             let isMarked = delegate.isLabelMarked(runtimeID: label.runtimeId)
             pendingContextMenuLabelIndex = idx
@@ -271,6 +285,11 @@ extension InteractiveCanvasRepresentable.Coordinator {
                 delegate.canvasHoverState.clear()
                 return
             }
+            // In Focus Proofreading mode, the floating card already displays the selected label's content.
+            if delegate.isFocusProofreadActive && delegate.selectedLabelIndex == hitIdx {
+                delegate.canvasHoverState.clear()
+                return
+            }
             let displayNum = delegate.displayNumber(forRawLabelIndex: hitIdx, in: page) ?? (hitIdx + 1)
             let cat = delegate.snapshot.categories.first(where: { $0.index == label.categoryIndex })
             let catName = cat?.name ?? "分组 \(label.categoryIndex + 1)"
@@ -327,6 +346,14 @@ extension InteractiveCanvasRepresentable.Coordinator {
         if let deletedGhost = hitTestDeletedGhost(atDocumentPoint: point),
            let rx = deletedGhost.referenceX,
            let ry = deletedGhost.referenceY {
+            if delegate.isFocusProofreadActive,
+               let current = delegate.currentLabel,
+               current.isDeleted,
+               (deletedGhost.candidateRuntimeId == current.runtimeId
+                || (deletedGhost.referenceIndex != nil && deletedGhost.referenceIndex == current.originIndex)) {
+                delegate.canvasHoverState.clear()
+                return
+            }
             let pinDocX = imgOrigin.x + CGFloat(rx) * scaledW
             let pinDocY = imgOrigin.y + CGFloat(ry) * scaledH
             let anchorInViewport = CGPoint(x: pinDocX - clipOrigin.x, y: pinDocY - clipOrigin.y)

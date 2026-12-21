@@ -38,6 +38,7 @@ enum ShortcutActionID: String, Codable, CaseIterable, Identifiable {
     case labelIndexNext = "label_index_next"
     case labelGroupPrev = "label_group_prev"
     case labelGroupNext = "label_group_next"
+    case focusMirrorCard = "focus_mirror_card"
 
     // ImageView group
     case picPrevCanvas = "pic_prev_q"
@@ -96,6 +97,8 @@ enum ShortcutActionID: String, Codable, CaseIterable, Identifiable {
             return KeyBinding(key: .leftArrow, option: true)
         case .labelGroupNext:
             return KeyBinding(key: .rightArrow, option: true)
+        case .focusMirrorCard:
+            return KeyBinding(key: .character("l"), command: true, option: true)
         case .picPrevCanvas:
             return KeyBinding(key: .character("q"))
         case .picNextCanvas:

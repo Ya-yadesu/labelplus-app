@@ -91,6 +91,7 @@ private struct InlineSearchDrawerAnimatableModifier<DrawerContent: View>: Animat
 struct SearchReplaceBarView: View {
     @ObservedObject var viewModel: WorkspaceViewModel
     @ObservedObject var searchState: SearchReplaceState
+    var showsInlineMatchListToggle: Bool = true
     @Environment(\.dsAppearance) private var ds
     @State private var showMatchList: Bool = false
     @State private var hoveredMatchIndex: Int?
@@ -182,13 +183,12 @@ struct SearchReplaceBarView: View {
                     DSIconButton(
                         systemImage: "xmark",
                         accessibilityLabel: "关闭查找与替换",
-                        helpText: "关闭查找与替换 (Esc)",
+                        helpText: "关闭查找与替换 (⌘F)",
                         size: 22,
                         iconSize: 10
                     ) {
                         viewModel.closeSearchReplaceBar()
                     }
-                    .keyboardShortcut(.cancelAction)
                 }
 
                 // Row 2: Replace field + Replace / Replace All
@@ -258,7 +258,7 @@ struct SearchReplaceBarView: View {
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .help(err)
-                    } else if !searchState.matches.isEmpty {
+                    } else if showsInlineMatchListToggle && !searchState.matches.isEmpty {
                         Button {
                             withAnimation(ds.standardAnimation) {
                                 showMatchList.toggle()
@@ -287,7 +287,7 @@ struct SearchReplaceBarView: View {
             .padding(.vertical, DS.Spacing.sm)
             .background(ds.subHeaderFill)
 
-            if showMatchList && !searchState.matches.isEmpty {
+            if showsInlineMatchListToggle && showMatchList && !searchState.matches.isEmpty {
                 DSSeparator(.horizontal, weight: .subtle)
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: DS.Spacing.xxs) {

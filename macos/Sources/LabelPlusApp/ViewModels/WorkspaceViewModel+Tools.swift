@@ -13,9 +13,20 @@ extension WorkspaceViewModel {
         refreshSearchMatches(autoJumpToFirst: false)
     }
 
+    func toggleSearchReplaceBar() {
+        if isShowingSearchReplace {
+            closeSearchReplaceBar()
+        } else {
+            openSearchReplaceBar()
+        }
+    }
+
     func closeSearchReplaceBar() {
         isShowingSearchReplace = false
         editorSelectionRequest = nil
+        if isFocusProofreadActive, currentLabel?.isDeleted == false {
+            focusEditorTrigger &+= 1
+        }
     }
 
     func refreshSearchMatches(autoJumpToFirst: Bool = false) {
@@ -103,10 +114,11 @@ extension WorkspaceViewModel {
         currentSearchMatchIndex = index
 
         if selectedPageIndex != pageIdx {
-            selectPage(pageIdx)
+            selectPage(pageIdx, selectingLabel: labelIdx)
+        } else {
+            selectLabel(labelIdx, focusEditor: false)
         }
         isEditorExpanded = true
-        selectLabel(labelIdx, focusEditor: false)
 
         selectionRequestCounter &+= 1
         let targetID = "\(sessionGeneration)-\(match.runtimeId)"

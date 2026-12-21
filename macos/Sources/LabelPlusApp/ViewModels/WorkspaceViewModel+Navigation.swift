@@ -85,6 +85,13 @@ extension WorkspaceViewModel {
         viewMode = viewMode.toggled
     }
 
+    /// Loaded files (`.txt`, MEO `.json`, `.proofread.json`, backups, merged files) default to
+    /// Input mode + sequential Index list so translators/proofreaders can start reading & editing immediately.
+    func applyLoadedDocumentDefaultModes() {
+        workMode = .input
+        viewMode = .index
+    }
+
     func selectCategoryByNumber(_ oneBasedNumber: Int) -> Bool {
         let targetIndex = oneBasedNumber - 1
         guard targetIndex >= 0, targetIndex < snapshot.categories.count else {
@@ -123,14 +130,20 @@ extension WorkspaceViewModel {
 
     // MARK: - Custom Canvas Anchor Picking
 
-    func beginCanvasAnchorPicking() {
+    func beginCanvasAnchorPicking(target: CanvasAnchorTarget? = nil) {
         canvasHoverState.clear()
+        viewportState.pickingAnchorTarget = target ?? (isFocusProofreadActive ? .focus : .classic)
         viewportState.isPickingAnchor = true
     }
 
     func commitPickedCanvasAnchor(_ rawAnchor: CanvasViewportAnchor) {
         let clamped = rawAnchor.clamped
-        settingsStore.classicCanvasAnchor = clamped
+        switch viewportState.pickingAnchorTarget {
+        case .focus:
+            settingsStore.focusCanvasAnchor = clamped
+        case .classic:
+            settingsStore.classicCanvasAnchor = clamped
+        }
         if !settingsStore.autoCenterLabel {
             settingsStore.autoCenterLabel = true
         }
@@ -156,17 +169,25 @@ extension WorkspaceViewModel {
         case none
     }
 
+    func selectPage(_ index: Int, selectingLabel labelIndex: Int) {
+        focusPreFilterAnchor = nil
+        selectPage(index, selection: .exact(labelIndex))
+    }
+
     func selectPage(_ index: Int) {
+        focusPreFilterAnchor = nil
         selectPage(index, selection: .firstActive)
     }
 
-    func selectPage(_ index: Int, selectingLabel labelIndex: Int) {
+    /// Internal page selection that preserves `focusPreFilterAnchor` during automatic filter-switch jumps.
+    func selectPagePreservingFilterAnchor(_ index: Int, selectingLabel labelIndex: Int) {
         selectPage(index, selection: .exact(labelIndex))
     }
 
     private func selectPage(_ index: Int, selection: PageLabelSelection) {
         guard index >= 0, index < snapshot.pages.count else { return }
         let changedPage = (selectedPageIndex != index)
+        isFocusQueueCompleted = false
         resetTranslationCoalescing()
         selectedPageIndex = index
         let page = snapshot.pages[index]
@@ -255,7 +276,7 @@ extension WorkspaceViewModel {
     }
 
     func requestAutoCenterOnCurrentLabel(animated: Bool = true) {
-        guard settingsStore.autoCenterLabel else { return }
+        guard isFocusProofreadActive || settingsStore.autoCenterLabel else { return }
         guard let label = currentLabel else { return }
         let targetPoint = (x: label.x, y: label.y)
 
@@ -324,7 +345,9 @@ extension WorkspaceViewModel {
         guard let page = currentPage else { return }
         resetTranslationCoalescing()
         if crossPage {
-            let queue = LabelNavigationQueue.activePositions(in: snapshot)
+            let queue = isFocusProofreadActive
+                ? focusNavigationQueue()
+                : LabelNavigationQueue.activePositions(in: snapshot)
             guard case .target(let dest) = LabelNavigationQueue.step(
                 in: queue,
                 from: selectedPageIndex,
@@ -332,10 +355,14 @@ extension WorkspaceViewModel {
                 direction: .backward,
                 wrapAround: true
             ) else { return }
+            isFocusQueueCompleted = false
             if selectedPageIndex != dest.pageIndex {
                 selectPage(dest.pageIndex, selection: .exact(dest.labelIndex))
+                if isFocusProofreadActive {
+                    focusEditorTrigger &+= 1
+                }
             } else {
-                selectLabel(dest.labelIndex, focusEditor: false, centerCanvas: true)
+                selectLabel(dest.labelIndex, focusEditor: isFocusProofreadActive, centerCanvas: true)
             }
             return
         }
@@ -364,18 +391,29 @@ extension WorkspaceViewModel {
         guard let page = currentPage else { return }
         resetTranslationCoalescing()
         if crossPage {
-            let queue = LabelNavigationQueue.activePositions(in: snapshot)
+            let queue = isFocusProofreadActive
+                ? focusNavigationQueue()
+                : LabelNavigationQueue.activePositions(in: snapshot)
             guard case .target(let dest) = LabelNavigationQueue.step(
                 in: queue,
                 from: selectedPageIndex,
                 currentLabelIndex: selectedLabelIndex,
                 direction: .forward,
                 wrapAround: false
-            ) else { return }
+            ) else {
+                if isFocusProofreadActive && queue.isEmpty {
+                    isFocusQueueCompleted = true
+                }
+                return
+            }
+            isFocusQueueCompleted = false
             if selectedPageIndex != dest.pageIndex {
                 selectPage(dest.pageIndex, selection: .exact(dest.labelIndex))
+                if isFocusProofreadActive {
+                    focusEditorTrigger &+= 1
+                }
             } else {
-                selectLabel(dest.labelIndex, focusEditor: false, centerCanvas: true)
+                selectLabel(dest.labelIndex, focusEditor: isFocusProofreadActive, centerCanvas: true)
             }
             return
         }
@@ -401,6 +439,17 @@ extension WorkspaceViewModel {
     }
 
     func selectLabel(_ index: Int, focusEditor: Bool = false, centerCanvas: Bool = true) {
+        focusPreFilterAnchor = nil
+        selectLabelInternal(index, focusEditor: focusEditor, centerCanvas: centerCanvas)
+    }
+
+    /// Internal label selection preserving `focusPreFilterAnchor` during automatic filter-switch jumps.
+    func selectLabelPreservingFilterAnchor(_ index: Int, focusEditor: Bool = false, centerCanvas: Bool = true) {
+        selectLabelInternal(index, focusEditor: focusEditor, centerCanvas: centerCanvas)
+    }
+
+    private func selectLabelInternal(_ index: Int, focusEditor: Bool, centerCanvas: Bool) {
+        isFocusQueueCompleted = false
         if selectedLabelIndex != index {
             resetTranslationCoalescing()
         }

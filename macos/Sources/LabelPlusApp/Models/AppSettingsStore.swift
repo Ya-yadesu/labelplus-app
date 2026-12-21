@@ -125,6 +125,7 @@ private struct PersistedSettingsPayload: Codable {
     var canvasStageStyle: DSCanvasStageStyle
     var warmPaperEditorEnabled: Bool
     var listDensity: DSListDensity
+    var labelListStyle: DSLabelListStyle
     var darkModeCanvasDimEnabled: Bool
     var darkModeCanvasDimOpacity: Double
     var autoCheckUpdate: Bool
@@ -161,6 +162,8 @@ private struct PersistedSettingsPayload: Codable {
     var classicCanvasAnchorY: Double
     var focusCanvasAnchorX: Double
     var focusCanvasAnchorY: Double
+    var preferredProofreadPresentation: ProofreadPresentation
+    var focusAutoConfirmOnNext: Bool
     var labelRadius: Double
     var labelColorOpacity: Double
     var labelTextOpaque: Bool
@@ -174,6 +177,7 @@ private struct PersistedSettingsPayload: Codable {
         canvasStageStyle: DSCanvasStageStyle = .default,
         warmPaperEditorEnabled: Bool = false,
         listDensity: DSListDensity = .standard,
+        labelListStyle: DSLabelListStyle = .sideBySide,
         darkModeCanvasDimEnabled: Bool = true,
         darkModeCanvasDimOpacity: Double = AppSettingsStore.defaultDarkModeCanvasDimOpacity,
         autoCheckUpdate: Bool = true,
@@ -202,6 +206,8 @@ private struct PersistedSettingsPayload: Codable {
         classicCanvasAnchorY: Double = CanvasViewportAnchor.center.y,
         focusCanvasAnchorX: Double = CanvasViewportAnchor.center.x,
         focusCanvasAnchorY: Double = CanvasViewportAnchor.center.y,
+        preferredProofreadPresentation: ProofreadPresentation = .classic,
+        focusAutoConfirmOnNext: Bool = true,
         labelRadius: Double = 24.0,
         labelColorOpacity: Double = Double(0x80) / 255.0,
         labelTextOpaque: Bool = false,
@@ -214,6 +220,7 @@ private struct PersistedSettingsPayload: Codable {
         self.canvasStageStyle = canvasStageStyle
         self.warmPaperEditorEnabled = warmPaperEditorEnabled
         self.listDensity = listDensity
+        self.labelListStyle = labelListStyle
         self.darkModeCanvasDimEnabled = darkModeCanvasDimEnabled
         self.darkModeCanvasDimOpacity = darkModeCanvasDimOpacity.clamped(to: AppSettingsStore.darkModeCanvasDimOpacityRange)
         self.autoCheckUpdate = autoCheckUpdate
@@ -242,6 +249,8 @@ private struct PersistedSettingsPayload: Codable {
         self.classicCanvasAnchorY = classicCanvasAnchorY.clamped(to: CanvasViewportAnchor.clampedRange)
         self.focusCanvasAnchorX = focusCanvasAnchorX.clamped(to: CanvasViewportAnchor.clampedRange)
         self.focusCanvasAnchorY = focusCanvasAnchorY.clamped(to: CanvasViewportAnchor.clampedRange)
+        self.preferredProofreadPresentation = preferredProofreadPresentation
+        self.focusAutoConfirmOnNext = focusAutoConfirmOnNext
         self.labelRadius = labelRadius
         self.labelColorOpacity = labelColorOpacity
         self.labelTextOpaque = labelTextOpaque
@@ -273,6 +282,8 @@ private struct PersistedSettingsPayload: Codable {
             ?? defaults.warmPaperEditorEnabled
         self.listDensity = try c.decodeIfPresent(DSListDensity.self, forKey: .listDensity)
             ?? defaults.listDensity
+        self.labelListStyle = try c.decodeIfPresent(DSLabelListStyle.self, forKey: .labelListStyle)
+            ?? defaults.labelListStyle
         self.darkModeCanvasDimEnabled = try c.decodeIfPresent(Bool.self, forKey: .darkModeCanvasDimEnabled) ?? defaults.darkModeCanvasDimEnabled
         self.darkModeCanvasDimOpacity = (
             try c.decodeIfPresent(Double.self, forKey: .darkModeCanvasDimOpacity)
@@ -325,6 +336,14 @@ private struct PersistedSettingsPayload: Codable {
             .clamped(to: CanvasViewportAnchor.clampedRange)
         self.focusCanvasAnchorY = (try c.decodeIfPresent(Double.self, forKey: .focusCanvasAnchorY) ?? defaults.focusCanvasAnchorY)
             .clamped(to: CanvasViewportAnchor.clampedRange)
+        self.preferredProofreadPresentation = try c.decodeIfPresent(
+            ProofreadPresentation.self,
+            forKey: .preferredProofreadPresentation
+        ) ?? defaults.preferredProofreadPresentation
+        self.focusAutoConfirmOnNext = try c.decodeIfPresent(
+            Bool.self,
+            forKey: .focusAutoConfirmOnNext
+        ) ?? defaults.focusAutoConfirmOnNext
         self.labelRadius = (try c.decodeIfPresent(Double.self, forKey: .labelRadius) ?? defaults.labelRadius).clamped(to: 8.0...48.0)
         self.labelColorOpacity = (try c.decodeIfPresent(Double.self, forKey: .labelColorOpacity) ?? defaults.labelColorOpacity).clamped(to: 0.05...1.0)
         self.labelTextOpaque = try c.decodeIfPresent(Bool.self, forKey: .labelTextOpaque) ?? defaults.labelTextOpaque
@@ -372,6 +391,7 @@ final class AppSettingsStore: ObservableObject {
     @Published var canvasStageStyle: DSCanvasStageStyle { didSet { persistIfReady() } }
     @Published var warmPaperEditorEnabled: Bool { didSet { persistIfReady() } }
     @Published var listDensity: DSListDensity { didSet { persistIfReady() } }
+    @Published var labelListStyle: DSLabelListStyle { didSet { persistIfReady() } }
     @Published var darkModeCanvasDimEnabled: Bool { didSet { persistIfReady() } }
     @Published var darkModeCanvasDimOpacity: Double {
         didSet {
@@ -457,6 +477,8 @@ final class AppSettingsStore: ObservableObject {
             persistIfReady()
         }
     }
+    @Published var preferredProofreadPresentation: ProofreadPresentation { didSet { persistIfReady() } }
+    @Published var focusAutoConfirmOnNext: Bool { didSet { persistIfReady() } }
 
     func resetClassicCanvasAnchor() {
         classicCanvasAnchor = .center
@@ -526,6 +548,7 @@ final class AppSettingsStore: ObservableObject {
         self.canvasStageStyle = payload.canvasStageStyle
         self.warmPaperEditorEnabled = payload.warmPaperEditorEnabled
         self.listDensity = payload.listDensity
+        self.labelListStyle = payload.labelListStyle
         self.darkModeCanvasDimEnabled = payload.darkModeCanvasDimEnabled
         self.darkModeCanvasDimOpacity = payload.darkModeCanvasDimOpacity
         self.autoCheckUpdate = payload.autoCheckUpdate
@@ -568,6 +591,8 @@ final class AppSettingsStore: ObservableObject {
             x: payload.focusCanvasAnchorX,
             y: payload.focusCanvasAnchorY
         ).clamped
+        self.preferredProofreadPresentation = payload.preferredProofreadPresentation
+        self.focusAutoConfirmOnNext = payload.focusAutoConfirmOnNext
         self.labelRadius = payload.labelRadius
         self.labelColorOpacity = payload.labelColorOpacity
         self.labelTextOpaque = payload.labelTextOpaque
@@ -809,6 +834,7 @@ final class AppSettingsStore: ObservableObject {
             canvasStageStyle: canvasStageStyle,
             warmPaperEditorEnabled: warmPaperEditorEnabled,
             listDensity: listDensity,
+            labelListStyle: labelListStyle,
             darkModeCanvasDimEnabled: darkModeCanvasDimEnabled,
             darkModeCanvasDimOpacity: darkModeCanvasDimOpacity,
             autoCheckUpdate: autoCheckUpdate,
@@ -837,6 +863,8 @@ final class AppSettingsStore: ObservableObject {
             classicCanvasAnchorY: classicCanvasAnchor.y,
             focusCanvasAnchorX: focusCanvasAnchor.x,
             focusCanvasAnchorY: focusCanvasAnchor.y,
+            preferredProofreadPresentation: preferredProofreadPresentation,
+            focusAutoConfirmOnNext: focusAutoConfirmOnNext,
             labelRadius: labelRadius,
             labelColorOpacity: labelColorOpacity,
             labelTextOpaque: labelTextOpaque,

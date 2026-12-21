@@ -5,10 +5,16 @@ import Combine
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuObserver: NSObjectProtocol?
     private var windowCloseObserver: NSObjectProtocol?
+    private var windowResignKeyObserver: NSObjectProtocol?
+    private var appResignActiveObserver: NSObjectProtocol?
     private var keyMonitor: Any?
+    private var flagsMonitor: Any?
     private var languageChangeCancellable: AnyCancellable?
     private var menuRefreshScheduled: Bool = false
     private var digitSequencer = CanvasDigitGroupSequencer()
+    private lazy var optionPreviewController = FocusOptionPreviewController { [weak self] active in
+        self?.viewModel?.viewportState.isRawImagePreviewActive = active
+    }
     private let workspaceWindows = NSHashTable<NSWindow>.weakObjects()
     private let settingsWindows = NSHashTable<NSWindow>.weakObjects()
     private var hiddenSettingsDuringAnchorPick: [NSWindow] = []
@@ -86,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             || rawID.localizedCaseInsensitiveContains("settings")
     }
 
-    func beginCanvasAnchorPickingFromSettings() {
+    func beginCanvasAnchorPickingFromSettings(target: CanvasAnchorTarget = .classic) {
         guard let viewModel else { return }
         guard let mainWindow = workspaceWindows.allObjects.first(where: { $0.isVisible || $0.isMiniaturized }) else {
             return
@@ -105,7 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             win.ignoresMouseEvents = true
         }
 
-        viewModel.beginCanvasAnchorPicking()
+        viewModel.beginCanvasAnchorPicking(target: target)
 
         if mainWindow.isMiniaturized {
             mainWindow.deminiaturize(nil)
@@ -210,13 +216,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if self.viewModel?.viewportState.isPickingAnchor == true {
                     self.viewModel?.cancelCanvasAnchorPicking()
                 }
+                self.optionPreviewController.reset()
                 self.closeSettingsWindowsIfNoWorkspaceRemains(excluding: closingWindow)
             }
+        }
+
+        windowResignKeyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            MainActor.assumeIsolated {
+                guard let self,
+                      let window = notification.object as? NSWindow,
+                      self.isWorkspaceWindow(window) else {
+                    return
+                }
+                self.optionPreviewController.reset()
+            }
+        }
+
+        appResignActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.optionPreviewController.reset()
+            }
+        }
+
+        // Long-press pure `⌥` (Option) temporary raw-manga preview in Focus proofreading mode
+        flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            guard let self, let viewModel = self.viewModel else {
+                return event
+            }
+            let keyWindow = NSApp.keyWindow
+            let isEligibleWorkspace: Bool = {
+                guard let win = keyWindow,
+                      self.isWorkspaceWindow(win),
+                      win.sheetParent == nil,
+                      win.attachedSheet == nil,
+                      !(win is NSPanel),
+                      viewModel.isFocusProofreadActive,
+                      !viewModel.viewportState.isPickingAnchor,
+                      !viewModel.snapshot.pages.isEmpty else {
+                    return false
+                }
+                return true
+            }()
+            let hasMarkedText = (keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() ?? false
+            self.optionPreviewController.handleFlagsChanged(
+                modifierFlags: event.modifierFlags,
+                isEligible: isEligibleWorkspace,
+                hasActiveMarkedText: hasMarkedText
+            )
+            return event
         }
 
         // Dispatch anchor-pick Esc, ⌘+1~9 quick category switching, and canvas-scoped shortcuts
         // strictly inside registered workspace windows when no sheet/panel/alert is active.
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            self?.optionPreviewController.handleKeyDown(modifierFlags: event.modifierFlags)
             guard let self,
                   let viewModel = self.viewModel,
                   let window = event.window,
@@ -319,6 +380,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NotificationCenter.default.removeObserver(windowCloseObserver)
             self.windowCloseObserver = nil
         }
+        if let windowResignKeyObserver {
+            NotificationCenter.default.removeObserver(windowResignKeyObserver)
+            self.windowResignKeyObserver = nil
+        }
+        if let appResignActiveObserver {
+            NotificationCenter.default.removeObserver(appResignActiveObserver)
+            self.appResignActiveObserver = nil
+        }
         if let anchorPickResignObserver {
             NotificationCenter.default.removeObserver(anchorPickResignObserver)
             self.anchorPickResignObserver = nil
@@ -327,6 +396,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
         }
+        if let flagsMonitor {
+            NSEvent.removeMonitor(flagsMonitor)
+            self.flagsMonitor = nil
+        }
+        optionPreviewController.reset()
     }
 
     deinit {
@@ -337,11 +411,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let windowCloseObserver {
             NotificationCenter.default.removeObserver(windowCloseObserver)
         }
+        if let windowResignKeyObserver {
+            NotificationCenter.default.removeObserver(windowResignKeyObserver)
+        }
+        if let appResignActiveObserver {
+            NotificationCenter.default.removeObserver(appResignActiveObserver)
+        }
         if let anchorPickResignObserver {
             NotificationCenter.default.removeObserver(anchorPickResignObserver)
         }
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
+        }
+        if let flagsMonitor {
+            NSEvent.removeMonitor(flagsMonitor)
         }
     }
 
