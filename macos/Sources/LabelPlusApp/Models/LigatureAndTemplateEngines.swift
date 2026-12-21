@@ -57,16 +57,35 @@ enum LigatureEngine {
         caretLocation: Int,
         rules: [LigatureRuleItem]
     ) -> (replaceRange: NSRange, replacement: String)? {
-        guard caretLocation >= 2, caretLocation <= nsString.length else { return nil }
+        guard caretLocation >= 2, caretLocation <= nsString.length, !rules.isEmpty else { return nil }
+
+        // Fast-path: slice at most `maxTriggerUTF16Length + 1` UTF-16 code units before the caret
+        // and skip FFI altogether when no trigger mark (`\`) is present in that window.
+        var windowStart = max(0, caretLocation - maxTriggerUTF16Length - 1)
+        if windowStart > 0 {
+            let leadingUnit = nsString.character(at: windowStart)
+            if leadingUnit >= 0xDC00 && leadingUnit <= 0xDFFF {
+                windowStart -= 1
+            }
+        }
+        let windowRange = NSRange(location: windowStart, length: caretLocation - windowStart)
+        guard nsString.range(of: markCharacter, options: .backwards, range: windowRange).location != NSNotFound else {
+            return nil
+        }
+
+        let windowText = nsString.substring(with: windowRange)
         guard let matched = LabelPlusEngine.matchLigatureReplacement(
-            text: nsString as String,
-            caretUtf16Location: UInt32(caretLocation),
+            text: windowText,
+            caretUtf16Location: UInt32(windowRange.length),
             rules: toEngineRules(rules)
         ) else {
             return nil
         }
         return (
-            NSRange(location: Int(matched.utf16Location), length: Int(matched.utf16Length)),
+            NSRange(
+                location: windowStart + Int(matched.utf16Location),
+                length: Int(matched.utf16Length)
+            ),
             matched.replacement
         )
     }

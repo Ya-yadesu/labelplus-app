@@ -861,11 +861,10 @@ extension WorkspaceViewModel {
               !pageNames.isEmpty else {
             return primaryDir
         }
-        let fm = FileManager.default
-        if pageNames.contains(where: { fm.fileExists(atPath: primaryDir.appendingPathComponent($0).path) }) {
+        if pageNames.contains(where: { Self.safeImageURL(in: primaryDir, pageName: $0) != nil }) {
             return primaryDir
         }
-        if pageNames.contains(where: { fm.fileExists(atPath: fallbackDir.appendingPathComponent($0).path) }) {
+        if pageNames.contains(where: { Self.safeImageURL(in: fallbackDir, pageName: $0) != nil }) {
             return fallbackDir
         }
         return primaryDir
