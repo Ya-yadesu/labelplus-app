@@ -647,5 +647,14 @@ extension L10n {
         "snr.regex_err.badge": "Regex Error",
         "snr.regex_err.lookaround": "Look-around assertions ((?=...) / (?<=...)) are not supported",
         "snr.regex_err.backreference": "Backreferences (\\1, \\2) are not supported",
+        "settings.mode.overscroll_stage": "Free Overscroll Stage (Edge Positioning)",
+        "settings.mode.overscroll_stage_hint": "Adds dynamic margins around the page so corner speech bubbles can pan freely to the target anchor",
+        "settings.mode.custom_anchor": "Label Focus Anchor",
+        "settings.mode.pick_anchor": "Pick on Canvas…",
+        "settings.mode.reset_anchor": "Reset Center",
+        "settings.mode.anchor_center_fmt": "Default Center (X %d%% · Y %d%%)",
+        "settings.mode.anchor_custom_fmt": "Custom Anchor (X %d%% · Y %d%%)",
+        "canvas.anchor_picker.banner": "Click on the canvas to set label focus anchor, or press Esc to cancel",
+        "canvas.anchor_picker.saved_fmt": "Updated label focus anchor (X %d%% · Y %d%%)",
     ]
 }

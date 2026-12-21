@@ -63,6 +63,7 @@ struct ExportSettingsTab: View {
 
 struct ModeSettingsTab: View {
     @ObservedObject var settingsStore: AppSettingsStore
+    var beginCanvasAnchorPicking: @MainActor () -> Void = {}
 
     var body: some View {
         Form {
@@ -104,9 +105,44 @@ struct ModeSettingsTab: View {
                 Text(settingsStore.t("settings.mode.auto_center_hint"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+
+                Toggle(settingsStore.t("settings.mode.overscroll_stage"), isOn: $settingsStore.overscrollStageEnabled)
+                Text(settingsStore.t("settings.mode.overscroll_stage_hint"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(settingsStore.t("settings.mode.custom_anchor"))
+                        Text(anchorSummaryText)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(settingsStore.t("settings.mode.pick_anchor")) {
+                        beginCanvasAnchorPicking()
+                    }
+                    .controlSize(.small)
+
+                    Button(settingsStore.t("settings.mode.reset_anchor")) {
+                        settingsStore.resetClassicCanvasAnchor()
+                    }
+                    .controlSize(.small)
+                    .disabled(settingsStore.classicCanvasAnchor.isCenter)
+                }
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var anchorSummaryText: String {
+        let a = settingsStore.classicCanvasAnchor
+        let xPct = Int((a.x * 100).rounded())
+        let yPct = Int((a.y * 100).rounded())
+        if a.isCenter {
+            return settingsStore.f("settings.mode.anchor_center_fmt", xPct, yPct)
+        }
+        return settingsStore.f("settings.mode.anchor_custom_fmt", xPct, yPct)
     }
 }
 

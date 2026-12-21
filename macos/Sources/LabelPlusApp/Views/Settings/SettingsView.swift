@@ -108,7 +108,10 @@ struct SettingsView: View {
                         exportPreviewState: exportPreviewState
                     )
                 case .mode:
-                    ModeSettingsTab(settingsStore: settingsStore)
+                    ModeSettingsTab(
+                        settingsStore: settingsStore,
+                        beginCanvasAnchorPicking: actions.beginCanvasAnchorPicking
+                    )
                 case .tool:
                     ToolSettingsTab(settingsStore: settingsStore)
                 }

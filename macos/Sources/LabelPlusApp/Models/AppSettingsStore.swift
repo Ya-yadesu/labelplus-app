@@ -149,6 +149,11 @@ private struct PersistedSettingsPayload: Codable {
     var useWheelToScale: Bool
     var instantTranslate: Bool
     var autoCenterLabel: Bool
+    var overscrollStageEnabled: Bool
+    var classicCanvasAnchorX: Double
+    var classicCanvasAnchorY: Double
+    var focusCanvasAnchorX: Double
+    var focusCanvasAnchorY: Double
     var labelRadius: Double
     var labelColorOpacity: Double
     var labelTextOpaque: Bool
@@ -186,6 +191,11 @@ private struct PersistedSettingsPayload: Codable {
         useWheelToScale: Bool = false,
         instantTranslate: Bool = false,
         autoCenterLabel: Bool = true,
+        overscrollStageEnabled: Bool = true,
+        classicCanvasAnchorX: Double = CanvasViewportAnchor.center.x,
+        classicCanvasAnchorY: Double = CanvasViewportAnchor.center.y,
+        focusCanvasAnchorX: Double = CanvasViewportAnchor.center.x,
+        focusCanvasAnchorY: Double = CanvasViewportAnchor.center.y,
         labelRadius: Double = 24.0,
         labelColorOpacity: Double = Double(0x80) / 255.0,
         labelTextOpaque: Bool = false,
@@ -222,6 +232,11 @@ private struct PersistedSettingsPayload: Codable {
         self.useWheelToScale = useWheelToScale
         self.instantTranslate = instantTranslate
         self.autoCenterLabel = autoCenterLabel
+        self.overscrollStageEnabled = overscrollStageEnabled
+        self.classicCanvasAnchorX = classicCanvasAnchorX.clamped(to: CanvasViewportAnchor.clampedRange)
+        self.classicCanvasAnchorY = classicCanvasAnchorY.clamped(to: CanvasViewportAnchor.clampedRange)
+        self.focusCanvasAnchorX = focusCanvasAnchorX.clamped(to: CanvasViewportAnchor.clampedRange)
+        self.focusCanvasAnchorY = focusCanvasAnchorY.clamped(to: CanvasViewportAnchor.clampedRange)
         self.labelRadius = labelRadius
         self.labelColorOpacity = labelColorOpacity
         self.labelTextOpaque = labelTextOpaque
@@ -282,6 +297,15 @@ private struct PersistedSettingsPayload: Codable {
         self.useWheelToScale = try c.decodeIfPresent(Bool.self, forKey: .useWheelToScale) ?? defaults.useWheelToScale
         self.instantTranslate = try c.decodeIfPresent(Bool.self, forKey: .instantTranslate) ?? defaults.instantTranslate
         self.autoCenterLabel = try c.decodeIfPresent(Bool.self, forKey: .autoCenterLabel) ?? defaults.autoCenterLabel
+        self.overscrollStageEnabled = try c.decodeIfPresent(Bool.self, forKey: .overscrollStageEnabled) ?? defaults.overscrollStageEnabled
+        self.classicCanvasAnchorX = (try c.decodeIfPresent(Double.self, forKey: .classicCanvasAnchorX) ?? defaults.classicCanvasAnchorX)
+            .clamped(to: CanvasViewportAnchor.clampedRange)
+        self.classicCanvasAnchorY = (try c.decodeIfPresent(Double.self, forKey: .classicCanvasAnchorY) ?? defaults.classicCanvasAnchorY)
+            .clamped(to: CanvasViewportAnchor.clampedRange)
+        self.focusCanvasAnchorX = (try c.decodeIfPresent(Double.self, forKey: .focusCanvasAnchorX) ?? defaults.focusCanvasAnchorX)
+            .clamped(to: CanvasViewportAnchor.clampedRange)
+        self.focusCanvasAnchorY = (try c.decodeIfPresent(Double.self, forKey: .focusCanvasAnchorY) ?? defaults.focusCanvasAnchorY)
+            .clamped(to: CanvasViewportAnchor.clampedRange)
         self.labelRadius = (try c.decodeIfPresent(Double.self, forKey: .labelRadius) ?? defaults.labelRadius).clamped(to: 8.0...48.0)
         self.labelColorOpacity = (try c.decodeIfPresent(Double.self, forKey: .labelColorOpacity) ?? defaults.labelColorOpacity).clamped(to: 0.05...1.0)
         self.labelTextOpaque = try c.decodeIfPresent(Bool.self, forKey: .labelTextOpaque) ?? defaults.labelTextOpaque
@@ -384,6 +408,35 @@ final class AppSettingsStore: ObservableObject {
     @Published var useWheelToScale: Bool { didSet { persistIfReady() } }
     @Published var instantTranslate: Bool { didSet { persistIfReady() } }
     @Published var autoCenterLabel: Bool { didSet { persistIfReady() } }
+    @Published var overscrollStageEnabled: Bool { didSet { persistIfReady() } }
+    @Published var classicCanvasAnchor: CanvasViewportAnchor {
+        didSet {
+            let clamped = classicCanvasAnchor.clamped
+            if clamped != classicCanvasAnchor {
+                classicCanvasAnchor = clamped
+                return
+            }
+            persistIfReady()
+        }
+    }
+    @Published var focusCanvasAnchor: CanvasViewportAnchor {
+        didSet {
+            let clamped = focusCanvasAnchor.clamped
+            if clamped != focusCanvasAnchor {
+                focusCanvasAnchor = clamped
+                return
+            }
+            persistIfReady()
+        }
+    }
+
+    func resetClassicCanvasAnchor() {
+        classicCanvasAnchor = .center
+    }
+
+    func resetFocusCanvasAnchor() {
+        focusCanvasAnchor = .center
+    }
 
     // Tab: Label Appearance
     @Published var labelRadius: Double { didSet { persistIfReady() } }
@@ -479,6 +532,15 @@ final class AppSettingsStore: ObservableObject {
         self.useWheelToScale = payload.useWheelToScale
         self.instantTranslate = payload.instantTranslate
         self.autoCenterLabel = payload.autoCenterLabel
+        self.overscrollStageEnabled = payload.overscrollStageEnabled
+        self.classicCanvasAnchor = CanvasViewportAnchor(
+            x: payload.classicCanvasAnchorX,
+            y: payload.classicCanvasAnchorY
+        ).clamped
+        self.focusCanvasAnchor = CanvasViewportAnchor(
+            x: payload.focusCanvasAnchorX,
+            y: payload.focusCanvasAnchorY
+        ).clamped
         self.labelRadius = payload.labelRadius
         self.labelColorOpacity = payload.labelColorOpacity
         self.labelTextOpaque = payload.labelTextOpaque
@@ -744,6 +806,11 @@ final class AppSettingsStore: ObservableObject {
             useWheelToScale: useWheelToScale,
             instantTranslate: instantTranslate,
             autoCenterLabel: autoCenterLabel,
+            overscrollStageEnabled: overscrollStageEnabled,
+            classicCanvasAnchorX: classicCanvasAnchor.x,
+            classicCanvasAnchorY: classicCanvasAnchor.y,
+            focusCanvasAnchorX: focusCanvasAnchor.x,
+            focusCanvasAnchorY: focusCanvasAnchor.y,
             labelRadius: labelRadius,
             labelColorOpacity: labelColorOpacity,
             labelTextOpaque: labelTextOpaque,

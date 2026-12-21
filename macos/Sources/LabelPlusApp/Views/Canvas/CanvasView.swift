@@ -102,6 +102,17 @@ struct CanvasView: View {
                 hoverState: viewModel.canvasHoverState,
                 language: settingsStore.appLanguage
             )
+
+            CanvasAnchorPickerHost(
+                viewportState: viewModel.viewportState,
+                settingsStore: settingsStore,
+                onCommit: { anchor in
+                    viewModel.commitPickedCanvasAnchor(anchor)
+                },
+                onCancel: {
+                    viewModel.cancelCanvasAnchorPicking()
+                }
+            )
         }
         .onAppear {
             viewModel.refreshCachedCurrentImageURL()

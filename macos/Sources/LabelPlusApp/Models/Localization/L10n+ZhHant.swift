@@ -647,5 +647,14 @@ extension L10n {
         "snr.regex_err.badge": "正則錯誤",
         "snr.regex_err.lookaround": "不支援環視斷言（(?=...) / (?<=...)）",
         "snr.regex_err.backreference": "不支援反向引用（\\1、\\2）",
+        "settings.mode.overscroll_stage": "啟用自由舞台留白（邊緣越界定位）",
+        "settings.mode.overscroll_stage_hint": "允許畫布四角邊緣氣泡無阻攔平移至目標定位錨點，建議與自訂錨點搭配開啟",
+        "settings.mode.custom_anchor": "自訂標號定位錨點",
+        "settings.mode.pick_anchor": "在畫布上點選位置…",
+        "settings.mode.reset_anchor": "重設置中",
+        "settings.mode.anchor_center_fmt": "預設置中（X %d%% · Y %d%%）",
+        "settings.mode.anchor_custom_fmt": "自訂落點（X %d%% · Y %d%%）",
+        "canvas.anchor_picker.banner": "點擊畫布指定標號落點，按 Esc 取消",
+        "canvas.anchor_picker.saved_fmt": "已更新標號定位錨點（X %d%% · Y %d%%）",
     ]
 }

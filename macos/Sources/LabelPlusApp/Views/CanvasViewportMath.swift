@@ -3,6 +3,48 @@ import CoreGraphics
 import Foundation
 import LabelPlusEngine
 
+struct CanvasStageInsets: Equatable {
+    let top: CGFloat
+    let leading: CGFloat
+    let bottom: CGFloat
+    let trailing: CGFloat
+
+    static let standard = CanvasStageInsets(all: CanvasViewportMath.defaultCanvasPadding)
+
+    init(top: CGFloat, leading: CGFloat, bottom: CGFloat, trailing: CGFloat) {
+        self.top = top
+        self.leading = leading
+        self.bottom = bottom
+        self.trailing = trailing
+    }
+
+    init(all padding: CGFloat) {
+        self.top = padding
+        self.leading = padding
+        self.bottom = padding
+        self.trailing = padding
+    }
+}
+
+struct CanvasViewportAnchor: Equatable, Codable {
+    var x: Double
+    var y: Double
+
+    static let center = CanvasViewportAnchor(x: 0.5, y: 0.5)
+    static let clampedRange: ClosedRange<Double> = 0.15...0.85
+
+    var clamped: CanvasViewportAnchor {
+        CanvasViewportAnchor(
+            x: min(max(x, Self.clampedRange.lowerBound), Self.clampedRange.upperBound),
+            y: min(max(y, Self.clampedRange.lowerBound), Self.clampedRange.upperBound)
+        )
+    }
+
+    var isCenter: Bool {
+        abs(x - 0.5) < 0.001 && abs(y - 0.5) < 0.001
+    }
+}
+
 struct CanvasLayoutMetrics: Equatable {
     let scaledSize: CGSize
     let documentSize: CGSize
@@ -13,7 +55,7 @@ struct CanvasLayoutMetrics: Equatable {
     }
 }
 
-/// Pure geometry engine for the free-pan / cursor-anchored-zoom / auto-center canvas viewport.
+/// Pure geometry engine for the free-pan / cursor-anchored-zoom / overscroll-stage / anchored canvas viewport.
 /// All coordinates assume a flipped top-left origin `(0, 0)` matching SwiftUI and flipped AppKit views.
 enum CanvasViewportMath {
     static let defaultCanvasPadding: CGFloat = 24.0
@@ -26,11 +68,31 @@ enum CanvasViewportMath {
         min(max(scale, minScale), maxScale)
     }
 
+    /// Computes asymmetric stage insets so any image point `(nx, ny) ∈ [0, 1]²` can be pushed
+    /// cleanly to `anchor` in `viewportSize` without hitting scroll bounds when overscroll is enabled.
+    static func stageInsets(
+        viewportSize: CGSize,
+        anchor: CanvasViewportAnchor = .center,
+        overscrollEnabled: Bool,
+        basePadding: CGFloat = defaultCanvasPadding
+    ) -> CanvasStageInsets {
+        guard overscrollEnabled, viewportSize.width > 1, viewportSize.height > 1 else {
+            return CanvasStageInsets(all: basePadding)
+        }
+        let a = anchor.clamped
+        return CanvasStageInsets(
+            top: max(basePadding, viewportSize.height * CGFloat(a.y)),
+            leading: max(basePadding, viewportSize.width * CGFloat(a.x)),
+            bottom: max(basePadding, viewportSize.height * CGFloat(1.0 - a.y)),
+            trailing: max(basePadding, viewportSize.width * CGFloat(1.0 - a.x))
+        )
+    }
+
     static func layoutMetrics(
         baseSize: CGSize,
         scale: Double,
         viewportSize: CGSize,
-        padding: CGFloat = defaultCanvasPadding
+        stageInsets: CanvasStageInsets
     ) -> CanvasLayoutMetrics {
         let safeBaseW = baseSize.width > 0 ? baseSize.width : 720.0
         let safeBaseH = baseSize.height > 0 ? baseSize.height : 1000.0
@@ -38,15 +100,33 @@ enum CanvasViewportMath {
         let scaledH = max(safeBaseH * CGFloat(scale), minScaledHeight)
         let scaledSize = CGSize(width: scaledW, height: scaledH)
 
-        let docW = max(viewportSize.width, scaledW + padding * 2.0)
-        let docH = max(viewportSize.height, scaledH + padding * 2.0)
+        let minDocW = scaledW + stageInsets.leading + stageInsets.trailing
+        let minDocH = scaledH + stageInsets.top + stageInsets.bottom
+        let docW = max(viewportSize.width, minDocW)
+        let docH = max(viewportSize.height, minDocH)
         let docSize = CGSize(width: docW, height: docH)
 
+        let extraW = max(0.0, docW - minDocW)
+        let extraH = max(0.0, docH - minDocH)
         let origin = CGPoint(
-            x: (docW - scaledW) * 0.5,
-            y: (docH - scaledH) * 0.5
+            x: stageInsets.leading + extraW * 0.5,
+            y: stageInsets.top + extraH * 0.5
         )
         return CanvasLayoutMetrics(scaledSize: scaledSize, documentSize: docSize, imageOrigin: origin)
+    }
+
+    static func layoutMetrics(
+        baseSize: CGSize,
+        scale: Double,
+        viewportSize: CGSize,
+        padding: CGFloat = defaultCanvasPadding
+    ) -> CanvasLayoutMetrics {
+        layoutMetrics(
+            baseSize: baseSize,
+            scale: scale,
+            viewportSize: viewportSize,
+            stageInsets: CanvasStageInsets(all: padding)
+        )
     }
 
     static func clampedClipOrigin(
@@ -63,7 +143,7 @@ enum CanvasViewportMath {
     }
 
     /// Computes the exact new clip origin after zooming from `oldScale` to `newScale`
-    /// (and optionally changing `oldBaseSize` to `newBaseSize`) so the image pixel
+    /// (and optionally changing base size or stage insets) so the image pixel
     /// underneath `anchorInViewport` remains stationary on screen.
     static func zoomAnchoredOrigin(
         oldScale: Double,
@@ -73,19 +153,20 @@ enum CanvasViewportMath {
         viewportSize: CGSize,
         currentClipOrigin: CGPoint,
         anchorInViewport: CGPoint,
-        padding: CGFloat = defaultCanvasPadding
+        oldStageInsets: CanvasStageInsets,
+        newStageInsets: CanvasStageInsets
     ) -> CGPoint {
         let oldMetrics = layoutMetrics(
             baseSize: oldBaseSize,
             scale: oldScale,
             viewportSize: viewportSize,
-            padding: padding
+            stageInsets: oldStageInsets
         )
         let newMetrics = layoutMetrics(
             baseSize: newBaseSize ?? oldBaseSize,
             scale: newScale,
             viewportSize: viewportSize,
-            padding: padding
+            stageInsets: newStageInsets
         )
 
         let docPointBefore = CGPoint(
@@ -110,6 +191,101 @@ enum CanvasViewportMath {
         )
     }
 
+    static func zoomAnchoredOrigin(
+        oldScale: Double,
+        newScale: Double,
+        oldBaseSize: CGSize,
+        newBaseSize: CGSize? = nil,
+        viewportSize: CGSize,
+        currentClipOrigin: CGPoint,
+        anchorInViewport: CGPoint,
+        padding: CGFloat = defaultCanvasPadding
+    ) -> CGPoint {
+        let insets = CanvasStageInsets(all: padding)
+        return zoomAnchoredOrigin(
+            oldScale: oldScale,
+            newScale: newScale,
+            oldBaseSize: oldBaseSize,
+            newBaseSize: newBaseSize,
+            viewportSize: viewportSize,
+            currentClipOrigin: currentClipOrigin,
+            anchorInViewport: anchorInViewport,
+            oldStageInsets: insets,
+            newStageInsets: insets
+        )
+    }
+
+    /// Computes a stable clip origin across viewport size changes (window resize / sidebar toggle)
+    /// so the image pixel at the viewport center stays anchored even when asymmetric stage insets change.
+    static func viewportResizeAnchoredOrigin(
+        oldViewportSize: CGSize,
+        newViewportSize: CGSize,
+        baseSize: CGSize,
+        scale: Double,
+        currentClipOrigin: CGPoint,
+        oldStageInsets: CanvasStageInsets,
+        newStageInsets: CanvasStageInsets
+    ) -> CGPoint {
+        let oldMetrics = layoutMetrics(
+            baseSize: baseSize,
+            scale: scale,
+            viewportSize: oldViewportSize,
+            stageInsets: oldStageInsets
+        )
+        let newMetrics = layoutMetrics(
+            baseSize: baseSize,
+            scale: scale,
+            viewportSize: newViewportSize,
+            stageInsets: newStageInsets
+        )
+
+        let oldCenter = CGPoint(x: oldViewportSize.width * 0.5, y: oldViewportSize.height * 0.5)
+        let newCenter = CGPoint(x: newViewportSize.width * 0.5, y: newViewportSize.height * 0.5)
+        let u = (currentClipOrigin.x + oldCenter.x - oldMetrics.imageOrigin.x) / max(oldMetrics.scaledSize.width, 1.0)
+        let v = (currentClipOrigin.y + oldCenter.y - oldMetrics.imageOrigin.y) / max(oldMetrics.scaledSize.height, 1.0)
+
+        let rawOrigin = CGPoint(
+            x: newMetrics.imageOrigin.x + u * newMetrics.scaledSize.width - newCenter.x,
+            y: newMetrics.imageOrigin.y + v * newMetrics.scaledSize.height - newCenter.y
+        )
+        return clampedClipOrigin(
+            rawOrigin,
+            documentSize: newMetrics.documentSize,
+            viewportSize: newViewportSize
+        )
+    }
+
+    /// Computes the clip origin that places the normalized image point `(nx, ny)` at `anchorInViewport`
+    /// (normalized `[0.15, 0.85]²` viewport ratio) inside `viewportSize`.
+    static func anchoredClipOrigin(
+        normalizedX: Double,
+        normalizedY: Double,
+        anchorInViewport: CanvasViewportAnchor,
+        baseSize: CGSize,
+        scale: Double,
+        viewportSize: CGSize,
+        stageInsets: CanvasStageInsets
+    ) -> CGPoint {
+        let metrics = layoutMetrics(
+            baseSize: baseSize,
+            scale: scale,
+            viewportSize: viewportSize,
+            stageInsets: stageInsets
+        )
+        let a = anchorInViewport.clamped
+        let targetX = metrics.imageOrigin.x + CGFloat(normalizedX) * metrics.scaledSize.width
+        let targetY = metrics.imageOrigin.y + CGFloat(normalizedY) * metrics.scaledSize.height
+        let rawOrigin = CGPoint(
+            x: targetX - viewportSize.width * CGFloat(a.x),
+            y: targetY - viewportSize.height * CGFloat(a.y)
+        )
+        return clampedClipOrigin(
+            rawOrigin,
+            documentSize: metrics.documentSize,
+            viewportSize: viewportSize
+        )
+    }
+
     /// Computes the clip origin that places the normalized image point `(nx, ny)` at the center of `viewportSize`.
     static func centeredClipOrigin(
         normalizedX: Double,
@@ -119,22 +295,14 @@ enum CanvasViewportMath {
         viewportSize: CGSize,
         padding: CGFloat = defaultCanvasPadding
     ) -> CGPoint {
-        let metrics = layoutMetrics(
+        anchoredClipOrigin(
+            normalizedX: normalizedX,
+            normalizedY: normalizedY,
+            anchorInViewport: .center,
             baseSize: baseSize,
             scale: scale,
             viewportSize: viewportSize,
-            padding: padding
-        )
-        let targetX = metrics.imageOrigin.x + CGFloat(normalizedX) * metrics.scaledSize.width
-        let targetY = metrics.imageOrigin.y + CGFloat(normalizedY) * metrics.scaledSize.height
-        let rawOrigin = CGPoint(
-            x: targetX - viewportSize.width * 0.5,
-            y: targetY - viewportSize.height * 0.5
-        )
-        return clampedClipOrigin(
-            rawOrigin,
-            documentSize: metrics.documentSize,
-            viewportSize: viewportSize
+            stageInsets: CanvasStageInsets(all: padding)
         )
     }
 
