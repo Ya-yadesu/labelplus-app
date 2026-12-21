@@ -23,6 +23,13 @@
 
 ## 已完成归档
 
+### 自定义画布定位锚点（阶段零）与设置体验精修（`feat/macos-canvas-custom-anchor` / `cc699e2`）
+
+- [x] **非对称动态舞台留白与自定义锚点点选**：升级 `CanvasViewportMath` 支持四边非对称 `CanvasStageInsets`、`anchoredClipOrigin` 与视口变化锚定；落地 `CanvasAnchorPickerOverlay` Excel 式交互点选（含 `[15%, 85%]²` 安全区、虚线模拟气泡与全屏安全窗口切换恢复），独立持久化经典/沉浸双套锚点。
+- [x] **统一跨页导航队列与编辑态快捷操作**：新增 `LabelNavigationQueue` 统一处理跨空页/全软删页及校对四态筛选遍历，`⌘↓`/`⌘↑` 默认跨页；补齐编辑态 `⌘ + 右键` 直接删标与 `⌘ + 1~9` 快捷切组（不冲突 `⌘9` 适配窗口）。
+- [x] **设置窗口收窄与转义/快捷输入统一表**：合并「转义」与「快捷输入」为单表 `LigatureRuleItem(showInQuickInput:)`（无损迁移旧 `quickInputItems`，`\star` 默认改 `☆`）；设置窗口收窄并封顶至 `560–640pt`（纵排标号外观预览），快捷键页启用原生交替行背景。
+- [x] **v2 校对 Diff 引擎下沉（`90750fc`）**：将 `diff_v2_proofread_project`、`diff_v2_proofread_page` 与 `compute_inline_text_diff` 迁入 Rust `engine/src/diff.rs` 并在 `DocumentSession` 补齐单页增量 Diff 热路径，精简 `ProofreadTableRow.swift` ~230 行。
+
 ### 引擎审查二轮精修与校对交互修复
 
 - [x] **未完成筛选下撤销确认自动回选**：在 `WorkspaceViewModel+Editing.swift` 的 `undo()` 中识别单条校对确认状态 `true -> false` 变更并按目标 `runtimeId` 恢复同页/跨页选区与画布居中定位（保留批量确认撤销的原有选区锚定），补齐 `RecentInteractionRegressionTests` 回归用例。

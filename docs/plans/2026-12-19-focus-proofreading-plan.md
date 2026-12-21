@@ -1,6 +1,8 @@
 # LabelPlus App 实现计划：自定义画布定位锚点与沉浸校对模式
 
-2026-12-19 · 定稿计划 · macOS 客户端（SwiftUI / AppKit）· 基于 v2 `.proofread.json` 单轨校对架构
+2026-12-19 · 定稿计划（2026-12-22 进度同步）· macOS 客户端（SwiftUI / AppKit）· 基于 v2 `.proofread.json` 单轨校对架构
+
+> **当前进度**：阶段零（`feat/macos-canvas-custom-anchor` → `cc699e2`）已全部实现、通过双端测试（Rust `75/75`、macOS `138/138`）并合入 `main`；同时已完成前置的「未完成筛选下撤销确认回选」修复（`ef48571`）与 v2 校对 Diff 引擎下沉（`90750fc`）。下一步可切出 `feat/macos-focus-proofreading` 进入阶段一。
 
 ## 目标与核心原则
 
@@ -12,47 +14,46 @@
 
 ---
 
-## 阶段零（前置分支）：通用画布自定义锚点、舞台留白与导航修正
+## 阶段零（已完成 · 已合入 `main` `cc699e2`）：通用画布自定义锚点、舞台留白与导航修正
 
-建议分支：`feat/macos-canvas-custom-anchor`
+分支：`feat/macos-canvas-custom-anchor`（已通过 `--no-ff` 合入 `main` 并清理）
 
 ### 1. 动态舞台留白（融合方案）
 
 保留当前基于 `NSScrollView` 的原生触控板平滑滚动、惯性（momentum）与光标锚定缩放，同时吸收 `LabelPlusFX_New`（`CLabelPane.kt`）任意角落均可无阻拦定位的优点：
 
-- 在 `CanvasViewportMath.swift` 中将固定对称 `defaultCanvasPadding = 24.0` 升级为显式四边非对称 `EdgeInsets(top, leading, bottom, trailing)` 的动态舞台留白（Overscroll Stage）：
-  - 设目标定位锚点为归一化视口比例 `(anchorX, anchorY)`，则四周最小留白满足：
+- 已在 `CanvasViewportMath.swift` 中引入显式四边非对称 `CanvasStageInsets(top, leading, bottom, trailing)` 与 `CanvasViewportAnchor`（夹紧 `[0.15, 0.85]²`）的动态舞台留白（Overscroll Stage）：
+  - 设目标定位锚点为归一化视口比例 `(anchorX, anchorY)`，四周最小留白满足：
     - `leading >= viewportSize.width * anchorX`
     - `trailing >= viewportSize.width * (1.0 - anchorX)`
     - `top >= viewportSize.height * anchorY`
     - `bottom >= viewportSize.height * (1.0 - anchorY)`
-  - `layoutMetrics` 与 `zoomAnchoredOrigin` 必须共用同一套非对称 `stageInsets` 计算 `imageOrigin`（不再假设图片在 `documentSize` 内对称居中），确保自定义锚点下缩放不漂移。
-  - 当窗口缩放或侧栏开关导致 `viewportSize` 变化时，按当前视口锚点重算 `clipOrigin`，避免舞台留白变化引起漫画跳动；同时确认 AppKit `docView` 不为空白 Overscroll 区域分配离屏位图（保持 `CATiledLayer` 仅挂载在 `metrics.imageRect`）。
-- 升级 `centeredClipOrigin` 为通用的 `anchoredClipOrigin(normalizedX:normalizedY:anchorInViewport:...)`，将图片上任意角落 `(0, 0) ~ (1, 1)` 精准推至目标锚点。
-- 经典模式提供“启用自由舞台留白 / 边缘越界定位”开关（随自定义锚点默认开启）；沉浸模式强制开启。
+  - `layoutMetrics` 与 `zoomAnchoredOrigin` 共用同一套非对称 `stageInsets` 计算 `imageOrigin`，自定义锚点下缩放不漂移。
+  - 新增 `viewportResizeAnchoredOrigin`，在窗口缩放或侧栏开关导致 `viewportSize` 变化时按视口中心锚定重算 `clipOrigin`，保持 `CATiledLayer` 仅挂载在 `metrics.imageRect`。
+- 已新增通用 `anchoredClipOrigin(normalizedX:normalizedY:anchorInViewport:...)`，将图片任意角落 `(0, 0) ~ (1, 1)` 精准推至目标锚点；`CanvasAppKitViewport` 已接入并自动响应系统「减弱动态效果」。
+- 经典模式已在「设置 → 模式」提供“启用自由舞台留白（边缘越界定位）”开关（默认开启）；沉浸模式强制开启。
 
 ### 2. Excel 式自定义定位锚点选取
 
 解决不同用户标号习惯差异（例如习惯标在气泡右上角，若机械居中会导致气泡正文总落在画面偏左下）：
 
-- **配置持久化**：在 `AppSettingsStore`（或 `WorkspaceLayoutState`）中保存归一化视口坐标 `(anchorX, anchorY)`，夹紧至 `[0.15, 0.85] × [0.15, 0.85]`，默认 `(0.5, 0.5)`。经典模式与沉浸模式各自独立保存一组锚点。
-  - **点选交互流程**：
-  1. 设置页点击「在画布上点选位置」后，将主工作区窗口置前（`makeKeyAndOrderFront`），并将设置窗口临时透明退隐（兼容 macOS 全屏 Space，监听窗口关闭与主窗口失焦事件确保异常退出时自动恢复），在主画布顶部展示提示横幅：「点击画布指定标号落点，按 Esc 取消」。
-  2. 画布进入一次性点选态，随光标实时绘制十字准星、比例坐标读数以及左下方淡虚线模拟气泡轮廓，便于直观判断正文落点。
-  3. 单击落点后写入 `(anchorX, anchorY)`（若未开启 `autoCenterLabel` 则同步开启或提示）、对当前选中标号立即执行一次定位预览，并自动恢复设置窗口。空白欢迎画布下同样支持点选。
+- **配置持久化**：已在 `AppSettingsStore` 中独立持久化 `classicCanvasAnchor` 与 `focusCanvasAnchor`（夹紧至 `[0.15, 0.85] × [0.15, 0.85]`，默认 `(0.5, 0.5)`）及 `overscrollStageEnabled`。
+- **点选交互流程**：已落地 `CanvasAnchorPickerOverlay.swift` 与 `AppDelegate` 非破坏性窗口切换闭环：
+  1. 设置页点击「在画布上点选位置…」后，将主工作区窗口置前，将设置窗口临时透明隐退（兼容 macOS 全屏 Space，监听窗口关闭、主窗口失焦与 `Esc` 确保自动恢复），在主画布顶部展示提示横幅：「点击画布指定标号落点，按 Esc 取消」。
+  2. 画布进入一次性点选态，绘制 `[15%, 85%]²` 安全区边界、实时十字准星、比例坐标读数以及左下方淡虚线模拟竖排漫画气泡。
+  3. 单击落点后写入 `classicCanvasAnchor`（同步开启 `autoCenterLabel`）、对当前选中标号立即执行定位预览并恢复设置窗口；空白启动画布同样支持点选。
 
 ### 3. 统一导航队列抽象与快捷分组切换
 
-- **统一导航队列（`LabelNavigationQueue`）**：重构 `WorkspaceViewModel+Navigation.swift` 中的上下条跨页逻辑，解决现有 `selectNextLabel(crossPage: true)` 遇空页/全软删页停死及上下方向回环不对称的问题：
-  - 抽象纯队列定位器，统一支持按当前 `reviewFilter`（全部 / 仅看差异 / 未完成 / 已完成）或全量有效标号连续遍历，自动跳过空页与软删标号，并明确首尾边界策略（普通上下移动边界停止或回环一致，校对队列终点触发完成提示）。
-  - 使 `⌘ ↓`（`.labelNext`）与 `⌘ ↑`（`.labelPrev`）默认跨页连续切换，同时确保 `⌘ ↩`（确认并下一条）与队列终点态共用同一套筛选队列语义。
-- **编辑态临时标号与数字切组**：确认并补齐编辑模式下的 `⌘ + 左键/右键` 临时添加/删除标号机制，同时确保 `⌘ + 1~9` 数字键快速切换标号分组在经典与后续沉浸模式下均稳定生效。
+- **统一导航队列（`LabelNavigationQueue.swift`）**：已抽离纯队列导航器，统一处理跨页连续遍历（自动跳过空页与全软删页）及四态 `reviewFilter`（全部 / 仅看差异 / 未完成 / 已完成）筛选队列；`⌘ ↓`（`.labelNext`）与 `⌘ ↑`（`.labelPrev`）默认跨页连续切换，`confirmAndJumpToNextUnreviewed` 共用同一套筛选队列语义。
+- **编辑态临时标号与数字切组**：已补齐编辑模式下的 `⌘ + 右键` 直接删除标号（配合已有 `⌘ + 左键` 添加）与 `⌘ + 1~9` 快捷切组（编辑译文时同样生效；分组数 `< 9` 时保留 `⌘9` 适配窗口缩放）。
+- **同步完成的设置体验优化**：顺手完成了 `\star` 默认符号修正为 `☆`、转义规则与快捷输入合并为统一单表（含旧配置 `quickInputItems` 无损迁移）、设置窗口收窄至 `560–640pt`（纵排标号外观预览）及快捷键页原生交替行背景。
 
 ### 阶段零验收标准
 
-- [ ] `CanvasViewportMath` 单元测试覆盖四角坐标 `(0.02, 0.02)`、`(0.98, 0.02)`、`(0.98, 0.98)` 在任意非对称锚点 `(ax, ay)` 下的精确落点、缩放锚定与视口尺寸变化稳定性。
-- [ ] 设置页 Excel 式点选流程在有工程、无工程空白页、全屏窗口及按 `Esc` / 失焦取消等路径下均正常恢复窗口状态。
-- [ ] `LabelNavigationQueue` 单元测试覆盖跨空页、跨全软删页、四态 `reviewFilter` 遍历与首尾边界，`⌘ ↓` / `⌘ ↑` 回归测试全部通过。
+- [x] `CanvasViewportMath` 单元测试（`CanvasCustomAnchorAndNavigationTests`）覆盖四角坐标 `(0.02, 0.02)`、`(0.98, 0.02)`、`(0.98, 0.98)`、`(0.02, 0.98)` 在任意非对称锚点 `(ax, ay)` 下的精确落点、缩放锚定与视口尺寸变化稳定性。
+- [x] 设置页 Excel 式点选流程在有工程、无工程空白页、全屏窗口及按 `Esc` / 失焦取消等路径下均正常恢复窗口状态，持久化与点选状态机单测通过。
+- [x] `LabelNavigationQueue` 单元测试覆盖跨空页、跨全软删页、四态 `reviewFilter` 遍历与首尾边界，`⌘ ↓` / `⌘ ↑` 与 `⌘ + 1~9` 切组回归测试全部通过（Rust `75/75`、macOS `138/138`）。
 
 ---
 
