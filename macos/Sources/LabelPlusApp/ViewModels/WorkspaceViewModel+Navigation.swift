@@ -109,6 +109,10 @@ extension WorkspaceViewModel {
         selectPage(index, selection: .firstActive)
     }
 
+    func selectPage(_ index: Int, selectingLabel labelIndex: Int) {
+        selectPage(index, selection: .exact(labelIndex))
+    }
+
     private func selectPage(_ index: Int, selection: PageLabelSelection) {
         guard index >= 0, index < snapshot.pages.count else { return }
         let changedPage = (selectedPageIndex != index)

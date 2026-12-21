@@ -11,11 +11,15 @@
 - [ ] **性能与体积**：Release 实测大图、长条图、多话工程、密集标号、长时间内存与文件增长；按采样结果决定优化对象。
 - [ ] **备份策略**：评估 `.bak` 格式、跨工程总占用、重复快照和保留周期。现有实现要求文件路径与脏状态，按源目录保留最近 20 份普通备份或校对备份组；先核实实际清理与孤立文件，再评估替代方案。工程当前状态不能替代历史恢复点。
 - [ ] **校对增强（按需）**：跨层分组与删页同步、更新译稿重新挂基、SDK 工程显示名、分组颜色持久化。先收集真实阻塞案例再排期。
-- [ ] **未完成筛选下撤销确认不回选（Bug）**：校对筛选处于「未完成」时，确认条目并跳转后立刻按 `⌘Z` 撤销，该条目虽能回到未完成列表，但选区与画布定位不会自动切回该条目；需在撤销确认后按目标 `runtimeId` 恢复选中与定位。
 
 ---
 
 ## 已完成归档
+
+### 引擎审查二轮精修与校对交互修复
+
+- [x] **未完成筛选下撤销确认自动回选**：在 `WorkspaceViewModel+Editing.swift` 的 `undo()` 中识别单条校对确认状态 `true -> false` 变更并按目标 `runtimeId` 恢复同页/跨页选区与画布居中定位（保留批量确认撤销的原有选区锚定），补齐 `RecentInteractionRegressionTests` 回归用例。
+- [x] **引擎审查二轮修复（`fix/engine-review-round2` / `ea6711e`）**：修复 `multi_merge.rs` 子目录同名未消费页面被静默丢弃与 `is_deleted` 计数口径；将 `backup.rs` 后缀匹配改为 UTF-8 安全零分配实现并忽略同名 `.bak` 目录；完善 `search_replace.rs` ICU 模板 `${...}` 校验、单条失效匹配返回 `None` 与全部替换实际改动计数；macOS 端 `resolvePreferredImagesDirectory` 复用 `safeImageURL`，`LigatureEngine.matchReplacement` 恢复 17 字符窗口与 `\` 快路径。
 
 ### 核心业务服务下沉 Rust 引擎（`refactor/engine-core-services-batch1` / `bb729f8`）
 

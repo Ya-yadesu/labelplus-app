@@ -186,9 +186,19 @@ extension WorkspaceViewModel {
 
     func undo() {
         guard snapshot.canUndo else { return }
+        let beforeSnapshot = snapshot
         let previousSelectedRuntimeID = currentLabel?.runtimeId
         perform {
             try session.undo()
+        }
+        if isProofreadSession,
+           let target = Self.singleUnconfirmedTarget(before: beforeSnapshot, after: snapshot) {
+            if selectedPageIndex != target.pageIndex {
+                selectPage(target.pageIndex, selectingLabel: target.labelIndex)
+            } else {
+                selectLabel(target.labelIndex, focusEditor: false, centerCanvas: true)
+            }
+            return
         }
         restoreLabelSelection(runtimeID: previousSelectedRuntimeID)
     }
@@ -200,6 +210,34 @@ extension WorkspaceViewModel {
             try session.redo()
         }
         restoreLabelSelection(runtimeID: previousSelectedRuntimeID)
+    }
+
+    /// Finds the unique active label whose `proofreadConfirmed` transitioned `true -> false`
+    /// across an undo step (single-label confirmation undo). Returns `nil` when zero or
+    /// multiple labels changed (e.g. `confirmAll` / `confirmAllPages`), preserving normal anchoring.
+    private static func singleUnconfirmedTarget(
+        before: ProjectSnapshot,
+        after: ProjectSnapshot
+    ) -> (pageIndex: Int, labelIndex: Int, runtimeID: UInt64)? {
+        var beforeConfirmedIDs: Set<UInt64> = []
+        for page in before.pages {
+            for label in page.labels where !label.isDeleted && label.proofreadConfirmed {
+                beforeConfirmedIDs.insert(label.runtimeId)
+            }
+        }
+        guard !beforeConfirmedIDs.isEmpty else { return nil }
+
+        var match: (pageIndex: Int, labelIndex: Int, runtimeID: UInt64)?
+        for (pIdx, page) in after.pages.enumerated() {
+            for (lIdx, label) in page.labels.enumerated()
+            where !label.isDeleted && !label.proofreadConfirmed && beforeConfirmedIDs.contains(label.runtimeId) {
+                if match != nil {
+                    return nil
+                }
+                match = (pIdx, lIdx, label.runtimeId)
+            }
+        }
+        return match
     }
 
     /// Keeps `selectedLabelIndex` anchored to the same label identity (`runtimeId`) when

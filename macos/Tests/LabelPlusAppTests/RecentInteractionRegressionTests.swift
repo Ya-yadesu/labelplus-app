@@ -430,4 +430,85 @@ final class RecentInteractionRegressionTests: XCTestCase {
             accuracy: 0.0001
         )
     }
+
+    // MARK: - 8. Undo Confirmation Restores Target Selection Under Unreviewed Filter
+
+    @MainActor
+    func testUndoConfirmationRestoresTargetSelectionAndCanvasCenterUnderUnreviewedFilter() throws {
+        let (store, _, suiteName) = try makeIsolatedStore()
+        defer { cleanupDefaults(suiteName) }
+
+        let dir = try makeTempDirectory(prefix: "lp-undo-confirm")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let seed = try DocumentSession.withPresetsAndPages(
+            presets: store.engineCreationPresets,
+            pageNames: ["001.jpg", "002.jpg"],
+            defaultFormat: .lpText
+        )
+        _ = try seed.addLabel(pageIndex: 0, x: 0.15, y: 0.25, categoryIndex: 0, translation: "第一页第一句")
+        _ = try seed.addLabel(pageIndex: 0, x: 0.75, y: 0.65, categoryIndex: 0, translation: "第一页第二句")
+        _ = try seed.addLabel(pageIndex: 1, x: 0.40, y: 0.50, categoryIndex: 0, translation: "第二页第一句")
+
+        let vm = WorkspaceViewModel(settingsStore: store)
+        let proofLPURL = dir.appendingPathComponent("chapter_校对.txt")
+        XCTAssertTrue(
+            vm.createProofreadProject(
+                lpText: seed.exportLpText(),
+                proofreadURL: proofLPURL,
+                referenceURL: nil
+            )
+        )
+        vm.reviewFilter = .unreviewed
+        vm.selectPage(0)
+        vm.selectLabel(0, focusEditor: false, centerCanvas: false)
+
+        let p0L0ID = try XCTUnwrap(vm.snapshot.pages[0].labels.first?.runtimeId)
+        let p0L1ID = vm.snapshot.pages[0].labels[1].runtimeId
+        let p1L0ID = vm.snapshot.pages[1].labels[0].runtimeId
+
+        // 1. Same-page confirm & jump under `.unreviewed`: jumps from label 0 -> label 1
+        vm.confirmAndJumpToNextUnreviewed()
+        XCTAssertEqual(vm.selectedPageIndex, 0)
+        XCTAssertEqual(vm.selectedLabelIndex, 1)
+        XCTAssertEqual(vm.currentLabel?.runtimeId, p0L1ID)
+        XCTAssertEqual(vm.proofreadTableRows(for: vm.snapshot.pages[0]).map(\.proofreadRuntimeId), [p0L1ID])
+
+        // Immediately pressing ⌘Z undoes label 0's confirmation AND jumps selection + canvas back to label 0
+        vm.undo()
+        XCTAssertEqual(vm.selectedPageIndex, 0)
+        XCTAssertEqual(vm.selectedLabelIndex, 0)
+        XCTAssertEqual(vm.currentLabel?.runtimeId, p0L0ID)
+        XCTAssertFalse(vm.snapshot.pages[0].labels[0].proofreadConfirmed)
+        XCTAssertEqual(vm.proofreadTableRows(for: vm.snapshot.pages[0]).map(\.proofreadRuntimeId), [p0L0ID, p0L1ID])
+        let samePageCenter = try XCTUnwrap(vm.canvasCenterRequest)
+        XCTAssertEqual(samePageCenter.x, 0.15, accuracy: 0.0001)
+        XCTAssertEqual(samePageCenter.y, 0.25, accuracy: 0.0001)
+
+        // 2. Cross-page confirm & jump: confirm label 0, then confirm label 1 -> jumps to page 1 label 0
+        vm.confirmAndJumpToNextUnreviewed() // confirms p0L0 -> moves to p0L1
+        vm.confirmAndJumpToNextUnreviewed() // confirms p0L1 -> moves to p1L0
+        XCTAssertEqual(vm.selectedPageIndex, 1)
+        XCTAssertEqual(vm.selectedLabelIndex, 0)
+        XCTAssertEqual(vm.currentLabel?.runtimeId, p1L0ID)
+
+        // Pressing ⌘Z switches back to page 0, selects p0L1, and centers canvas on p0L1
+        vm.undo()
+        XCTAssertEqual(vm.selectedPageIndex, 0)
+        XCTAssertEqual(vm.selectedLabelIndex, 1)
+        XCTAssertEqual(vm.currentLabel?.runtimeId, p0L1ID)
+        XCTAssertFalse(vm.snapshot.pages[0].labels[1].proofreadConfirmed)
+        let crossPageCenter = try XCTUnwrap(vm.canvasCenterRequest)
+        XCTAssertEqual(crossPageCenter.x, 0.75, accuracy: 0.0001)
+        XCTAssertEqual(crossPageCenter.y, 0.65, accuracy: 0.0001)
+
+        // 3. Batch confirmAll -> undo with multiple labels does NOT jump away from current selection
+        vm.undo() // undo p0L0 too so both labels on page 0 are unconfirmed
+        vm.selectLabel(1, focusEditor: false, centerCanvas: false)
+        vm.markCurrentPageReviewCompleted()
+        vm.undo()
+        XCTAssertEqual(vm.selectedPageIndex, 0)
+        XCTAssertEqual(vm.selectedLabelIndex, 1)
+        XCTAssertEqual(vm.currentLabel?.runtimeId, p0L1ID)
+    }
 }
