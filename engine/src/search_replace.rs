@@ -1,4 +1,4 @@
-use regex::{Regex, RegexBuilder};
+use regex::{Captures, Regex, RegexBuilder};
 
 use crate::model::{ProjectSnapshot, TranslationUpdate};
 
@@ -28,6 +28,126 @@ pub struct ReplaceAllResult {
     pub regex_error: Option<String>,
 }
 
+/// Extracts a concise single-line error reason from `regex::Error` so compact UI banners
+/// show the actual cause rather than the generic first line `"regex parse error:"`.
+fn format_regex_error(err: regex::Error) -> String {
+    let raw = err.to_string();
+    for line in raw.lines().rev() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("error:") {
+            let reason = rest.trim();
+            if !reason.is_empty() {
+                return reason.to_string();
+            }
+        }
+    }
+    raw.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("invalid regular expression")
+        .to_string()
+}
+
+/// Expands regex replacement templates with compatibility for both ICU (`NSRegularExpression`)
+/// and Rust `regex` conventions:
+/// - `$$` and `\$` -> literal `$`
+/// - `\\` -> literal `\`
+/// - `${1}` / `${name}` -> braced numeric or named capture group
+/// - `$0`, `$1`, ... -> numeric capture group (stops at first non-digit, so `$1foo` works)
+/// - `$name` -> named capture group starting with ASCII letter or `_`
+fn expand_replacement_template(caps: &Captures<'_>, template: &str, out: &mut String) {
+    let bytes = template.as_bytes();
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                if i + 1 < bytes.len() && matches!(bytes[i + 1], b'$' | b'\\') {
+                    out.push(bytes[i + 1] as char);
+                    i += 2;
+                } else {
+                    out.push('\\');
+                    i += 1;
+                }
+            }
+            b'$' => {
+                if i + 1 >= bytes.len() {
+                    out.push('$');
+                    i += 1;
+                    continue;
+                }
+                let next = bytes[i + 1];
+                if next == b'$' {
+                    out.push('$');
+                    i += 2;
+                } else if next == b'{' {
+                    if let Some(rel_close) = template[i + 2..].find('}') {
+                        let inner = &template[i + 2..i + 2 + rel_close];
+                        if !inner.is_empty() {
+                            if inner.bytes().all(|b| b.is_ascii_digit()) {
+                                if let Ok(idx) = inner.parse::<usize>()
+                                    && let Some(m) = caps.get(idx)
+                                {
+                                    out.push_str(m.as_str());
+                                }
+                                i = i + 2 + rel_close + 1;
+                                continue;
+                            }
+                            let mut inner_bytes = inner.bytes();
+                            let is_valid_ident = inner_bytes
+                                .next()
+                                .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+                                && inner_bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_');
+                            if is_valid_ident {
+                                if let Some(m) = caps.name(inner) {
+                                    out.push_str(m.as_str());
+                                }
+                                i = i + 2 + rel_close + 1;
+                                continue;
+                            }
+                        }
+                    }
+                    out.push('$');
+                    i += 1;
+                } else if next.is_ascii_digit() {
+                    let start = i + 1;
+                    let mut end = start + 1;
+                    while end < bytes.len() && bytes[end].is_ascii_digit() {
+                        end += 1;
+                    }
+                    if let Ok(idx) = template[start..end].parse::<usize>()
+                        && let Some(m) = caps.get(idx)
+                    {
+                        out.push_str(m.as_str());
+                    }
+                    i = end;
+                } else if next.is_ascii_alphabetic() || next == b'_' {
+                    let start = i + 1;
+                    let mut end = start + 1;
+                    while end < bytes.len()
+                        && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_')
+                    {
+                        end += 1;
+                    }
+                    let name = &template[start..end];
+                    if let Some(m) = caps.name(name) {
+                        out.push_str(m.as_str());
+                    }
+                    i = end;
+                } else {
+                    out.push('$');
+                    i += 1;
+                }
+            }
+            _ => {
+                let ch = template[i..].chars().next().unwrap();
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+    }
+}
+
 fn build_search_regex(query: &str, ignore_case: bool, use_regex: bool) -> Result<Regex, String> {
     let pattern = if use_regex {
         query.to_string()
@@ -37,7 +157,7 @@ fn build_search_regex(query: &str, ignore_case: bool, use_regex: bool) -> Result
     RegexBuilder::new(&pattern)
         .case_insensitive(ignore_case)
         .build()
-        .map_err(|e| e.to_string())
+        .map_err(format_regex_error)
 }
 
 fn utf16_range_to_byte_range(
@@ -296,7 +416,7 @@ pub fn replace_single_search_match(
             && m.end() == byte_end
         {
             let mut expanded = String::new();
-            caps.expand(&replacement, &mut expanded);
+            expand_replacement_template(&caps, &replacement, &mut expanded);
             let mut out = String::with_capacity(text.len() - (byte_end - byte_start) + expanded.len());
             out.push_str(&text[..byte_start]);
             out.push_str(&expanded);
@@ -305,7 +425,11 @@ pub fn replace_single_search_match(
         }
     }
 
-    let replaced_slice = regex.replace_all(&text[byte_start..byte_end], replacement.as_str());
+    let replaced_slice = regex.replace_all(&text[byte_start..byte_end], |caps: &Captures| {
+        let mut expanded = String::new();
+        expand_replacement_template(caps, &replacement, &mut expanded);
+        expanded
+    });
     let mut out = String::with_capacity(text.len() - (byte_end - byte_start) + replaced_slice.len());
     out.push_str(&text[..byte_start]);
     out.push_str(&replaced_slice);
@@ -359,7 +483,7 @@ pub(crate) fn build_replace_all_updates_in_snapshot(
                 }
                 out.push_str(&text[last_byte..m.start()]);
                 if use_regex {
-                    caps.expand(replacement, &mut out);
+                    expand_replacement_template(&caps, replacement, &mut out);
                 } else {
                     out.push_str(replacement);
                 }
@@ -539,5 +663,48 @@ mod tests {
         assert_eq!(plan.replacement_count, 2);
         assert_eq!(plan.updates.len(), 1);
         assert_eq!(plan.updates[0].translation, "😀hi 😀hi!");
+    }
+
+    #[test]
+    fn icu_compatible_replacement_templates_and_concise_errors() {
+        // `$1foo` must expand group 1 followed by literal `foo` (ICU behavior)
+        let adjacent = replace_single_search_match(
+            "Hello world".into(),
+            0,
+            5,
+            "$1foo".into(),
+            "(Hello)".into(),
+            false,
+            true,
+        )
+        .unwrap();
+        assert_eq!(adjacent, "Hellofoo world");
+
+        // `${1}0`, `\$1`, `$$1`, `\\` and named capture `$word`
+        let braced_and_escaped = replace_single_search_match(
+            "Hello world".into(),
+            0,
+            5,
+            "${1}0 \\$1 $$2 \\\\ $word ${not valid}".into(),
+            "(?P<word>Hello)".into(),
+            false,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            braced_and_escaped,
+            "Hello0 $1 $2 \\ Hello ${not valid} world"
+        );
+
+        // Unsupported look-around & backreference produce single-line concise errors
+        let lookaround = find_all_search_matches(sample_snapshot(), "(?=hello)".into(), true, true);
+        let look_err = lookaround.regex_error.unwrap();
+        assert!(!look_err.contains('\n'));
+        assert!(look_err.to_lowercase().contains("look-around"));
+
+        let backref = find_all_search_matches(sample_snapshot(), r"(.)\1".into(), true, true);
+        let back_err = backref.regex_error.unwrap();
+        assert!(!back_err.contains('\n'));
+        assert!(back_err.to_lowercase().contains("backreference"));
     }
 }

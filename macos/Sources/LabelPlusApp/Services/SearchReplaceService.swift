@@ -47,13 +47,25 @@ enum SearchReplaceService {
         anchorLabelIndex: Int?,
         wrapAround: Bool
     ) -> Int? {
-        LabelPlusEngine.nextSearchMatchIndex(
-            matches: matches,
-            currentIndex: currentIndex.flatMap { $0 >= 0 ? UInt32($0) : nil },
-            anchorPageIndex: anchorPageIndex.flatMap { $0 >= 0 ? UInt32($0) : nil },
-            anchorLabelIndex: anchorLabelIndex.flatMap { $0 >= 0 ? UInt32($0) : nil },
-            wrapAround: wrapAround
-        ).map(Int.init)
+        guard !matches.isEmpty else { return nil }
+        if let currentIndex, currentIndex >= 0, currentIndex < matches.count {
+            if currentIndex + 1 < matches.count {
+                return currentIndex + 1
+            }
+            return wrapAround ? 0 : nil
+        }
+
+        if let p = anchorPageIndex, p >= 0 {
+            let page = UInt32(p)
+            let label = UInt32(max(0, anchorLabelIndex ?? 0))
+            if let firstAfter = matches.firstIndex(where: {
+                $0.pageIndex > page || ($0.pageIndex == page && $0.labelIndex >= label)
+            }) {
+                return firstAfter
+            }
+            return wrapAround ? 0 : nil
+        }
+        return 0
     }
 
     static func previousMatchIndex(
@@ -63,13 +75,37 @@ enum SearchReplaceService {
         anchorLabelIndex: Int?,
         wrapAround: Bool
     ) -> Int? {
-        LabelPlusEngine.previousSearchMatchIndex(
-            matches: matches,
-            currentIndex: currentIndex.flatMap { $0 >= 0 ? UInt32($0) : nil },
-            anchorPageIndex: anchorPageIndex.flatMap { $0 >= 0 ? UInt32($0) : nil },
-            anchorLabelIndex: anchorLabelIndex.flatMap { $0 >= 0 ? UInt32($0) : nil },
-            wrapAround: wrapAround
-        ).map(Int.init)
+        guard !matches.isEmpty else { return nil }
+        if let currentIndex, currentIndex >= 0, currentIndex < matches.count {
+            if currentIndex > 0 {
+                return currentIndex - 1
+            }
+            return wrapAround ? (matches.count - 1) : nil
+        }
+
+        if let p = anchorPageIndex, p >= 0 {
+            let page = UInt32(p)
+            let label = anchorLabelIndex.flatMap { $0 >= 0 ? UInt32($0) : nil } ?? UInt32.max
+            if let lastBefore = matches.lastIndex(where: {
+                $0.pageIndex < page || ($0.pageIndex == page && $0.labelIndex <= label)
+            }) {
+                return lastBefore
+            }
+            return wrapAround ? (matches.count - 1) : nil
+        }
+        return matches.count - 1
+    }
+
+    static func localizedRegexError(_ rawError: String?, language: AppLanguage) -> String? {
+        guard let rawError, !rawError.isEmpty else { return nil }
+        let lower = rawError.lowercased()
+        if lower.contains("look-around") || lower.contains("look-ahead") || lower.contains("look-behind") {
+            return L10n.t("snr.regex_err.lookaround", language: language)
+        }
+        if lower.contains("backreference") {
+            return L10n.t("snr.regex_err.backreference", language: language)
+        }
+        return rawError
     }
 
     static func replaceSingleMatch(
