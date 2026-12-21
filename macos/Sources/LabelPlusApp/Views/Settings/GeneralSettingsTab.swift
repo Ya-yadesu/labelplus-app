@@ -24,7 +24,6 @@ struct GeneralSettingsTab: View {
                     }
                 }
                 .pickerStyle(.menu)
-                .frame(maxWidth: 340)
 
                 Text(settingsStore.t("settings.general.language_hint"))
                     .font(DS.Typography.caption)
@@ -54,7 +53,6 @@ struct GeneralSettingsTab: View {
                     }
                 }
                 .pickerStyle(.menu)
-                .frame(maxWidth: 360)
 
                 Toggle(settingsStore.t("settings.general.auto_open_last"), isOn: $settingsStore.autoOpenLastFile)
                 Toggle(settingsStore.t("settings.general.auto_backup"), isOn: $settingsStore.autoCheckBackup)

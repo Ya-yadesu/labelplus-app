@@ -52,6 +52,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !settingsWindows.contains(window) {
             settingsWindows.add(window)
         }
+        let minSize = NSSize(width: 560, height: 500)
+        let maxSize = NSSize(width: 640, height: 820)
+        window.contentMinSize = minSize
+        window.contentMaxSize = maxSize
+
+        // Override any oversized autosaved Settings frame (e.g. legacy 800pt width)
+        if window.contentLayoutRect.width > maxSize.width + 1 {
+            let targetWidth: CGFloat = 580
+            let currentFrame = window.frame
+            let deltaW = currentFrame.width - targetWidth
+            let newFrame = NSRect(
+                x: currentFrame.origin.x + deltaW * 0.5,
+                y: currentFrame.origin.y,
+                width: targetWidth,
+                height: max(currentFrame.height, minSize.height)
+            )
+            window.setFrame(newFrame, display: true, animate: false)
+        }
     }
 
     func isWorkspaceWindow(_ window: NSWindow) -> Bool {

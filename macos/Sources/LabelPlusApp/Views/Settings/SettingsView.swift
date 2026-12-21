@@ -66,7 +66,7 @@ struct SettingsView: View {
                 .padding(.horizontal, DS.Spacing.sm)
                 .padding(.vertical, DS.Spacing.md)
             }
-            .frame(width: 164)
+            .frame(width: 154)
             .background {
                 if ds.reduceTransparency {
                     ds.panelBackground
@@ -114,7 +114,7 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ds.panelBackground)
         }
-        .frame(minWidth: 600, idealWidth: 636, minHeight: 500, idealHeight: 560)
+        .frame(minWidth: 560, idealWidth: 580, maxWidth: 640, minHeight: 500, idealHeight: 560)
         .background(
             SettingsWindowAttachmentAnchor { window in
                 onSettingsWindowAttached?(window)

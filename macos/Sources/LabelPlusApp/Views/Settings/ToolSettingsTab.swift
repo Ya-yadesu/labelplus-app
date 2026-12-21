@@ -16,7 +16,6 @@ struct ToolSettingsTab: View {
                     }
                 }
                 .pickerStyle(.menu)
-                .frame(maxWidth: 360)
 
                 switch settingsStore.selectedTranslationAPI {
                 case .systemLocal:

@@ -73,14 +73,12 @@ struct ModeSettingsTab: View {
                         Text(mode.localizedName(for: settingsStore.appLanguage)).tag(mode)
                     }
                 }
-                .frame(maxWidth: 320)
 
                 Picker(settingsStore.t("settings.mode.label_default"), selection: $settingsStore.labelModeDefaultViewMode) {
                     ForEach(ViewMode.allCases, id: \.self) { mode in
                         Text(mode.localizedName(for: settingsStore.appLanguage)).tag(mode)
                     }
                 }
-                .frame(maxWidth: 320)
             }
 
             Section(settingsStore.t("settings.mode.sec_canvas")) {
@@ -89,7 +87,6 @@ struct ModeSettingsTab: View {
                         Text(strategy.localizedName(for: settingsStore.appLanguage)).tag(strategy)
                     }
                 }
-                .frame(maxWidth: 360)
 
                 Toggle(settingsStore.t("settings.mode.use_wheel_scale"), isOn: $settingsStore.useWheelToScale)
                 Text(settingsStore.t("settings.mode.use_wheel_hint"))

@@ -9,14 +9,14 @@ struct LabelAppearanceSettingsTab: View {
 
     @ObservedObject var settingsStore: AppSettingsStore
     @Environment(\.colorScheme) private var colorScheme
-    @State private var pinPosition = CGPoint(x: 150, y: 92)
+    @State private var pinPosition = CGPoint(x: 140, y: 86)
     @State private var radiusText: String = ""
     @State private var hexAlphaText: String = ""
     @State private var rippleReplayTrigger: Int = 0
     @FocusState private var focusedField: NumericField?
 
-    private let previewWidth: CGFloat = 300
-    private let previewHeight: CGFloat = 184
+    private let previewWidth: CGFloat = 280
+    private let previewHeight: CGFloat = 172
 
     var body: some View {
         Form {
