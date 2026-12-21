@@ -21,7 +21,8 @@ engine/（Rust crate：labelplus-engine）
 
 - `engine/`：跨平台 Rust 编辑引擎（`labelplus-engine`），以 `cdylib` / `rlib` 构建，内置 `uniffi-bindgen` 自动生成跨语言绑定。
 - `macos/`：macOS 原生客户端与本地 Swift Package（`Packages/LabelPlusEngine/`），通过动态框架接入 Rust 引擎。
-- `scripts/`：开发与打包构建脚本（如 `build-macos-engine.sh`）。
+- `scripts/`：开发、版本同步与打包构建脚本（`sync-version.sh`、`build-macos-engine.sh`、`build-macos-app.sh`）。
+- `VERSION`：项目唯一版本真源（详见 [`docs/VERSIONING.md`](docs/VERSIONING.md)）。
 
 ## 快速开始（macOS）
 

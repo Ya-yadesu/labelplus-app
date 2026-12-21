@@ -21,7 +21,16 @@ private final class EventRecorder: SessionEventListener, @unchecked Sendable {
 
 final class EngineIntegrationTests: XCTestCase {
     func testDynamicEngineEndToEndRoundtripAndUndoRedo() throws {
-        XCTAssertEqual(engineVersion(), "0.1.0")
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // LabelPlusAppTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // macos
+            .deletingLastPathComponent() // repo root
+        let expectedVersion = try String(
+            contentsOf: repoRoot.appendingPathComponent("VERSION"),
+            encoding: .utf8
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(engineVersion(), expectedVersion)
 
         let sampleLP = """
         1,0
