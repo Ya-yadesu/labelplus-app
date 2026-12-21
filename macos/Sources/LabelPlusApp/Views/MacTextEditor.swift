@@ -377,7 +377,7 @@ struct MacTextEditor: NSViewRepresentable {
     var textInset: NSSize = NSSize(width: 10, height: 10)
     var lineSpacing: CGFloat = 3.0
     var ligatureRules: [LigatureRuleItem] = []
-    var quickInputItems: [QuickInputItem] = []
+    var quickInputPhrases: [String] = []
     var onAdjustFontSize: ((Double) -> Void)?
     var onCommit: ((String) -> Void)?
 
@@ -427,7 +427,7 @@ struct MacTextEditor: NSViewRepresentable {
             .foregroundColor: fg,
             .paragraphStyle: paragraph,
         ]
-        textView.quickInputPhrases = quickInputItems.map(\.text)
+        textView.quickInputPhrases = quickInputPhrases
         textView.onAdjustFontSize = onAdjustFontSize
         textView.searchHighlightRanges = searchHighlightRanges
         textView.activeSearchHighlightRange = activeSearchHighlightRange
@@ -455,7 +455,7 @@ struct MacTextEditor: NSViewRepresentable {
         context.coordinator.parent = self
         guard let textView = nsView.documentView as? LabelPlusNSTextView else { return }
         textView.isEditable = isEditable
-        textView.quickInputPhrases = quickInputItems.map(\.text)
+        textView.quickInputPhrases = quickInputPhrases
         textView.onAdjustFontSize = onAdjustFontSize
         textView.reduceMotion = reduceMotion
 

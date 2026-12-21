@@ -109,7 +109,7 @@ final class PerformanceAndPolishTests: XCTestCase {
         // Burst of edits to non-workspace-chrome settings must coalesce writes and NOT redraw workspace
         for i in 0..<5 {
             store.ligatureRules.append(LigatureRuleItem(trigger: "k\(i)", replacement: "v\(i)"))
-            store.quickInputItems.append(QuickInputItem(text: "q\(i)"))
+            store.ligatureRules.append(LigatureRuleItem(trigger: "", replacement: "q\(i)", showInQuickInput: true))
         }
         XCTAssertEqual(store.settingsDiskWriteCount, 0, "Debounced writes should not hit disk synchronously on each keystroke")
         XCTAssertEqual(vmChangeCount, 0, "Editing ligature/quick-input rules must not invalidate WorkspaceViewModel")

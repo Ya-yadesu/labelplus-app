@@ -5,39 +5,50 @@ struct LigatureRuleItem: Identifiable, Codable, Equatable {
     var id: UUID
     var trigger: String
     var replacement: String
+    /// Whether `replacement` is also exposed in the editor's right-click "Quick Input" menu.
+    /// Leaving `trigger` empty creates a quick-input-only entry without a `\trigger` escape.
+    var showInQuickInput: Bool
 
-    init(id: UUID = UUID(), trigger: String, replacement: String) {
+    init(
+        id: UUID = UUID(),
+        trigger: String,
+        replacement: String,
+        showInQuickInput: Bool = true
+    ) {
         self.id = id
         self.trigger = trigger
         self.replacement = replacement
+        self.showInQuickInput = showInQuickInput
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case trigger
+        case replacement
+        case showInQuickInput
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.trigger = try c.decodeIfPresent(String.self, forKey: .trigger) ?? ""
+        self.replacement = try c.decodeIfPresent(String.self, forKey: .replacement) ?? ""
+        self.showInQuickInput = try c.decodeIfPresent(Bool.self, forKey: .showInQuickInput) ?? true
     }
 
     static let defaultItems: [LigatureRuleItem] = [
-        LigatureRuleItem(trigger: "(", replacement: "「"),
-        LigatureRuleItem(trigger: ")", replacement: "」"),
-        LigatureRuleItem(trigger: "（", replacement: "『"),
-        LigatureRuleItem(trigger: "）", replacement: "』"),
-        LigatureRuleItem(trigger: "star", replacement: "☆"),
-        LigatureRuleItem(trigger: "square", replacement: "♢"),
-        LigatureRuleItem(trigger: "heart", replacement: "♡"),
-        LigatureRuleItem(trigger: "music", replacement: "♪"),
-        LigatureRuleItem(trigger: "cc", replacement: "◎"),
-        LigatureRuleItem(trigger: "*", replacement: "※"),
+        LigatureRuleItem(trigger: "(", replacement: "「", showInQuickInput: true),
+        LigatureRuleItem(trigger: ")", replacement: "」", showInQuickInput: true),
+        LigatureRuleItem(trigger: "（", replacement: "『", showInQuickInput: true),
+        LigatureRuleItem(trigger: "）", replacement: "』", showInQuickInput: true),
+        LigatureRuleItem(trigger: "star", replacement: "☆", showInQuickInput: true),
+        LigatureRuleItem(trigger: "square", replacement: "♢", showInQuickInput: true),
+        LigatureRuleItem(trigger: "heart", replacement: "♡", showInQuickInput: true),
+        LigatureRuleItem(trigger: "music", replacement: "♪", showInQuickInput: true),
+        LigatureRuleItem(trigger: "cc", replacement: "◎", showInQuickInput: true),
+        LigatureRuleItem(trigger: "*", replacement: "※", showInQuickInput: true),
+        LigatureRuleItem(trigger: "", replacement: "♥", showInQuickInput: true),
     ]
-}
-
-struct QuickInputItem: Identifiable, Codable, Equatable {
-    var id: UUID
-    var text: String
-
-    init(id: UUID = UUID(), text: String) {
-        self.id = id
-        self.text = text
-    }
-
-    static let defaultItems: [QuickInputItem] = [
-        "「", "」", "『", "』", "☆", "♢", "♡", "♪", "◎", "※", "♥",
-    ].map { QuickInputItem(text: $0) }
 }
 
 // MARK: - Ligature & Export Template Engines (Engine-Backed Facades)

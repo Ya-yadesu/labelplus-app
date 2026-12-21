@@ -137,9 +137,16 @@ private struct PersistedSettingsPayload: Codable {
     var defaultSaveFormat: DefaultSaveFormat
     var editorFontSize: Double
     var showStatsBar: Bool
+    private enum LegacyQuickInputCodingKeys: String, CodingKey {
+        case quickInputItems
+    }
+
+    private struct LegacyQuickInputPayload: Decodable {
+        let text: String
+    }
+
     var presetGroups: [PresetGroupItem]
     var ligatureRules: [LigatureRuleItem]
-    var quickInputItems: [QuickInputItem]
     var shortcuts: [String: KeyBinding]
     var useExportNameTemplate: Bool
     var exportNameTemplate: String
@@ -181,7 +188,6 @@ private struct PersistedSettingsPayload: Codable {
         showStatsBar: Bool = true,
         presetGroups: [PresetGroupItem] = PresetGroupItem.defaultItems,
         ligatureRules: [LigatureRuleItem] = LigatureRuleItem.defaultItems,
-        quickInputItems: [QuickInputItem] = QuickInputItem.defaultItems,
         shortcuts: [String: KeyBinding] = Self.defaultShortcutsDict(),
         useExportNameTemplate: Bool = false,
         exportNameTemplate: String = ExportTemplateFormatter.defaultTemplate,
@@ -222,7 +228,6 @@ private struct PersistedSettingsPayload: Codable {
         self.showStatsBar = showStatsBar
         self.presetGroups = presetGroups
         self.ligatureRules = ligatureRules
-        self.quickInputItems = quickInputItems
         self.shortcuts = shortcuts
         self.useExportNameTemplate = useExportNameTemplate
         self.exportNameTemplate = exportNameTemplate
@@ -284,8 +289,22 @@ private struct PersistedSettingsPayload: Codable {
         self.editorFontSize = (try c.decodeIfPresent(Double.self, forKey: .editorFontSize) ?? defaults.editorFontSize).clamped(to: 12.0...48.0)
         self.showStatsBar = try c.decodeIfPresent(Bool.self, forKey: .showStatsBar) ?? defaults.showStatsBar
         self.presetGroups = try c.decodeIfPresent([PresetGroupItem].self, forKey: .presetGroups) ?? defaults.presetGroups
-        self.ligatureRules = try c.decodeIfPresent([LigatureRuleItem].self, forKey: .ligatureRules) ?? defaults.ligatureRules
-        self.quickInputItems = try c.decodeIfPresent([QuickInputItem].self, forKey: .quickInputItems) ?? defaults.quickInputItems
+        var decodedRules = try c.decodeIfPresent([LigatureRuleItem].self, forKey: .ligatureRules) ?? defaults.ligatureRules
+        // One-way lossless migration from legacy separate `quickInputItems` table into unified `ligatureRules`
+        let legacyContainer = try decoder.container(keyedBy: LegacyQuickInputCodingKeys.self)
+        if let legacyQuickItems = try legacyContainer.decodeIfPresent([LegacyQuickInputPayload].self, forKey: .quickInputItems) {
+            let legacyQuickSet = Set(legacyQuickItems.map(\.text).filter { !$0.isEmpty })
+            for idx in decodedRules.indices {
+                decodedRules[idx].showInQuickInput = legacyQuickSet.contains(decodedRules[idx].replacement)
+            }
+            var existingReplacements = Set(decodedRules.map(\.replacement))
+            for item in legacyQuickItems where !item.text.isEmpty && existingReplacements.insert(item.text).inserted {
+                decodedRules.append(
+                    LigatureRuleItem(trigger: "", replacement: item.text, showInQuickInput: true)
+                )
+            }
+        }
+        self.ligatureRules = decodedRules
         self.shortcuts = try c.decodeIfPresent([String: KeyBinding].self, forKey: .shortcuts) ?? defaults.shortcuts
         self.useExportNameTemplate = try c.decodeIfPresent(Bool.self, forKey: .useExportNameTemplate) ?? defaults.useExportNameTemplate
         self.exportNameTemplate = ExportTemplateFormatter.sanitizeTemplate(
@@ -379,11 +398,20 @@ final class AppSettingsStore: ObservableObject {
     // Tab: Group
     @Published var presetGroups: [PresetGroupItem] { didSet { persistIfReady() } }
 
-    // Tab: Ligature
+    // Tab: Ligature & Quick Input (unified single table)
     @Published var ligatureRules: [LigatureRuleItem] { didSet { persistIfReady() } }
 
-    // Tab: Quick Input
-    @Published var quickInputItems: [QuickInputItem] { didSet { persistIfReady() } }
+    /// Derived deduplicated phrases shown in the editor's right-click "Quick Input" menu.
+    var quickInputPhrases: [String] {
+        var seen = Set<String>()
+        var phrases: [String] = []
+        for rule in ligatureRules where rule.showInQuickInput {
+            let text = rule.replacement
+            guard !text.isEmpty, seen.insert(text).inserted else { continue }
+            phrases.append(text)
+        }
+        return phrases
+    }
 
     // Tab: Shortcuts
     @Published var shortcuts: [ShortcutActionID: KeyBinding] { didSet { persistIfReady() } }
@@ -511,7 +539,6 @@ final class AppSettingsStore: ObservableObject {
         self.showStatsBar = payload.showStatsBar
         self.presetGroups = payload.presetGroups
         self.ligatureRules = payload.ligatureRules
-        self.quickInputItems = payload.quickInputItems
 
         var normalizedShortcuts: [ShortcutActionID: KeyBinding] = [:]
         for action in ShortcutActionID.allCases {
@@ -796,7 +823,6 @@ final class AppSettingsStore: ObservableObject {
             showStatsBar: showStatsBar,
             presetGroups: presetGroups,
             ligatureRules: ligatureRules,
-            quickInputItems: quickInputItems,
             shortcuts: rawShortcuts,
             useExportNameTemplate: useExportNameTemplate,
             exportNameTemplate: exportNameTemplate,

@@ -6,7 +6,6 @@ enum SettingsSectionID: String, CaseIterable, Identifiable {
     case group
     case labelAppearance
     case ligature
-    case quickInput
     case shortcut
     case export
     case mode
@@ -20,7 +19,6 @@ enum SettingsSectionID: String, CaseIterable, Identifiable {
         case .group: return "paintpalette"
         case .labelAppearance: return "mappin.and.ellipse"
         case .ligature: return "character.textbox"
-        case .quickInput: return "text.append"
         case .shortcut: return "keyboard"
         case .export: return "square.and.arrow.up"
         case .mode: return "slider.horizontal.below.rectangle"
@@ -35,7 +33,6 @@ enum SettingsSectionID: String, CaseIterable, Identifiable {
         case .group: return store.t("tab.group")
         case .labelAppearance: return store.t("tab.label")
         case .ligature: return store.t("tab.ligature")
-        case .quickInput: return store.t("tab.quick_input")
         case .shortcut: return store.t("tab.shortcut")
         case .export: return store.t("tab.export")
         case .mode: return store.t("tab.mode")
@@ -69,7 +66,7 @@ struct SettingsView: View {
                 .padding(.horizontal, DS.Spacing.sm)
                 .padding(.vertical, DS.Spacing.md)
             }
-            .frame(width: 186)
+            .frame(width: 164)
             .background {
                 if ds.reduceTransparency {
                     ds.panelBackground
@@ -98,8 +95,6 @@ struct SettingsView: View {
                     LabelAppearanceSettingsTab(settingsStore: settingsStore)
                 case .ligature:
                     LigatureSettingsTab(settingsStore: settingsStore)
-                case .quickInput:
-                    QuickInputSettingsTab(settingsStore: settingsStore)
                 case .shortcut:
                     ShortcutSettingsTab(settingsStore: settingsStore)
                 case .export:
@@ -119,7 +114,7 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ds.panelBackground)
         }
-        .frame(minWidth: 760, idealWidth: 800, minHeight: 520, idealHeight: 560)
+        .frame(minWidth: 600, idealWidth: 636, minHeight: 500, idealHeight: 560)
         .background(
             SettingsWindowAttachmentAnchor { window in
                 onSettingsWindowAttached?(window)

@@ -9,84 +9,85 @@ struct LabelAppearanceSettingsTab: View {
 
     @ObservedObject var settingsStore: AppSettingsStore
     @Environment(\.colorScheme) private var colorScheme
-    @State private var pinPosition = CGPoint(x: 130, y: 130)
+    @State private var pinPosition = CGPoint(x: 150, y: 92)
     @State private var radiusText: String = ""
     @State private var hexAlphaText: String = ""
     @State private var rippleReplayTrigger: Int = 0
     @FocusState private var focusedField: NumericField?
 
-    private let previewSize: CGFloat = 260
+    private let previewWidth: CGFloat = 300
+    private let previewHeight: CGFloat = 184
 
     var body: some View {
-        HStack(spacing: 24) {
-            // Left interactive preview canvas
-            VStack(spacing: 8) {
-                ZStack {
-                    SampleMangaBackdropView(
-                        line1: settingsStore.t("settings.label.sample_line1"),
-                        line2: settingsStore.t("settings.label.sample_line2")
-                    )
-                        .frame(width: previewSize, height: previewSize)
+        Form {
+            Section {
+                VStack(spacing: 8) {
+                    ZStack {
+                        SampleMangaBackdropView(
+                            line1: settingsStore.t("settings.label.sample_line1"),
+                            line2: settingsStore.t("settings.label.sample_line2")
+                        )
+                        .frame(width: previewWidth, height: previewHeight)
 
-                    let dimOpacity = AppSettingsStore.effectiveCanvasDimOpacity(
-                        isDarkMode: colorScheme == .dark,
-                        isEnabled: settingsStore.darkModeCanvasDimEnabled,
-                        intensity: settingsStore.darkModeCanvasDimOpacity
-                    )
-                    if dimOpacity > 0 {
-                        Rectangle()
-                            .fill(Color.black.opacity(dimOpacity))
-                            .frame(width: previewSize, height: previewSize)
-                            .allowsHitTesting(false)
-                    }
-
-                    LabelPinView(
-                        number: 8,
-                        color: .red,
-                        isSelected: true,
-                        displayRadius: CGFloat(settingsStore.labelRadius),
-                        colorOpacity: settingsStore.labelColorOpacity,
-                        textOpaque: settingsStore.labelTextOpaque,
-                        selectedHighlightStyle: settingsStore.labelSelectedHighlightStyle,
-                        rippleReplayTrigger: rippleReplayTrigger
-                    )
-                    .position(pinPosition)
-                    .onTapGesture {
-                        if settingsStore.labelSelectedHighlightStyle == .ripple {
-                            rippleReplayTrigger += 1
+                        let dimOpacity = AppSettingsStore.effectiveCanvasDimOpacity(
+                            isDarkMode: colorScheme == .dark,
+                            isEnabled: settingsStore.darkModeCanvasDimEnabled,
+                            intensity: settingsStore.darkModeCanvasDimOpacity
+                        )
+                        if dimOpacity > 0 {
+                            Rectangle()
+                                .fill(Color.black.opacity(dimOpacity))
+                                .frame(width: previewWidth, height: previewHeight)
+                                .allowsHitTesting(false)
                         }
-                    }
-                    .gesture(
-                        DragGesture(minimumDistance: 1)
-                            .onChanged { value in
-                                let r = CGFloat(settingsStore.labelRadius) + 4
-                                pinPosition = CGPoint(
-                                    x: min(max(value.location.x, r), previewSize - r),
-                                    y: min(max(value.location.y, r), previewSize - r)
-                                )
-                            }
-                    )
-                }
-                .frame(width: previewSize, height: previewSize)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(Color.secondary.opacity(0.4), lineWidth: 1.5)
-                )
 
-                Text(settingsStore.t("settings.label.preview_hint"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(width: previewSize)
+                        LabelPinView(
+                            number: 8,
+                            color: .red,
+                            isSelected: true,
+                            displayRadius: CGFloat(settingsStore.labelRadius),
+                            colorOpacity: settingsStore.labelColorOpacity,
+                            textOpaque: settingsStore.labelTextOpaque,
+                            selectedHighlightStyle: settingsStore.labelSelectedHighlightStyle,
+                            rippleReplayTrigger: rippleReplayTrigger
+                        )
+                        .position(pinPosition)
+                        .onTapGesture {
+                            if settingsStore.labelSelectedHighlightStyle == .ripple {
+                                rippleReplayTrigger += 1
+                            }
+                        }
+                        .gesture(
+                            DragGesture(minimumDistance: 1)
+                                .onChanged { value in
+                                    let r = CGFloat(settingsStore.labelRadius) + 4
+                                    pinPosition = CGPoint(
+                                        x: min(max(value.location.x, r), previewWidth - r),
+                                        y: min(max(value.location.y, r), previewHeight - r)
+                                    )
+                                }
+                        )
+                    }
+                    .frame(width: previewWidth, height: previewHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(Color.secondary.opacity(0.4), lineWidth: 1.25)
+                    )
+
+                    Text(settingsStore.t("settings.label.preview_hint"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
             }
 
-            // Right controls
-            VStack(alignment: .leading, spacing: 18) {
+            Section {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text(settingsStore.t("settings.label.radius"))
-                            .font(.subheadline.weight(.medium))
                         Spacer()
                         TextField("", text: $radiusText)
                             .textFieldStyle(.roundedBorder)
@@ -103,7 +104,6 @@ struct LabelAppearanceSettingsTab: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text(settingsStore.t("settings.label.alpha"))
-                            .font(.subheadline.weight(.medium))
                         Spacer()
                         TextField("", text: $hexAlphaText)
                             .textFieldStyle(.roundedBorder)
@@ -117,13 +117,10 @@ struct LabelAppearanceSettingsTab: View {
                     Slider(value: $settingsStore.labelColorOpacity, in: 0.05...1.0)
                 }
 
-                Divider()
-
                 Toggle(settingsStore.t("settings.label.text_opaque"), isOn: $settingsStore.labelTextOpaque)
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text(settingsStore.t("settings.label.selected_highlight"))
-                        .font(.subheadline.weight(.medium))
                     Picker("", selection: $settingsStore.labelSelectedHighlightStyle) {
                         ForEach(LabelSelectedHighlightStyle.allCases) { style in
                             Text(style.localizedName(for: settingsStore.appLanguage))
@@ -138,8 +135,6 @@ struct LabelAppearanceSettingsTab: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Spacer()
-
                 HStack {
                     Spacer()
                     Button(settingsStore.t("settings.label.reset_appearance")) {
@@ -151,11 +146,11 @@ struct LabelAppearanceSettingsTab: View {
                         rippleReplayTrigger += 1
                         syncTextFields()
                     }
+                    .controlSize(.small)
                 }
             }
-            .frame(maxWidth: .infinity)
         }
-        .padding(24)
+        .formStyle(.grouped)
         .onAppear {
             syncTextFields()
         }
@@ -175,8 +170,8 @@ struct LabelAppearanceSettingsTab: View {
             radiusText = String(format: "%.1f", newVal)
             let r = CGFloat(newVal) + 4
             pinPosition = CGPoint(
-                x: min(max(pinPosition.x, r), previewSize - r),
-                y: min(max(pinPosition.y, r), previewSize - r)
+                x: min(max(pinPosition.x, r), previewWidth - r),
+                y: min(max(pinPosition.y, r), previewHeight - r)
             )
         }
         .onChange(of: settingsStore.labelColorOpacity) { newVal in
@@ -247,24 +242,31 @@ private struct SampleMangaBackdropView: View {
             divider.addLine(to: CGPoint(x: size.width, y: size.height * 0.35))
             context.stroke(divider, with: .color(.black), lineWidth: 3)
 
-            // Speech bubble in center
-            let bubbleRect = CGRect(x: 68, y: 46, width: 124, height: 156)
+            // Speech bubble centered proportionally inside preview frame
+            let bubbleW = size.width * 0.44
+            let bubbleH = size.height * 0.72
+            let bubbleRect = CGRect(
+                x: (size.width - bubbleW) * 0.5,
+                y: (size.height - bubbleH) * 0.5,
+                width: bubbleW,
+                height: bubbleH
+            )
             let bubblePath = Path(ellipseIn: bubbleRect)
             context.fill(bubblePath, with: .color(.white))
-            context.stroke(bubblePath, with: .color(.black), lineWidth: 2.2)
+            context.stroke(bubblePath, with: .color(.black), lineWidth: 2.0)
 
             // Sample dialogue lines inside speech bubble
             context.draw(
                 Text(line1)
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.system(size: 13, weight: .bold))
                     .foregroundColor(.black.opacity(0.8)),
-                at: CGPoint(x: 130, y: 88)
+                at: CGPoint(x: bubbleRect.midX, y: bubbleRect.minY + bubbleRect.height * 0.30)
             )
             context.draw(
                 Text(line2)
-                    .font(.system(size: 12))
+                    .font(.system(size: 11))
                     .foregroundColor(.black.opacity(0.65)),
-                at: CGPoint(x: 130, y: 162)
+                at: CGPoint(x: bubbleRect.midX, y: bubbleRect.minY + bubbleRect.height * 0.72)
             )
         }
     }

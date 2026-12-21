@@ -64,8 +64,7 @@ extension L10n {
         // Settings tabs
         "tab.general": "一般",
         "tab.group": "分組",
-        "tab.ligature": "轉義",
-        "tab.quick_input": "快捷輸入",
+        "tab.ligature": "轉義與快捷輸入",
         "tab.shortcut": "快捷鍵",
         "tab.export": "匯出",
         "tab.mode": "模式",
@@ -214,24 +213,20 @@ extension L10n {
         "settings.group.warn_duplicate": "存在重複的預設分組名稱「%@」。",
         "settings.group.warn_none_selected": "未勾選任何「新建翻譯時建立」的有效分組，新建翻譯將回退使用預設分組（框內 / 框外）。",
 
-        // Settings: Ligature
-        "settings.ligature.desc": "例如：從 * 到 ※，在翻譯編輯框中輸入 \\* 會自動變成 ※（輸入法組字未上屏時不會誤觸發）。",
-        "settings.ligature.col_from": "從（觸發詞，無需含 \\）",
-        "settings.ligature.col_to": "到（取代文字）",
-        "settings.ligature.empty": "沒有轉義規則，點擊下方「新增規則」建立一個",
-        "settings.ligature.trigger_placeholder": "觸發詞",
-        "settings.ligature.replacement_placeholder": "取代後文字",
-        "settings.ligature.add": "新增規則",
+        // Settings: Ligature & Quick Input (unified)
+        "settings.ligature.desc": "在翻譯編輯框中輸入「\\觸發詞」可自動取代為目標字元（輸入法組字未上屏時不觸發）；勾選「快捷輸入」後會同步出現在編輯框右鍵選單。觸發詞留空可作為純快捷輸入項。",
+        "settings.ligature.col_from": "觸發詞（選填）",
+        "settings.ligature.col_to": "取代字元 / 短語",
+        "settings.ligature.col_quick_input": "快捷輸入",
+        "settings.ligature.quick_input_toggle_help": "是否在翻譯編輯框右鍵「快捷輸入」選單中顯示此項",
+        "settings.ligature.empty": "沒有轉義或快捷輸入條目，點擊下方「新增條目」建立一個",
+        "settings.ligature.trigger_placeholder": "選填",
+        "settings.ligature.replacement_placeholder": "字元或短語",
+        "settings.ligature.add": "新增條目",
         "settings.ligature.warn_dup_banner": "偵測到重複觸發詞（%@）：相同觸發詞存在多條規則時，較前規則會被最後一條覆蓋。",
         "settings.ligature.warn_shadow_banner": "偵測到短前綴遮蔽（%@）：即時轉義在短觸發詞輸入完成時即刻取代，較長規則將無法透過順序輸入觸發。",
         "settings.ligature.warn_dup_row": "觸發詞「\\%@」存在重複，僅最後一條規則生效",
         "settings.ligature.warn_shadow_row": "被「\\%@」前綴遮蔽，順序輸入「\\%@」時將提前觸發前者",
-
-        // Settings: Quick Input
-        "settings.quick_input.desc": "編輯翻譯時，右鍵點擊底部翻譯編輯框 →「快捷輸入」即可插入下列常用符號或短語。",
-        "settings.quick_input.empty": "沒有快捷輸入短語，點擊下方「新增短語」建立一個",
-        "settings.quick_input.placeholder": "常用符號或短語",
-        "settings.quick_input.add": "新增短語",
 
         // Settings: Shortcuts
         "settings.shortcut.desc": "點擊右側快捷鍵按鈕後直接按下新組合鍵即可修改；錄製時按 Esc 取消，點擊重設圖示恢復單項預設。",
