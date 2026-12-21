@@ -85,7 +85,7 @@ enum SearchReplaceService {
 
         if let p = anchorPageIndex, p >= 0 {
             let page = UInt32(p)
-            let label = anchorLabelIndex.map { $0 >= 0 ? UInt32($0) : 0 } ?? UInt32.max
+            let label = anchorLabelIndex.flatMap { $0 >= 0 ? UInt32($0) : nil } ?? UInt32.max
             if let lastBefore = matches.lastIndex(where: {
                 $0.pageIndex < page || ($0.pageIndex == page && $0.labelIndex <= label)
             }) {

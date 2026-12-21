@@ -90,11 +90,21 @@ fn expand_replacement_template(caps: &Captures<'_>, template: &str, out: &mut St
                                 {
                                     out.push_str(m.as_str());
                                 }
-                            } else if let Some(m) = caps.name(inner) {
-                                out.push_str(m.as_str());
+                                i = i + 2 + rel_close + 1;
+                                continue;
                             }
-                            i = i + 2 + rel_close + 1;
-                            continue;
+                            let mut inner_bytes = inner.bytes();
+                            let is_valid_ident = inner_bytes
+                                .next()
+                                .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+                                && inner_bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_');
+                            if is_valid_ident {
+                                if let Some(m) = caps.name(inner) {
+                                    out.push_str(m.as_str());
+                                }
+                                i = i + 2 + rel_close + 1;
+                                continue;
+                            }
                         }
                     }
                     out.push('$');
@@ -675,13 +685,16 @@ mod tests {
             "Hello world".into(),
             0,
             5,
-            "${1}0 \\$1 $$2 \\\\ $word".into(),
+            "${1}0 \\$1 $$2 \\\\ $word ${not valid}".into(),
             "(?P<word>Hello)".into(),
             false,
             true,
         )
         .unwrap();
-        assert_eq!(braced_and_escaped, "Hello0 $1 $2 \\ Hello world");
+        assert_eq!(
+            braced_and_escaped,
+            "Hello0 $1 $2 \\ Hello ${not valid} world"
+        );
 
         // Unsupported look-around & backreference produce single-line concise errors
         let lookaround = find_all_search_matches(sample_snapshot(), "(?=hello)".into(), true, true);
