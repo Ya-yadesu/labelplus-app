@@ -500,16 +500,15 @@ final class PriorityFeaturesTests: XCTestCase {
         vm2.selectPage(0)
         XCTAssertEqual(vm2.selectedLabelIndex, 1)
 
-        // Cross-page next from page 0 (last active label) into page 1 (all soft-deleted) must leave selectedLabelIndex == nil
+        // Cross-page next from page 0 (only active label) skips all-deleted page 1 and stays on active slot 1
         vm2.selectNextLabel(crossPage: true)
-        XCTAssertEqual(vm2.selectedPageIndex, 1)
-        XCTAssertNil(vm2.selectedLabelIndex)
+        XCTAssertEqual(vm2.selectedPageIndex, 0)
+        XCTAssertEqual(vm2.selectedLabelIndex, 1)
 
-        // Cross-page previous wrapping from page 0 to page 1 (all soft-deleted) must also leave selectedLabelIndex == nil
-        vm2.selectPage(0)
+        // Cross-page previous wrapping from page 0 also skips all-deleted page 1 and never selects soft-deleted slot 0
         vm2.selectPreviousLabel(crossPage: true)
-        XCTAssertEqual(vm2.selectedPageIndex, 1)
-        XCTAssertNil(vm2.selectedLabelIndex)
+        XCTAssertEqual(vm2.selectedPageIndex, 0)
+        XCTAssertEqual(vm2.selectedLabelIndex, 1)
     }
 
     @MainActor

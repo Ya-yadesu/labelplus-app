@@ -306,9 +306,7 @@ final class CanvasInteractionTests: XCTestCase {
         vm.selectPreviousLabel()
         XCTAssertEqual(vm.currentLabel?.translation, "B")
 
-        vm.selectNextLabel(crossPage: true)
-        XCTAssertEqual(vm.selectedPageIndex, 1)
-        XCTAssertNil(vm.selectedLabelIndex)
+        // Cross-page navigation skips empty page `02.jpg` and jumps straight to `03.jpg` label C
         vm.selectNextLabel(crossPage: true)
         XCTAssertEqual(vm.selectedPageIndex, 2)
         XCTAssertEqual(vm.currentLabel?.translation, "C")
