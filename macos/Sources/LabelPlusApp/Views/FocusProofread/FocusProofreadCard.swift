@@ -331,7 +331,12 @@ struct FocusProofreadCard: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
-                    .help(settingsStore.t("panel.review.ref.revert_help"))
+                    .help(
+                        settingsStore.f(
+                            "panel.review.ref.revert_help_fmt",
+                            settingsStore.binding(for: .proofreadRevertRef).displayString
+                        )
+                    )
                 }
             }
             .frame(height: FocusProofreadLayout.referenceHeaderHeight - 4)
@@ -411,7 +416,10 @@ struct FocusProofreadCard: View {
             DSIconButton(
                 systemImage: isConfirmed ? "checkmark.circle.fill" : "checkmark.circle",
                 accessibilityLabel: settingsStore.t("menu.review.toggle_done"),
-                helpText: settingsStore.t("panel.editor.toggle_done_help"),
+                helpText: settingsStore.f(
+                    "panel.editor.toggle_done_help_fmt",
+                    settingsStore.binding(for: .proofreadToggleDone).displayString
+                ),
                 isActive: isConfirmed,
                 activeTint: DS.Colors.confirmed,
                 size: 24,

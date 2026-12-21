@@ -121,8 +121,28 @@ final class LocalizationAndContractTests: XCTestCase {
             XCTAssertFalse(en.hasPrefix("enum."))
         }
         for action in ShortcutActionID.allCases {
-            let en = action.localizedTitle(for: .english)
-            XCTAssertFalse(en.hasPrefix("shortcut."))
+            for lang in [AppLanguage.zhHans, .zhHant, .english] {
+                let title = action.localizedTitle(for: lang)
+                let detail = action.localizedDetail(for: lang)
+                XCTAssertFalse(title.hasPrefix("shortcut."), "Missing title for \(action.rawValue) in \(lang)")
+                XCTAssertFalse(detail.hasPrefix("shortcut."), "Missing detail for \(action.rawValue) in \(lang)")
+                XCTAssertFalse(detail.isEmpty)
+            }
+        }
+        for category in ShortcutCategory.allCases {
+            for lang in [AppLanguage.zhHans, .zhHant, .english] {
+                XCTAssertFalse(category.localizedTitle(for: lang).hasPrefix("shortcut."))
+                XCTAssertFalse(category.localizedChipTitle(for: lang).hasPrefix("shortcut."))
+            }
+        }
+        for builtIn in ShortcutGuideCatalog.builtInItems {
+            for lang in [AppLanguage.zhHans, .zhHant, .english] {
+                XCTAssertFalse(builtIn.localizedTitle(for: lang).hasPrefix("shortcut."))
+                XCTAssertFalse(builtIn.localizedTitle(for: lang).hasPrefix("settings."))
+                XCTAssertFalse(builtIn.localizedDetail(for: lang).hasPrefix("shortcut."))
+                XCTAssertFalse(builtIn.localizedKeys(for: lang).hasPrefix("shortcut."))
+                XCTAssertFalse(builtIn.localizedKeys(for: lang).hasPrefix("settings."))
+            }
         }
         for kind in FormatIssueKind.allCases {
             let en = kind.localizedName(for: .english)
@@ -208,10 +228,14 @@ final class LocalizationAndContractTests: XCTestCase {
             persistDebounceInterval: 0
         )
 
-        // Customize mode toggle and canvas page switch shortcuts
+        // Customize mode toggle, canvas page switch, proofread, and view shortcuts
         XCTAssertTrue(store.updateShortcut(.modeToggle, to: KeyBinding(key: .character("m"), command: true, shift: true)).isEmpty)
         XCTAssertTrue(store.updateShortcut(.picPrevCanvas, to: KeyBinding(key: .character("a"))).isEmpty)
         XCTAssertTrue(store.updateShortcut(.picNextCanvas, to: KeyBinding(key: .character("d"))).isEmpty)
+        XCTAssertTrue(store.updateShortcut(.proofreadToggleDone, to: KeyBinding(key: .character("d"), command: true, option: true)).isEmpty)
+        XCTAssertTrue(store.updateShortcut(.proofreadTogglePresentation, to: KeyBinding(key: .character("p"), command: true, option: true)).isEmpty)
+        XCTAssertTrue(store.updateShortcut(.toggleLeftSidebar, to: KeyBinding(key: .character("b"), command: true, control: true)).isEmpty)
+        XCTAssertEqual(store.customizedShortcutCount, 6)
 
         let normalSections = ShortcutHelpCatalog.sections(settingsStore: store, isProofreadMode: false)
         XCTAssertEqual(normalSections.map(\.id), ["navigation", "canvas", "proofread"])
@@ -220,11 +244,18 @@ final class LocalizationAndContractTests: XCTestCase {
         let navItems = normalSections[0].items
         XCTAssertEqual(navItems.first(where: { $0.id == "mode_toggle" })?.keys, "⇧⌘M")
         XCTAssertTrue(navItems.first(where: { $0.id == "switch_page" })?.keys.hasPrefix("A / D") == true)
+        XCTAssertEqual(navItems.first(where: { $0.id == "cmd_digit_group" })?.keys, "⌘1–9")
 
-        // Proofread mode promotes & highlights the proofread section
+        let canvasItems = normalSections[1].items
+        XCTAssertTrue(canvasItems.first(where: { $0.id == "canvas_panels" })?.keys.contains("⌃⌘B") == true)
+
+        // Proofread mode promotes & highlights the proofread section and reflects custom bindings
         let proofreadSections = ShortcutHelpCatalog.sections(settingsStore: store, isProofreadMode: true)
         XCTAssertEqual(proofreadSections.map(\.id), ["proofread", "navigation", "canvas"])
         XCTAssertTrue(proofreadSections[0].isHighlighted)
+        let proofreadItems = proofreadSections[0].items
+        XCTAssertEqual(proofreadItems.first(where: { $0.id == "proofread_confirm" })?.keys, "⌥⌘D")
+        XCTAssertEqual(proofreadItems.first(where: { $0.id == "proofread_toggle_presentation" })?.keys, "⌥⌘P")
 
         // English localization has zero raw keys
         store.appLanguage = .english
@@ -237,6 +268,97 @@ final class LocalizationAndContractTests: XCTestCase {
                 XCTAssertFalse(item.keys.hasPrefix("shortcut."))
             }
         }
+    }
+
+    @MainActor
+    func testShortcutGuideCatalogFilteringConflictsAndLegacyMigration() throws {
+        let suiteName = "com.labelplus.shortcut_guide.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+
+        let store = AppSettingsStore(
+            userDefaults: defaults,
+            storageKey: "settings",
+            secretStore: InMemorySecretStore(),
+            persistDebounceInterval: 0
+        )
+
+        // 1. Default shortcuts have zero conflicts across all 25 actions
+        XCTAssertTrue(ShortcutConflictDetector.detectConflicts(in: store.shortcuts).isEmpty)
+        XCTAssertEqual(store.customizedShortcutCount, 0)
+
+        // 2. Every customizable action is surfaced in ShortcutGuideCatalog (no orphaned actions)
+        let allSections = ShortcutGuideCatalog.sections(bindings: store.shortcuts, language: .zhHans)
+        XCTAssertEqual(allSections.map(\.category), ShortcutCategory.allCases)
+        let surfacedCustomActions = Set(
+            allSections.flatMap(\.entries).compactMap { entry -> ShortcutActionID? in
+                if case .customizable(let action) = entry { return action }
+                return nil
+            }
+        )
+        XCTAssertEqual(surfacedCustomActions, Set(ShortcutActionID.allCases))
+
+        // 3. Category filtering and search across title/detail/keycap
+        let proofreadOnly = ShortcutGuideCatalog.sections(
+            bindings: store.shortcuts,
+            language: .zhHans,
+            selectedCategory: .proofread
+        )
+        XCTAssertEqual(proofreadOnly.map(\.category), [.proofread])
+        XCTAssertTrue(proofreadOnly[0].entries.contains(.customizable(.proofreadTogglePresentation)))
+        XCTAssertTrue(proofreadOnly[0].entries.contains(.customizable(.focusMirrorCard)))
+
+        let optionSearch = ShortcutGuideCatalog.sections(
+            bindings: store.shortcuts,
+            language: .english,
+            searchQuery: "Option"
+        )
+        XCTAssertTrue(
+            optionSearch.flatMap(\.entries).contains { entry in
+                if case .builtIn(let spec) = entry { return spec.id == "focus_raw_preview" }
+                return false
+            }
+        )
+
+        // 4. Reserved ⇧⌘O and ⌘1–⌘8 conflicts, plus English conflict localization
+        store.appLanguage = .english
+        let multiOpenConflicts = store.updateShortcut(
+            .exportCurrentPageLP,
+            to: KeyBinding(key: .character("o"), command: true, shift: true)
+        )
+        XCTAssertFalse(multiOpenConflicts.isEmpty)
+        XCTAssertTrue(multiOpenConflicts[0].contains("⇧⌘O"))
+        XCTAssertTrue(multiOpenConflicts[0].contains("System menu"))
+
+        let cmdDigitConflicts = store.updateShortcut(
+            .labelMarkToggle,
+            to: KeyBinding(key: .character("3"), command: true)
+        )
+        XCTAssertFalse(cmdDigitConflicts.isEmpty)
+        XCTAssertTrue(cmdDigitConflicts[0].contains("⌘3"))
+
+        // 5. Legacy persisted binding colliding with a newly promoted default (e.g. ⌥⌘F) self-heals on load,
+        //    while non-conflicting custom bindings are preserved.
+        let legacyShortcuts: [String: KeyBinding] = [
+            ShortcutActionID.labelMarkToggle.rawValue: KeyBinding(key: .character("f"), command: true, option: true),
+            ShortcutActionID.picPrevCanvas.rawValue: KeyBinding(key: .character("a")),
+        ]
+        struct LegacyShortcutOnlyPayload: Encodable {
+            let shortcuts: [String: KeyBinding]
+        }
+        let data = try JSONEncoder().encode(LegacyShortcutOnlyPayload(shortcuts: legacyShortcuts))
+        defaults.set(data, forKey: "legacy_settings")
+
+        let migrated = AppSettingsStore(
+            userDefaults: defaults,
+            storageKey: "legacy_settings",
+            secretStore: InMemorySecretStore(),
+            persistDebounceInterval: 0
+        )
+        XCTAssertTrue(ShortcutConflictDetector.detectConflicts(in: migrated.shortcuts).isEmpty)
+        XCTAssertEqual(migrated.binding(for: .labelMarkToggle), ShortcutActionID.labelMarkToggle.defaultBinding)
+        XCTAssertEqual(migrated.binding(for: .proofreadTogglePresentation), ShortcutActionID.proofreadTogglePresentation.defaultBinding)
+        XCTAssertEqual(migrated.binding(for: .picPrevCanvas), KeyBinding(key: .character("a")))
     }
 
     func testCanvasBlankStartHelperCapsRecentEntries() {

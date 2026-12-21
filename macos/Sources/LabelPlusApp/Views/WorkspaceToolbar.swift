@@ -60,8 +60,14 @@ struct WorkspaceToolbarContent: ToolbarContent {
                 )
                 .help(
                     isFocus
-                        ? settingsStore.t("focus.toolbar.switch_classic_help")
-                        : settingsStore.t("focus.toolbar.switch_focus_help")
+                        ? settingsStore.f(
+                            "focus.toolbar.switch_classic_help_fmt",
+                            settingsStore.binding(for: .proofreadTogglePresentation).displayString
+                        )
+                        : settingsStore.f(
+                            "focus.toolbar.switch_focus_help_fmt",
+                            settingsStore.binding(for: .proofreadTogglePresentation).displayString
+                        )
                 )
             }
         }
@@ -85,7 +91,12 @@ struct WorkspaceToolbarContent: ToolbarContent {
             } label: {
                 Image(systemName: "sidebar.right")
             }
-            .help(settingsStore.t("toolbar.inspector_help"))
+            .help(
+                settingsStore.f(
+                    "toolbar.inspector_help_fmt",
+                    settingsStore.binding(for: .toggleRightPanel).displayString
+                )
+            )
         }
     }
 

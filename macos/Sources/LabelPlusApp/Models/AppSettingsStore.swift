@@ -564,13 +564,33 @@ final class AppSettingsStore: ObservableObject {
         self.ligatureRules = payload.ligatureRules
 
         var normalizedShortcuts: [ShortcutActionID: KeyBinding] = [:]
+        var loadedCustomActions: [ShortcutActionID] = []
         for action in ShortcutActionID.allCases {
             if let loaded = payload.shortcuts[action.rawValue],
                (!action.requiresGlobalMenuModifier || loaded.isSafeForGlobalMenu) {
                 normalizedShortcuts[action] = loaded
+                if loaded != action.defaultBinding {
+                    loadedCustomActions.append(action)
+                }
             } else {
                 normalizedShortcuts[action] = action.defaultBinding
             }
+        }
+        // If legacy persisted bindings collide with newly introduced default/reserved bindings
+        // (e.g. a user previously bound ⌃⌘S or ⌥⌘F), revert only conflicting custom entries so
+        // the shortcut table always boots in a conflict-free state while preserving valid swaps.
+        if !ShortcutConflictDetector.detectConflicts(in: normalizedShortcuts).isEmpty {
+            var resolved: [ShortcutActionID: KeyBinding] = Dictionary(
+                uniqueKeysWithValues: ShortcutActionID.allCases.map { ($0, $0.defaultBinding) }
+            )
+            for action in loadedCustomActions {
+                var probe = resolved
+                probe[action] = normalizedShortcuts[action]
+                if ShortcutConflictDetector.detectConflicts(in: probe).isEmpty {
+                    resolved = probe
+                }
+            }
+            normalizedShortcuts = resolved
         }
         self.shortcuts = normalizedShortcuts
 
@@ -729,11 +749,17 @@ final class AppSettingsStore: ObservableObject {
     func updateShortcut(_ action: ShortcutActionID, to newBinding: KeyBinding) -> [String] {
         var candidate = shortcuts
         candidate[action] = newBinding
-        let conflicts = ShortcutConflictDetector.detectConflicts(in: candidate)
+        let conflicts = ShortcutConflictDetector.detectConflicts(in: candidate, language: appLanguage)
         if conflicts.isEmpty {
             shortcuts = candidate
         }
         return conflicts
+    }
+
+    var customizedShortcutCount: Int {
+        ShortcutActionID.allCases.reduce(0) { count, action in
+            count + (binding(for: action) != action.defaultBinding ? 1 : 0)
+        }
     }
 
     func resetShortcut(_ action: ShortcutActionID) {

@@ -207,7 +207,12 @@ struct CanvasCornerHUDLayer: View {
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .help(settingsStore.t("canvas.reset_100_help"))
+            .help(
+                settingsStore.f(
+                    "canvas.reset_100_help_fmt",
+                    settingsStore.binding(for: .canvasZoom100).displayString
+                )
+            )
 
             Button {
                 viewModel.fitCurrentPageToWindow()
@@ -221,7 +226,12 @@ struct CanvasCornerHUDLayer: View {
             }
             .buttonStyle(.plain)
             .opacity(controlOpacity)
-            .help(settingsStore.t("canvas.fit_help"))
+            .help(
+                settingsStore.f(
+                    "canvas.fit_help_fmt",
+                    settingsStore.binding(for: .canvasZoomFit).displayString
+                )
+            )
         }
         .padding(.horizontal, DS.Spacing.sm + 2)
         .padding(.vertical, DS.Spacing.xs)

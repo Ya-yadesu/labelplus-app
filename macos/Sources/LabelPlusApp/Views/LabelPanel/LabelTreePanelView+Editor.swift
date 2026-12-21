@@ -168,6 +168,7 @@ extension LabelTreePanelView {
                                         entry: viewModel.currentSelectedDiffEntry,
                                         editorFontSize: settingsStore.editorFontSize,
                                         language: settingsStore.appLanguage,
+                                        revertShortcut: settingsStore.binding(for: .proofreadRevertRef).displayString,
                                         onRevertToReference: {
                                             viewModel.revertSelectedLabelToReference()
                                         }
@@ -206,14 +207,22 @@ extension LabelTreePanelView {
                                 }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
-                                .help(settingsStore.t("panel.editor.toggle_done_help"))
+                                .help(
+                                    settingsStore.f(
+                                        "panel.editor.toggle_done_help_fmt",
+                                        settingsStore.binding(for: .proofreadToggleDone).displayString
+                                    )
+                                )
 
                                 Spacer()
 
                                 DSIconButton(
                                     systemImage: "chevron.up",
                                     accessibilityLabel: settingsStore.t("menu.review.prev_diff"),
-                                    helpText: settingsStore.t("panel.editor.prev_diff_help"),
+                                    helpText: settingsStore.f(
+                                        "panel.editor.prev_diff_help_fmt",
+                                        settingsStore.binding(for: .proofreadPrevDiff).displayString
+                                    ),
                                     size: 24,
                                     iconSize: 11
                                 ) {
@@ -223,7 +232,10 @@ extension LabelTreePanelView {
                                 DSIconButton(
                                     systemImage: "chevron.down",
                                     accessibilityLabel: settingsStore.t("menu.review.next_diff"),
-                                    helpText: settingsStore.t("panel.editor.next_diff_help"),
+                                    helpText: settingsStore.f(
+                                        "panel.editor.next_diff_help_fmt",
+                                        settingsStore.binding(for: .proofreadNextDiff).displayString
+                                    ),
                                     size: 24,
                                     iconSize: 11
                                 ) {

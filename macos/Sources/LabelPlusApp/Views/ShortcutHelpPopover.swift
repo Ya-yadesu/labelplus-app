@@ -36,6 +36,16 @@ enum ShortcutHelpCatalog {
         let labelGroupPrev = settingsStore.binding(for: .labelGroupPrev).displayString
         let labelGroupNext = settingsStore.binding(for: .labelGroupNext).displayString
         let markToggle = settingsStore.binding(for: .labelMarkToggle).displayString
+        let leftSidebarKey = settingsStore.binding(for: .toggleLeftSidebar).displayString
+        let rightPanelKey = settingsStore.binding(for: .toggleRightPanel).displayString
+        let zoom100Key = settingsStore.binding(for: .canvasZoom100).displayString
+        let zoomFitKey = settingsStore.binding(for: .canvasZoomFit).displayString
+        let proofreadTogglePresentationKey = settingsStore.binding(for: .proofreadTogglePresentation).displayString
+        let proofreadToggleDoneKey = settingsStore.binding(for: .proofreadToggleDone).displayString
+        let proofreadPrevDiffKey = settingsStore.binding(for: .proofreadPrevDiff).displayString
+        let proofreadNextDiffKey = settingsStore.binding(for: .proofreadNextDiff).displayString
+        let proofreadRevertKey = settingsStore.binding(for: .proofreadRevertRef).displayString
+        let focusMirrorKey = settingsStore.binding(for: .focusMirrorCard).displayString
 
         let navigationSection = ShortcutHelpSection(
             id: "navigation",
@@ -61,6 +71,11 @@ enum ShortcutHelpCatalog {
                     id: "next_label_cross",
                     keys: labelNextCross,
                     description: L10n.t("menu.tools.next_label_cross", language: lang)
+                ),
+                ShortcutHelpItem(
+                    id: "cmd_digit_group",
+                    keys: L10n.t("shortcut.help.nav.cmd_digit_group_key", language: lang),
+                    description: L10n.t("shortcut.help.nav.cmd_digit_group", language: lang)
                 ),
                 ShortcutHelpItem(
                     id: "digit_group",
@@ -115,6 +130,16 @@ enum ShortcutHelpCatalog {
                     keys: L10n.t("shortcut.help.canvas.zoom_key", language: lang),
                     description: L10n.t("shortcut.help.canvas.zoom", language: lang)
                 ),
+                ShortcutHelpItem(
+                    id: "canvas_zoom_presets",
+                    keys: "\(zoom100Key) / \(zoomFitKey)",
+                    description: L10n.t("shortcut.help.canvas.zoom_presets", language: lang)
+                ),
+                ShortcutHelpItem(
+                    id: "canvas_panels",
+                    keys: "\(leftSidebarKey) / \(rightPanelKey)",
+                    description: L10n.t("shortcut.help.canvas.panels", language: lang)
+                ),
             ]
         )
 
@@ -124,23 +149,28 @@ enum ShortcutHelpCatalog {
             isHighlighted: isProofreadMode,
             items: [
                 ShortcutHelpItem(
+                    id: "proofread_toggle_presentation",
+                    keys: proofreadTogglePresentationKey,
+                    description: L10n.t("shortcut.help.proofread.toggle_presentation", language: lang)
+                ),
+                ShortcutHelpItem(
                     id: "proofread_confirm",
-                    keys: "⌥⌘↩",
+                    keys: proofreadToggleDoneKey,
                     description: L10n.t("shortcut.help.proofread.confirm", language: lang)
                 ),
                 ShortcutHelpItem(
                     id: "proofread_diff_nav",
-                    keys: "⌥⌘↑ / ⌥⌘↓",
+                    keys: "\(proofreadPrevDiffKey) / \(proofreadNextDiffKey)",
                     description: L10n.t("shortcut.help.proofread.diff_nav", language: lang)
                 ),
                 ShortcutHelpItem(
                     id: "proofread_revert",
-                    keys: "⌃⌥R",
+                    keys: proofreadRevertKey,
                     description: L10n.t("shortcut.help.proofread.revert", language: lang)
                 ),
                 ShortcutHelpItem(
                     id: "proofread_mirror_card",
-                    keys: settingsStore.binding(for: .focusMirrorCard).displayString,
+                    keys: focusMirrorKey,
                     description: L10n.t("shortcut.help.proofread.mirror_card", language: lang)
                 ),
                 ShortcutHelpItem(

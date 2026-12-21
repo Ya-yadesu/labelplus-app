@@ -35,13 +35,19 @@ struct CanvasWorkspaceView: View {
                 HStack {
                     if layoutState.isThumbnailSidebarVisible {
                         CanvasLeftCollapseHandle(
-                            helpText: viewModel.settingsStore.t("sidebar.pages.collapse_help")
+                            helpText: viewModel.settingsStore.f(
+                                "sidebar.pages.collapse_help_fmt",
+                                viewModel.settingsStore.binding(for: .toggleLeftSidebar).displayString
+                            )
                         ) {
                             layoutState.isThumbnailSidebarVisible = false
                         }
                     } else {
                         CanvasLeftGrabberHandle(
-                            helpText: viewModel.settingsStore.t("sidebar.pages.grabber_help")
+                            helpText: viewModel.settingsStore.f(
+                                "sidebar.pages.grabber_help_fmt",
+                                viewModel.settingsStore.binding(for: .toggleLeftSidebar).displayString
+                            )
                         ) {
                             layoutState.isThumbnailSidebarVisible = true
                         }

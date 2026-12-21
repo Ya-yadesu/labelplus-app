@@ -23,26 +23,89 @@ enum ShortcutScope: String, Codable, Hashable {
     }
 }
 
+/// Semantic workflow categories used to organize Settings → Shortcuts as an interactive manual.
+enum ShortcutCategory: String, CaseIterable, Identifiable, Hashable {
+    case navigation
+    case editing
+    case proofread
+    case view
+    case canvas
+    case system
+
+    var id: String { rawValue }
+
+    var systemImage: String {
+        switch self {
+        case .navigation: return "arrow.left.arrow.right"
+        case .editing: return "tag"
+        case .proofread: return "checkmark.shield"
+        case .view: return "sidebar.squares.left"
+        case .canvas: return "hand.draw"
+        case .system: return "doc.text.magnifyingglass"
+        }
+    }
+
+    func localizedTitle(for language: AppLanguage) -> String {
+        L10n.t("shortcut.cat.\(rawValue)", language: language)
+    }
+
+    func localizedChipTitle(for language: AppLanguage) -> String {
+        L10n.t("shortcut.chip.\(rawValue)", language: language)
+    }
+}
+
+enum ShortcutContextBadge: String, Hashable {
+    case canvasFocus = "canvas_focus"
+    case editorOnly = "editor_only"
+    case proofreadMode = "proofread_mode"
+    case focusMode = "focus_mode"
+    case anchorPick = "anchor_pick"
+    case builtIn = "built_in"
+
+    func localizedTitle(for language: AppLanguage) -> String {
+        L10n.t("shortcut.badge.\(rawValue)", language: language)
+    }
+
+    var isProofreadAccent: Bool {
+        self == .proofreadMode || self == .focusMode
+    }
+}
+
 enum ShortcutActionID: String, Codable, CaseIterable, Identifiable {
-    // Global group
-    case modeToggle = "mode_toggle"
-    case exportCurrentPageLP = "export_current_page_lp"
-    case labelMarkToggle = "label_mark_toggle"
+    // Navigation & Pages
     case labelPrev = "label_prev"
     case labelNext = "label_next"
-    case picPrevArrow = "pic_prev_arrow"
-    case picNextArrow = "pic_next_arrow"
     case labelNextCross = "label_next_cross"
     case labelPrevCross = "label_prev_cross"
+    case picPrevArrow = "pic_prev_arrow"
+    case picNextArrow = "pic_next_arrow"
+    case picPrevCanvas = "pic_prev_q"
+    case picNextCanvas = "pic_next_w"
+
+    // Label & Group Editing
+    case modeToggle = "mode_toggle"
+    case labelMarkToggle = "label_mark_toggle"
     case labelIndexPrev = "label_index_prev"
     case labelIndexNext = "label_index_next"
     case labelGroupPrev = "label_group_prev"
     case labelGroupNext = "label_group_next"
+
+    // Proofreading & Focus Mode
+    case proofreadTogglePresentation = "proofread_toggle_presentation"
+    case proofreadToggleDone = "proofread_toggle_done"
+    case proofreadPrevDiff = "proofread_prev_diff"
+    case proofreadNextDiff = "proofread_next_diff"
+    case proofreadRevertRef = "proofread_revert_ref"
     case focusMirrorCard = "focus_mirror_card"
 
-    // ImageView group
-    case picPrevCanvas = "pic_prev_q"
-    case picNextCanvas = "pic_next_w"
+    // View & Workspace Panels
+    case toggleLeftSidebar = "toggle_left_sidebar"
+    case toggleRightPanel = "toggle_right_panel"
+    case canvasZoom100 = "canvas_zoom_100"
+    case canvasZoomFit = "canvas_zoom_fit"
+
+    // Files & Export
+    case exportCurrentPageLP = "export_current_page_lp"
 
     var id: String { rawValue }
 
@@ -52,6 +115,42 @@ enum ShortcutActionID: String, Codable, CaseIterable, Identifiable {
 
     func localizedTitle(for language: AppLanguage) -> String {
         L10n.t("shortcut.action.\(rawValue)", language: language)
+    }
+
+    func localizedDetail(for language: AppLanguage) -> String {
+        L10n.t("shortcut.detail.\(rawValue)", language: language)
+    }
+
+    var category: ShortcutCategory {
+        switch self {
+        case .labelPrev, .labelNext, .labelNextCross, .labelPrevCross,
+             .picPrevArrow, .picNextArrow, .picPrevCanvas, .picNextCanvas:
+            return .navigation
+        case .modeToggle, .labelMarkToggle,
+             .labelIndexPrev, .labelIndexNext, .labelGroupPrev, .labelGroupNext:
+            return .editing
+        case .proofreadTogglePresentation, .proofreadToggleDone,
+             .proofreadPrevDiff, .proofreadNextDiff, .proofreadRevertRef, .focusMirrorCard:
+            return .proofread
+        case .toggleLeftSidebar, .toggleRightPanel, .canvasZoom100, .canvasZoomFit:
+            return .view
+        case .exportCurrentPageLP:
+            return .system
+        }
+    }
+
+    var contextBadge: ShortcutContextBadge? {
+        switch self {
+        case .picPrevCanvas, .picNextCanvas:
+            return .canvasFocus
+        case .proofreadTogglePresentation, .proofreadToggleDone,
+             .proofreadPrevDiff, .proofreadNextDiff, .proofreadRevertRef:
+            return .proofreadMode
+        case .focusMirrorCard:
+            return .focusMode
+        default:
+            return nil
+        }
     }
 
     var scope: ShortcutScope {
@@ -97,13 +196,340 @@ enum ShortcutActionID: String, Codable, CaseIterable, Identifiable {
             return KeyBinding(key: .leftArrow, option: true)
         case .labelGroupNext:
             return KeyBinding(key: .rightArrow, option: true)
+        case .proofreadTogglePresentation:
+            return KeyBinding(key: .character("f"), command: true, option: true)
+        case .proofreadToggleDone:
+            return KeyBinding(key: .returnKey, command: true, option: true)
+        case .proofreadPrevDiff:
+            return KeyBinding(key: .upArrow, command: true, option: true)
+        case .proofreadNextDiff:
+            return KeyBinding(key: .downArrow, command: true, option: true)
+        case .proofreadRevertRef:
+            return KeyBinding(key: .character("r"), option: true, control: true)
         case .focusMirrorCard:
             return KeyBinding(key: .character("l"), command: true, option: true)
+        case .toggleLeftSidebar:
+            return KeyBinding(key: .character("s"), command: true, control: true)
+        case .toggleRightPanel:
+            return KeyBinding(key: .character("s"), command: true, option: true)
+        case .canvasZoom100:
+            return KeyBinding(key: .character("0"), command: true)
+        case .canvasZoomFit:
+            return KeyBinding(key: .character("9"), command: true)
         case .picPrevCanvas:
             return KeyBinding(key: .character("q"))
         case .picNextCanvas:
             return KeyBinding(key: .character("w"))
         }
+    }
+}
+
+/// Built-in keyboard shortcut, gesture, or mouse interaction documented in Settings → Shortcuts.
+struct BuiltInShortcutSpec: Identifiable, Equatable {
+    let id: String
+    let category: ShortcutCategory
+    let titleKey: String
+    let detailKey: String
+    let keysKey: String
+    let badge: ShortcutContextBadge?
+
+    func localizedTitle(for language: AppLanguage) -> String {
+        L10n.t(titleKey, language: language)
+    }
+
+    func localizedDetail(for language: AppLanguage) -> String {
+        L10n.t(detailKey, language: language)
+    }
+
+    func localizedKeys(for language: AppLanguage) -> String {
+        L10n.t(keysKey, language: language)
+    }
+}
+
+enum ShortcutGuideEntry: Identifiable, Equatable {
+    case customizable(ShortcutActionID)
+    case builtIn(BuiltInShortcutSpec)
+
+    var id: String {
+        switch self {
+        case .customizable(let action): return "custom.\(action.rawValue)"
+        case .builtIn(let spec): return "builtin.\(spec.id)"
+        }
+    }
+
+    var category: ShortcutCategory {
+        switch self {
+        case .customizable(let action): return action.category
+        case .builtIn(let spec): return spec.category
+        }
+    }
+
+    var badge: ShortcutContextBadge? {
+        switch self {
+        case .customizable(let action): return action.contextBadge
+        case .builtIn(let spec): return spec.badge
+        }
+    }
+
+    func localizedTitle(for language: AppLanguage) -> String {
+        switch self {
+        case .customizable(let action): return action.localizedTitle(for: language)
+        case .builtIn(let spec): return spec.localizedTitle(for: language)
+        }
+    }
+
+    func localizedDetail(for language: AppLanguage) -> String {
+        switch self {
+        case .customizable(let action): return action.localizedDetail(for: language)
+        case .builtIn(let spec): return spec.localizedDetail(for: language)
+        }
+    }
+
+    func displayKeys(
+        using bindings: [ShortcutActionID: KeyBinding],
+        language: AppLanguage
+    ) -> String {
+        switch self {
+        case .customizable(let action):
+            return (bindings[action] ?? action.defaultBinding).displayString
+        case .builtIn(let spec):
+            return spec.localizedKeys(for: language)
+        }
+    }
+}
+
+struct ShortcutGuideSection: Identifiable, Equatable {
+    let category: ShortcutCategory
+    let entries: [ShortcutGuideEntry]
+
+    var id: ShortcutCategory { category }
+}
+
+/// Complete catalog driving Settings → Shortcuts as both customizer and built-in manual.
+enum ShortcutGuideCatalog {
+    static let builtInItems: [BuiltInShortcutSpec] = [
+        // Editing
+        BuiltInShortcutSpec(
+            id: "cmd_digit_group",
+            category: .editing,
+            titleKey: "shortcut.builtin.cmd_digit_group.title",
+            detailKey: "shortcut.builtin.cmd_digit_group.detail",
+            keysKey: "shortcut.builtin.cmd_digit_group.keys",
+            badge: nil
+        ),
+        BuiltInShortcutSpec(
+            id: "canvas_digit_group",
+            category: .editing,
+            titleKey: "settings.shortcut.digit_switch",
+            detailKey: "shortcut.builtin.canvas_digit_group.detail",
+            keysKey: "settings.shortcut.digit_badge",
+            badge: .canvasFocus
+        ),
+        BuiltInShortcutSpec(
+            id: "editor_font_zoom",
+            category: .editing,
+            titleKey: "shortcut.builtin.editor_font_zoom.title",
+            detailKey: "shortcut.builtin.editor_font_zoom.detail",
+            keysKey: "shortcut.builtin.editor_font_zoom.keys",
+            badge: .editorOnly
+        ),
+        BuiltInShortcutSpec(
+            id: "editor_ligature_quick",
+            category: .editing,
+            titleKey: "shortcut.builtin.editor_ligature_quick.title",
+            detailKey: "shortcut.builtin.editor_ligature_quick.detail",
+            keysKey: "shortcut.builtin.editor_ligature_quick.keys",
+            badge: .editorOnly
+        ),
+
+        // Proofreading & Focus
+        BuiltInShortcutSpec(
+            id: "focus_raw_preview",
+            category: .proofread,
+            titleKey: "shortcut.builtin.focus_raw_preview.title",
+            detailKey: "shortcut.builtin.focus_raw_preview.detail",
+            keysKey: "shortcut.help.proofread.raw_preview_key",
+            badge: .focusMode
+        ),
+        BuiltInShortcutSpec(
+            id: "focus_drag_card",
+            category: .proofread,
+            titleKey: "shortcut.builtin.focus_drag_card.title",
+            detailKey: "shortcut.builtin.focus_drag_card.detail",
+            keysKey: "shortcut.builtin.focus_drag_card.keys",
+            badge: .focusMode
+        ),
+
+        // View & Panels
+        BuiltInShortcutSpec(
+            id: "cancel_anchor_pick",
+            category: .view,
+            titleKey: "shortcut.builtin.cancel_anchor_pick.title",
+            detailKey: "shortcut.builtin.cancel_anchor_pick.detail",
+            keysKey: "shortcut.builtin.cancel_anchor_pick.keys",
+            badge: .anchorPick
+        ),
+
+        // Canvas Mouse & Trackpad
+        BuiltInShortcutSpec(
+            id: "canvas_add_label",
+            category: .canvas,
+            titleKey: "shortcut.builtin.canvas_add_label.title",
+            detailKey: "shortcut.builtin.canvas_add_label.detail",
+            keysKey: "shortcut.builtin.canvas_add_label.keys",
+            badge: nil
+        ),
+        BuiltInShortcutSpec(
+            id: "canvas_delete_context",
+            category: .canvas,
+            titleKey: "shortcut.builtin.canvas_delete_context.title",
+            detailKey: "shortcut.builtin.canvas_delete_context.detail",
+            keysKey: "shortcut.builtin.canvas_delete_context.keys",
+            badge: nil
+        ),
+        BuiltInShortcutSpec(
+            id: "canvas_drag_pin",
+            category: .canvas,
+            titleKey: "shortcut.builtin.canvas_drag_pin.title",
+            detailKey: "shortcut.builtin.canvas_drag_pin.detail",
+            keysKey: "shortcut.builtin.canvas_drag_pin.keys",
+            badge: nil
+        ),
+        BuiltInShortcutSpec(
+            id: "canvas_pan",
+            category: .canvas,
+            titleKey: "shortcut.builtin.canvas_pan.title",
+            detailKey: "shortcut.builtin.canvas_pan.detail",
+            keysKey: "shortcut.builtin.canvas_pan.keys",
+            badge: nil
+        ),
+        BuiltInShortcutSpec(
+            id: "canvas_zoom",
+            category: .canvas,
+            titleKey: "shortcut.builtin.canvas_zoom.title",
+            detailKey: "shortcut.builtin.canvas_zoom.detail",
+            keysKey: "shortcut.builtin.canvas_zoom.keys",
+            badge: nil
+        ),
+        BuiltInShortcutSpec(
+            id: "canvas_hover_preview",
+            category: .canvas,
+            titleKey: "shortcut.builtin.canvas_hover_preview.title",
+            detailKey: "shortcut.builtin.canvas_hover_preview.detail",
+            keysKey: "shortcut.builtin.canvas_hover_preview.keys",
+            badge: nil
+        ),
+
+        // System: Files, Search & Undo
+        BuiltInShortcutSpec(
+            id: "sys_find_replace",
+            category: .system,
+            titleKey: "shortcut.builtin.sys_find_replace.title",
+            detailKey: "shortcut.builtin.sys_find_replace.detail",
+            keysKey: "shortcut.builtin.sys_find_replace.keys",
+            badge: .builtIn
+        ),
+        BuiltInShortcutSpec(
+            id: "sys_find_next_prev",
+            category: .system,
+            titleKey: "shortcut.builtin.sys_find_next_prev.title",
+            detailKey: "shortcut.builtin.sys_find_next_prev.detail",
+            keysKey: "shortcut.builtin.sys_find_next_prev.keys",
+            badge: .builtIn
+        ),
+        BuiltInShortcutSpec(
+            id: "sys_undo_redo",
+            category: .system,
+            titleKey: "shortcut.builtin.sys_undo_redo.title",
+            detailKey: "shortcut.builtin.sys_undo_redo.detail",
+            keysKey: "shortcut.builtin.sys_undo_redo.keys",
+            badge: .builtIn
+        ),
+        BuiltInShortcutSpec(
+            id: "sys_new_open",
+            category: .system,
+            titleKey: "shortcut.builtin.sys_new_open.title",
+            detailKey: "shortcut.builtin.sys_new_open.detail",
+            keysKey: "shortcut.builtin.sys_new_open.keys",
+            badge: .builtIn
+        ),
+        BuiltInShortcutSpec(
+            id: "sys_open_multi",
+            category: .system,
+            titleKey: "shortcut.builtin.sys_open_multi.title",
+            detailKey: "shortcut.builtin.sys_open_multi.detail",
+            keysKey: "shortcut.builtin.sys_open_multi.keys",
+            badge: .builtIn
+        ),
+        BuiltInShortcutSpec(
+            id: "sys_save",
+            category: .system,
+            titleKey: "shortcut.builtin.sys_save.title",
+            detailKey: "shortcut.builtin.sys_save.detail",
+            keysKey: "shortcut.builtin.sys_save.keys",
+            badge: .builtIn
+        ),
+        BuiltInShortcutSpec(
+            id: "sys_export_lp",
+            category: .system,
+            titleKey: "shortcut.builtin.sys_export_lp.title",
+            detailKey: "shortcut.builtin.sys_export_lp.detail",
+            keysKey: "shortcut.builtin.sys_export_lp.keys",
+            badge: .builtIn
+        ),
+        BuiltInShortcutSpec(
+            id: "sys_settings",
+            category: .system,
+            titleKey: "shortcut.builtin.sys_settings.title",
+            detailKey: "shortcut.builtin.sys_settings.detail",
+            keysKey: "shortcut.builtin.sys_settings.keys",
+            badge: .builtIn
+        ),
+    ]
+
+    static func sections(
+        bindings: [ShortcutActionID: KeyBinding],
+        language: AppLanguage,
+        selectedCategory: ShortcutCategory? = nil,
+        searchQuery: String = ""
+    ) -> [ShortcutGuideSection] {
+        let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let categoriesToShow: [ShortcutCategory] = selectedCategory.map { [$0] } ?? ShortcutCategory.allCases
+
+        var result: [ShortcutGuideSection] = []
+        for cat in categoriesToShow {
+            var entries: [ShortcutGuideEntry] = ShortcutActionID.allCases
+                .filter { $0.category == cat }
+                .map { .customizable($0) }
+            entries.append(
+                contentsOf: builtInItems
+                    .filter { $0.category == cat }
+                    .map { .builtIn($0) }
+            )
+
+            if !trimmedQuery.isEmpty {
+                let catTitle = cat.localizedTitle(for: language).lowercased()
+                let catChip = cat.localizedChipTitle(for: language).lowercased()
+                let categoryMatches = catTitle.contains(trimmedQuery) || catChip.contains(trimmedQuery)
+                if !categoryMatches {
+                    entries = entries.filter { entry in
+                        let title = entry.localizedTitle(for: language).lowercased()
+                        let detail = entry.localizedDetail(for: language).lowercased()
+                        let keys = entry.displayKeys(using: bindings, language: language).lowercased()
+                        let badge = entry.badge?.localizedTitle(for: language).lowercased() ?? ""
+                        return title.contains(trimmedQuery)
+                            || detail.contains(trimmedQuery)
+                            || keys.contains(trimmedQuery)
+                            || badge.contains(trimmedQuery)
+                    }
+                }
+            }
+
+            if !entries.isEmpty {
+                result.append(ShortcutGuideSection(category: cat, entries: entries))
+            }
+        }
+        return result
     }
 }
 
@@ -206,6 +632,17 @@ struct KeyBinding: Codable, Equatable, Hashable {
         return ("0"..."9").contains(ch)
     }
 
+    /// `⌘1`–`⌘8` are reserved by `AppDelegate` for instant group switching even while typing.
+    /// (`⌘9` is reserved for Zoom-to-Fit when `< 9` groups exist and is owned by `.canvasZoomFit`.)
+    var isReservedQuickGroupCommandDigit: Bool {
+        guard command && !shift && !option && !control,
+              case .character(let ch) = key,
+              ch.count == 1 else {
+            return false
+        }
+        return ("1"..."8").contains(ch)
+    }
+
     var displayString: String {
         var parts = ""
         if control { parts += "⌃" }
@@ -250,26 +687,26 @@ struct KeyBinding: Codable, Equatable, Hashable {
 
 enum ShortcutConflictDetector {
     private static let reservedSystemShortcuts: [(KeyBinding, String)] = [
-        (KeyBinding(key: .character("n"), command: true), "新建翻译 (⌘N)"),
-        (KeyBinding(key: .character("o"), command: true), "打开翻译 (⌘O)"),
-        (KeyBinding(key: .character("s"), command: true), "保存 (⌘S)"),
-        (KeyBinding(key: .character("s"), command: true, shift: true), "另存为 (⇧⌘S)"),
-        (KeyBinding(key: .character("e"), command: true), "导出为 LP 文件 (⌘E)"),
-        (KeyBinding(key: .character("f"), command: true), "查找与替换 (⌘F)"),
-        (KeyBinding(key: .character("g"), command: true), "查找下一个 (⌘G)"),
-        (KeyBinding(key: .character("g"), command: true, shift: true), "查找上一个 (⇧⌘G)"),
-        (KeyBinding(key: .character("z"), command: true), "撤销 (⌘Z)"),
-        (KeyBinding(key: .character("z"), command: true, shift: true), "重做 (⇧⌘Z)"),
-        (KeyBinding(key: .returnKey, command: true, option: true), "切换校对完成状态 (⌥⌘↩)"),
-        (KeyBinding(key: .upArrow, command: true, option: true), "上一条差异标号 (⌥⌘↑)"),
-        (KeyBinding(key: .downArrow, command: true, option: true), "下一条差异标号 (⌥⌘↓)"),
-        (KeyBinding(key: .character("r"), option: true, control: true), "还原为原翻译稿文本 (⌃⌥R)"),
-        (KeyBinding(key: .character(","), command: true), "设置 (⌘,)"),
-        (KeyBinding(key: .character("q"), command: true), "退出应用 (⌘Q)"),
-        (KeyBinding(key: .character("w"), command: true), "关闭窗口 (⌘W)"),
+        (KeyBinding(key: .character("n"), command: true), "shortcut.reserved.new"),
+        (KeyBinding(key: .character("o"), command: true), "shortcut.reserved.open"),
+        (KeyBinding(key: .character("o"), command: true, shift: true), "shortcut.reserved.open_multi"),
+        (KeyBinding(key: .character("s"), command: true), "shortcut.reserved.save"),
+        (KeyBinding(key: .character("s"), command: true, shift: true), "shortcut.reserved.save_as"),
+        (KeyBinding(key: .character("e"), command: true), "shortcut.reserved.export_lp"),
+        (KeyBinding(key: .character("f"), command: true), "shortcut.reserved.find_replace"),
+        (KeyBinding(key: .character("g"), command: true), "shortcut.reserved.find_next"),
+        (KeyBinding(key: .character("g"), command: true, shift: true), "shortcut.reserved.find_prev"),
+        (KeyBinding(key: .character("z"), command: true), "shortcut.reserved.undo"),
+        (KeyBinding(key: .character("z"), command: true, shift: true), "shortcut.reserved.redo"),
+        (KeyBinding(key: .character(","), command: true), "shortcut.reserved.settings"),
+        (KeyBinding(key: .character("q"), command: true), "shortcut.reserved.quit"),
+        (KeyBinding(key: .character("w"), command: true), "shortcut.reserved.close"),
     ]
 
-    static func detectConflicts(in bindings: [ShortcutActionID: KeyBinding]) -> [String] {
+    static func detectConflicts(
+        in bindings: [ShortcutActionID: KeyBinding],
+        language: AppLanguage = .zhHans
+    ) -> [String] {
         var conflicts: [String] = []
         let allActions = ShortcutActionID.allCases
         let modeBinding = bindings[.modeToggle] ?? ShortcutActionID.modeToggle.defaultBinding
@@ -278,29 +715,61 @@ enum ShortcutConflictDetector {
         for i in allActions.indices {
             let leftAction = allActions[i]
             let leftBinding = bindings[leftAction] ?? leftAction.defaultBinding
+            let leftTitle = leftAction.localizedTitle(for: language)
 
             // Enforce safe modifiers on menu-bound global actions so text input is never hijacked
             if leftAction.requiresGlobalMenuModifier && !leftBinding.isSafeForGlobalMenu {
                 conflicts.append(
-                    "「\(leftAction.title)」属于全局菜单快捷键，必须包含 ⌘ 或 ⌃（或 ⌥ + 方向键/回车/Tab），避免劫持文本输入"
+                    String(
+                        format: L10n.t("shortcut.conflict.unsafe_global_fmt", language: language),
+                        leftTitle
+                    )
                 )
             }
 
             // Check bare digit conflict with built-in digit group switcher (1-9 / 0xx)
             if leftBinding.isBareDigit {
-                conflicts.append("\(leftAction.title) ↔ 数字键切换分组（1-9 / 0xx）")
+                conflicts.append(
+                    String(
+                        format: L10n.t("shortcut.conflict.bare_digit_fmt", language: language),
+                        leftTitle
+                    )
+                )
+            }
+
+            // Check ⌘1-8 conflict with built-in quick category switching
+            if leftBinding.isReservedQuickGroupCommandDigit {
+                conflicts.append(
+                    String(
+                        format: L10n.t("shortcut.conflict.cmd_digit_fmt", language: language),
+                        leftTitle,
+                        leftBinding.displayString
+                    )
+                )
             }
 
             // Check fallback ⇧⌘M reservation when modeToggle uses a non-menu shortcut (e.g. bare Tab)
             if usesModeFallback,
                leftAction != .modeToggle,
                leftBinding == ShortcutActionID.modeToggleFallbackBinding {
-                conflicts.append("\(leftAction.title) ↔ 切换工作模式菜单备用键 (⇧⌘M)")
+                conflicts.append(
+                    String(
+                        format: L10n.t("shortcut.conflict.mode_fallback_fmt", language: language),
+                        leftTitle
+                    )
+                )
             }
 
             // Check reserved system / menu shortcuts
-            for (reserved, reservedTitle) in reservedSystemShortcuts where leftBinding == reserved {
-                conflicts.append("\(leftAction.title) ↔ 系统菜单「\(reservedTitle)」")
+            for (reserved, titleKey) in reservedSystemShortcuts where leftBinding == reserved {
+                let reservedTitle = L10n.t(titleKey, language: language)
+                conflicts.append(
+                    String(
+                        format: L10n.t("shortcut.conflict.system_fmt", language: language),
+                        leftTitle,
+                        reservedTitle
+                    )
+                )
             }
 
             // Check pairwise action conflicts
@@ -309,7 +778,15 @@ enum ShortcutConflictDetector {
                 guard leftAction.scope.overlaps(with: rightAction.scope) else { continue }
                 let rightBinding = bindings[rightAction] ?? rightAction.defaultBinding
                 if leftBinding == rightBinding {
-                    conflicts.append("\(leftAction.title) ↔ \(rightAction.title)（\(leftBinding.displayString)）")
+                    let rightTitle = rightAction.localizedTitle(for: language)
+                    conflicts.append(
+                        String(
+                            format: L10n.t("shortcut.conflict.duplicate_fmt", language: language),
+                            leftTitle,
+                            rightTitle,
+                            leftBinding.displayString
+                        )
+                    )
                 }
             }
         }
@@ -380,4 +857,3 @@ struct CanvasDigitGroupSequencer {
         }
     }
 }
-

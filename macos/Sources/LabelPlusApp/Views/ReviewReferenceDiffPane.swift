@@ -10,6 +10,7 @@ struct ReviewReferenceDiffPane: View {
     let entry: LabelDiffEntry?
     var editorFontSize: Double = DS.ContentTypography.defaultEditorFontSize
     var language: AppLanguage = .system
+    var revertShortcut: String = ShortcutActionID.proofreadRevertRef.defaultBinding.displayString
     let onRevertToReference: () -> Void
 
     @Environment(\.dsAppearance) private var ds
@@ -36,7 +37,12 @@ struct ReviewReferenceDiffPane: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
-                    .help(L10n.t("panel.review.ref.revert_help", language: language))
+                    .help(
+                        String(
+                            format: L10n.t("panel.review.ref.revert_help_fmt", language: language),
+                            revertShortcut
+                        )
+                    )
                 }
             }
 

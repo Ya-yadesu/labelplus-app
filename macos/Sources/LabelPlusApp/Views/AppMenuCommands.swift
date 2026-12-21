@@ -215,7 +215,7 @@ struct AppMenuCommands: Commands {
             ) {
                 layoutState.toggleLeftPanel(isFocusMode: isFocusMode)
             }
-            .keyboardShortcut("s", modifiers: [.control, .command])
+            .configuredShortcut(settingsStore.binding(for: .toggleLeftSidebar))
 
             Button(
                 layoutState.isRightPanelVisible(isFocusMode: isFocusMode)
@@ -224,7 +224,7 @@ struct AppMenuCommands: Commands {
             ) {
                 layoutState.toggleRightPanel(isFocusMode: isFocusMode)
             }
-            .keyboardShortcut("s", modifiers: [.option, .command])
+            .configuredShortcut(settingsStore.binding(for: .toggleRightPanel))
 
             Button(settingsStore.t("menu.view.reset_layout")) {
                 layoutState.resetToDefaultLayout()
@@ -255,13 +255,13 @@ struct AppMenuCommands: Commands {
             Button(settingsStore.t("menu.view.zoom_100")) {
                 viewModel.canvasScale = 1.0
             }
-            .keyboardShortcut("0", modifiers: .command)
+            .configuredShortcut(settingsStore.binding(for: .canvasZoom100))
             .disabled(viewModel.currentPage == nil)
 
             Button(settingsStore.t("menu.view.zoom_fit")) {
                 viewModel.fitCurrentPageToWindow()
             }
-            .keyboardShortcut("9", modifiers: .command)
+            .configuredShortcut(settingsStore.binding(for: .canvasZoomFit))
             .disabled(viewModel.currentPage == nil)
 
             Divider()
@@ -373,6 +373,7 @@ struct AppMenuCommands: Commands {
                 ) {
                     viewModel.toggleProofreadPresentation()
                 }
+                .configuredShortcut(settingsStore.binding(for: .proofreadTogglePresentation))
 
                 Button(settingsStore.t("shortcut.action.focus_mirror_card")) {
                     layoutState.toggleFocusCardSide()
@@ -383,25 +384,25 @@ struct AppMenuCommands: Commands {
                 Button(settingsStore.t("menu.review.toggle_done")) {
                     viewModel.toggleReviewCompletedOnSelectedLabel()
                 }
-                .keyboardShortcut(.return, modifiers: [.command, .option])
+                .configuredShortcut(settingsStore.binding(for: .proofreadToggleDone))
                 .disabled(!caps.canToggleSelectedLabelReviewDone)
 
                 Button(settingsStore.t("menu.review.prev_diff")) {
                     viewModel.jumpToPreviousDiffEntry()
                 }
-                .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                .configuredShortcut(settingsStore.binding(for: .proofreadPrevDiff))
                 .disabled(!caps.canJumpDiff)
 
                 Button(settingsStore.t("menu.review.next_diff")) {
                     viewModel.jumpToNextDiffEntry()
                 }
-                .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                .configuredShortcut(settingsStore.binding(for: .proofreadNextDiff))
                 .disabled(!caps.canJumpDiff)
 
                 Button(settingsStore.t("menu.review.revert_ref")) {
                     viewModel.revertSelectedLabelToReference()
                 }
-                .keyboardShortcut("r", modifiers: [.control, .option])
+                .configuredShortcut(settingsStore.binding(for: .proofreadRevertRef))
                 .disabled(!caps.canRevertSelectedLabel)
             }
 

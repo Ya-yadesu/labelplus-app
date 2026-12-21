@@ -166,13 +166,19 @@ struct FocusProofreadWorkspace: View {
                 HStack(spacing: 0) {
                     if layoutState.isFocusLeftDrawerVisible {
                         CanvasLeftCollapseHandle(
-                            helpText: settingsStore.t("sidebar.pages.collapse_help")
+                            helpText: settingsStore.f(
+                                "sidebar.pages.collapse_help_fmt",
+                                settingsStore.binding(for: .toggleLeftSidebar).displayString
+                            )
                         ) {
                             layoutState.isFocusLeftDrawerVisible = false
                         }
                     } else {
                         CanvasLeftGrabberHandle(
-                            helpText: settingsStore.t("sidebar.pages.grabber_help")
+                            helpText: settingsStore.f(
+                                "sidebar.pages.grabber_help_fmt",
+                                settingsStore.binding(for: .toggleLeftSidebar).displayString
+                            )
                         ) {
                             layoutState.isFocusLeftDrawerVisible = true
                         }
@@ -182,14 +188,20 @@ struct FocusProofreadWorkspace: View {
 
                     if layoutState.isFocusRightDrawerVisible {
                         CanvasRightCollapseHandle(
-                            helpText: settingsStore.t("focus.drawer.right_collapse_help")
+                            helpText: settingsStore.f(
+                                "focus.drawer.right_collapse_help_fmt",
+                                settingsStore.binding(for: .toggleRightPanel).displayString
+                            )
                         ) {
                             layoutState.focusRightDrawerOpenedBySearch = false
                             layoutState.isFocusRightDrawerVisible = false
                         }
                     } else {
                         CanvasRightGrabberHandle(
-                            helpText: settingsStore.t("focus.drawer.right_grabber_help")
+                            helpText: settingsStore.f(
+                                "focus.drawer.right_grabber_help_fmt",
+                                settingsStore.binding(for: .toggleRightPanel).displayString
+                            )
                         ) {
                             layoutState.focusRightDrawerOpenedBySearch = false
                             layoutState.isFocusRightDrawerVisible = true
