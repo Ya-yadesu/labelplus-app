@@ -24,6 +24,10 @@ for arg in "$@"; do
     esac
 done
 
+APP_VERSION="$(bash "$SCRIPT_DIR/sync-version.sh" --print-version)"
+BUILD_NUMBER="$(bash "$SCRIPT_DIR/sync-version.sh" --print-build)"
+bash "$SCRIPT_DIR/sync-version.sh" --check
+
 if [[ "$SKIP_ENGINE" -eq 0 ]]; then
     echo "==> Building Rust engine XCFramework ($CONFIG)..."
     bash "$SCRIPT_DIR/build-macos-engine.sh" "--$CONFIG" --host-only
@@ -46,6 +50,8 @@ mkdir -p "$APP_BUNDLE/Contents/MacOS" \
          "$APP_BUNDLE/Contents/Resources"
 
 cp "$MACOS_DIR/Sources/LabelPlusApp/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" "$APP_BUNDLE/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$APP_BUNDLE/Contents/Info.plist"
 cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/LabelPlusApp"
 
 if [[ -f "$MACOS_DIR/Sources/LabelPlusApp/Resources/AppIcon.icns" ]]; then
@@ -82,4 +88,4 @@ fi
 echo "==> Ad-hoc signing $APP_BUNDLE..."
 codesign --force --deep --sign - "$APP_BUNDLE"
 
-echo "Done! macOS app bundle ready at: $APP_BUNDLE"
+echo "Done! macOS app bundle ready at: $APP_BUNDLE (v${APP_VERSION}, build ${BUILD_NUMBER})"

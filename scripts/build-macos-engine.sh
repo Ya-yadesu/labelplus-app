@@ -38,7 +38,11 @@ else
     HOST_TRIPLE="x86_64-apple-darwin"
 fi
 
-echo "==> Building labelplus-engine ($PROFILE, universal=$UNIVERSAL)..."
+APP_VERSION="$(bash "$SCRIPT_DIR/sync-version.sh" --print-version)"
+BUILD_NUMBER="$(bash "$SCRIPT_DIR/sync-version.sh" --print-build)"
+bash "$SCRIPT_DIR/sync-version.sh" --check
+
+echo "==> Building labelplus-engine v${APP_VERSION} (build ${BUILD_NUMBER}, $PROFILE, universal=$UNIVERSAL)..."
 if [[ "$UNIVERSAL" -eq 1 ]]; then
     cargo build --manifest-path "$ENGINE_DIR/Cargo.toml" --lib ${CARGO_PROFILE_FLAG[@]+"${CARGO_PROFILE_FLAG[@]}"} --target aarch64-apple-darwin
     cargo build --manifest-path "$ENGINE_DIR/Cargo.toml" --lib ${CARGO_PROFILE_FLAG[@]+"${CARGO_PROFILE_FLAG[@]}"} --target x86_64-apple-darwin
@@ -92,7 +96,7 @@ framework module labelplus_engineFFI {
 }
 EOF
 
-cat > "$VERSION_DIR/Resources/Info.plist" <<'EOF'
+cat > "$VERSION_DIR/Resources/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -110,9 +114,9 @@ cat > "$VERSION_DIR/Resources/Info.plist" <<'EOF'
     <key>CFBundlePackageType</key>
     <string>FMWK</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
+    <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>${BUILD_NUMBER}</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
 </dict>
