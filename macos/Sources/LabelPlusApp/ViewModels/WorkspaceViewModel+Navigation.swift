@@ -99,6 +99,57 @@ extension WorkspaceViewModel {
         return true
     }
 
+    /// Quick-switches category via `⌘ + 1~9`: updates the selected active label's category
+    /// when a label is selected, and always syncs `activeCategoryIndex`.
+    @discardableResult
+    func applyCategoryToSelectedLabelOrActive(byNumber oneBasedNumber: Int) -> Bool {
+        let targetIndex = oneBasedNumber - 1
+        guard targetIndex >= 0, targetIndex < snapshot.categories.count else {
+            return false
+        }
+        let targetCat = UInt32(targetIndex)
+        activeCategoryIndex = targetCat
+        if let label = currentLabel, !label.isDeleted, let labelIdx = selectedLabelIndex {
+            if label.categoryIndex != targetCat {
+                updateLabelCategory(labelIndex: labelIdx, categoryIndex: targetCat)
+            } else {
+                statusMessage = "当前分组：[\(oneBasedNumber)] \(snapshot.categories[targetIndex].name)"
+            }
+        } else {
+            statusMessage = "当前分组：[\(oneBasedNumber)] \(snapshot.categories[targetIndex].name)"
+        }
+        return true
+    }
+
+    // MARK: - Custom Canvas Anchor Picking
+
+    func beginCanvasAnchorPicking() {
+        canvasHoverState.clear()
+        viewportState.isPickingAnchor = true
+    }
+
+    func commitPickedCanvasAnchor(_ rawAnchor: CanvasViewportAnchor) {
+        let clamped = rawAnchor.clamped
+        settingsStore.classicCanvasAnchor = clamped
+        if !settingsStore.autoCenterLabel {
+            settingsStore.autoCenterLabel = true
+        }
+        viewportState.isPickingAnchor = false
+        if currentLabel != nil {
+            requestAutoCenterOnCurrentLabel(animated: true)
+        }
+        let xPct = Int((clamped.x * 100).rounded())
+        let yPct = Int((clamped.y * 100).rounded())
+        statusMessage = settingsStore.f("canvas.anchor_picker.saved_fmt", xPct, yPct)
+        onAnchorPickingEnded?()
+    }
+
+    func cancelCanvasAnchorPicking() {
+        guard viewportState.isPickingAnchor else { return }
+        viewportState.isPickingAnchor = false
+        onAnchorPickingEnded?()
+    }
+
     private enum PageLabelSelection {
         case firstActive
         case exact(Int)
@@ -272,6 +323,22 @@ extension WorkspaceViewModel {
     func selectPreviousLabel(crossPage: Bool = false) {
         guard let page = currentPage else { return }
         resetTranslationCoalescing()
+        if crossPage {
+            let queue = LabelNavigationQueue.activePositions(in: snapshot)
+            guard case .target(let dest) = LabelNavigationQueue.step(
+                in: queue,
+                from: selectedPageIndex,
+                currentLabelIndex: selectedLabelIndex,
+                direction: .backward,
+                wrapAround: true
+            ) else { return }
+            if selectedPageIndex != dest.pageIndex {
+                selectPage(dest.pageIndex, selection: .exact(dest.labelIndex))
+            } else {
+                selectLabel(dest.labelIndex, focusEditor: false, centerCanvas: true)
+            }
+            return
+        }
         let activeIndices = ProofreadTableBuilder.activeLabelIndices(in: page)
         if let idx = selectedLabelIndex,
            let prevActive = activeIndices.last(where: { $0 < idx }) {
@@ -283,13 +350,7 @@ extension WorkspaceViewModel {
             persistCurrentFileProgress()
             return
         }
-        if crossPage {
-            guard !snapshot.pages.isEmpty else { return }
-            let current = selectedPageIndex ?? 0
-            let target = (current - 1 + snapshot.pages.count) % snapshot.pages.count
-            let prevActive = ProofreadTableBuilder.activeLabelIndices(in: snapshot.pages[target]).last
-            selectPage(target, selection: prevActive.map(PageLabelSelection.exact) ?? .none)
-        } else if let lastActive = activeIndices.last {
+        if let lastActive = activeIndices.last {
             selectedLabelIndex = lastActive
             if let label = currentLabel {
                 activeCategoryIndex = label.categoryIndex
@@ -302,6 +363,22 @@ extension WorkspaceViewModel {
     func selectNextLabel(crossPage: Bool = false) {
         guard let page = currentPage else { return }
         resetTranslationCoalescing()
+        if crossPage {
+            let queue = LabelNavigationQueue.activePositions(in: snapshot)
+            guard case .target(let dest) = LabelNavigationQueue.step(
+                in: queue,
+                from: selectedPageIndex,
+                currentLabelIndex: selectedLabelIndex,
+                direction: .forward,
+                wrapAround: false
+            ) else { return }
+            if selectedPageIndex != dest.pageIndex {
+                selectPage(dest.pageIndex, selection: .exact(dest.labelIndex))
+            } else {
+                selectLabel(dest.labelIndex, focusEditor: false, centerCanvas: true)
+            }
+            return
+        }
         let activeIndices = ProofreadTableBuilder.activeLabelIndices(in: page)
         if let idx = selectedLabelIndex,
            let nextActive = activeIndices.first(where: { $0 > idx }) {
@@ -313,11 +390,7 @@ extension WorkspaceViewModel {
             persistCurrentFileProgress()
             return
         }
-        if crossPage {
-            guard let current = selectedPageIndex, current + 1 < snapshot.pages.count else { return }
-            let nextActive = ProofreadTableBuilder.activeLabelIndices(in: snapshot.pages[current + 1]).first
-            selectPage(current + 1, selection: nextActive.map(PageLabelSelection.exact) ?? .none)
-        } else if let firstActive = activeIndices.first {
+        if let firstActive = activeIndices.first {
             selectedLabelIndex = firstActive
             if let label = currentLabel {
                 activeCategoryIndex = label.categoryIndex

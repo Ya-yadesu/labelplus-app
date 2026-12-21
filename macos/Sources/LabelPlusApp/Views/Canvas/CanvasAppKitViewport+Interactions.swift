@@ -99,7 +99,9 @@ extension InteractiveCanvasRepresentable.Coordinator {
         guard let page = delegate.currentPage else { return }
 
         if let idx = hitTestLabel(atDocumentPoint: point), idx < page.labels.count {
-            if delegate.workMode == .label && !delegate.reviewMode.showsDualReviewUI {
+            let cmdPressed = event.modifierFlags.contains(.command)
+            if (delegate.workMode == .label && !delegate.reviewMode.showsDualReviewUI)
+                || (delegate.workMode == .input && cmdPressed) {
                 delegate.removeLabel(at: idx)
                 return
             }
