@@ -185,10 +185,10 @@ struct AppMenuCommands: Commands {
             .disabled(!caps.canRemovePage)
         }
 
-        // 替换系统默认查找子菜单，使 ⌘F 直接唤起全项目查找与替换栏
+        // 替换系统默认查找子菜单，使 ⌘F 直接唤起或收起全项目查找与替换栏
         CommandGroup(replacing: .textEditing) {
             Button(settingsStore.t("menu.edit.find_replace")) {
-                viewModel.openSearchReplaceBar()
+                viewModel.toggleSearchReplaceBar()
             }
             .keyboardShortcut("f", modifiers: .command)
 
@@ -207,21 +207,22 @@ struct AppMenuCommands: Commands {
 
         // 原生「显示 (View)」菜单：侧栏、右侧工作区、密度、画布舞台、缩放与状态栏
         CommandGroup(replacing: .sidebar) {
+            let isFocusMode = viewModel.isFocusProofreadActive
             Button(
-                layoutState.isThumbnailSidebarVisible
+                layoutState.isLeftPanelVisible(isFocusMode: isFocusMode)
                     ? settingsStore.t("menu.view.hide_thumbnails")
                     : settingsStore.t("menu.view.toggle_thumbnails")
             ) {
-                layoutState.toggleThumbnailSidebar()
+                layoutState.toggleLeftPanel(isFocusMode: isFocusMode)
             }
             .keyboardShortcut("s", modifiers: [.control, .command])
 
             Button(
-                layoutState.isRightPanelVisible
+                layoutState.isRightPanelVisible(isFocusMode: isFocusMode)
                     ? settingsStore.t("menu.view.hide_inspector")
                     : settingsStore.t("menu.view.toggle_inspector")
             ) {
-                layoutState.toggleRightPanel()
+                layoutState.toggleRightPanel(isFocusMode: isFocusMode)
             }
             .keyboardShortcut("s", modifiers: [.option, .command])
 
@@ -234,6 +235,12 @@ struct AppMenuCommands: Commands {
             Picker(settingsStore.t("menu.view.list_density"), selection: $settingsStore.listDensity) {
                 ForEach(DSListDensity.allCases) { density in
                     Text(density.localizedName(for: settingsStore.appLanguage)).tag(density)
+                }
+            }
+
+            Picker(settingsStore.t("ds.label_list_style.label"), selection: $settingsStore.labelListStyle) {
+                ForEach(DSLabelListStyle.allCases) { style in
+                    Text(style.localizedName(for: settingsStore.appLanguage)).tag(style)
                 }
             }
 
@@ -359,6 +366,20 @@ struct AppMenuCommands: Commands {
                     }
                 }
 
+                Button(
+                    viewModel.isFocusProofreadActive
+                        ? settingsStore.t("focus.toolbar.switch_classic")
+                        : settingsStore.t("focus.toolbar.switch_focus")
+                ) {
+                    viewModel.toggleProofreadPresentation()
+                }
+
+                Button(settingsStore.t("shortcut.action.focus_mirror_card")) {
+                    layoutState.toggleFocusCardSide()
+                }
+                .configuredShortcut(settingsStore.binding(for: .focusMirrorCard))
+                .disabled(!viewModel.isFocusProofreadActive)
+
                 Button(settingsStore.t("menu.review.toggle_done")) {
                     viewModel.toggleReviewCompletedOnSelectedLabel()
                 }
@@ -397,11 +418,13 @@ struct AppMenuCommands: Commands {
             .configuredShortcut(settingsStore.binding(for: .labelNext))
 
             Button(
-                viewModel.reviewMode == .proofreadDual
-                    ? settingsStore.t("menu.review.confirm_next")
+                (viewModel.reviewMode == .proofreadDual || viewModel.isFocusProofreadActive)
+                    ? (settingsStore.focusAutoConfirmOnNext
+                        ? settingsStore.t("menu.review.confirm_next")
+                        : settingsStore.t("menu.tools.next_label_cross"))
                     : settingsStore.t("menu.tools.next_label_cross")
             ) {
-                if viewModel.reviewMode == .proofreadDual {
+                if viewModel.reviewMode == .proofreadDual || viewModel.isFocusProofreadActive {
                     viewModel.confirmAndJumpToNextUnreviewed()
                 } else {
                     viewModel.selectNextLabel(crossPage: true)

@@ -16,6 +16,9 @@ protocol CanvasInteractionDelegate: AnyObject {
     var currentLabel: LabelSnapshot? { get }
     var workMode: WorkMode { get }
     var reviewMode: ReviewSessionMode { get }
+    var isFocusProofreadActive: Bool { get }
+    var activeCanvasAnchor: CanvasViewportAnchor { get }
+    var isRawImagePreviewActive: Bool { get }
     var selectedLabelIndex: Int? { get set }
     var markedLabelIDs: Set<UInt64> { get }
     var categoryColorMap: [UInt32: Color] { get }
@@ -49,6 +52,10 @@ protocol CanvasInteractionDelegate: AnyObject {
 }
 
 extension CanvasInteractionDelegate {
+    var isFocusProofreadActive: Bool { false }
+    var activeCanvasAnchor: CanvasViewportAnchor { .center }
+    var isRawImagePreviewActive: Bool { false }
+
     func addLabel(x: Double, y: Double) {
         addLabel(x: x, y: y, categoryIndex: nil, translation: "")
     }

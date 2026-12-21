@@ -59,7 +59,7 @@ final class CanvasHoverState: ObservableObject {
     @Published private(set) var activePreview: CanvasHoverPreviewModel?
 
     private let dwellDelayNanoseconds: UInt64
-    private var pendingPreview: CanvasHoverPreviewModel?
+    private(set) var pendingPreview: CanvasHoverPreviewModel?
     private var pendingTask: Task<Void, Never>?
     private var suppressedPreviewID: String?
 

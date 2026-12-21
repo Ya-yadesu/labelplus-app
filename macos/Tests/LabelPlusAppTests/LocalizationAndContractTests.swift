@@ -155,6 +155,9 @@ final class LocalizationAndContractTests: XCTestCase {
         for density in DSListDensity.allCases {
             XCTAssertFalse(density.localizedName(for: .english).hasPrefix("ds."))
         }
+        for style in DSLabelListStyle.allCases {
+            XCTAssertFalse(style.localizedName(for: .english).hasPrefix("ds."))
+        }
     }
 
     @MainActor

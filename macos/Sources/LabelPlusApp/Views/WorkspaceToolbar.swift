@@ -25,7 +25,7 @@ struct WorkspaceToolbarContent: ToolbarContent {
             Spacer()
         }
 
-        // Right-to-left #4 (only for v2 proofread projects): Inspectable JSON + companion .txt targets
+        // Right-to-left #5 (only for v2 proofread projects): Inspectable JSON + companion .txt targets
         ToolbarItem(placement: .primaryAction) {
             if viewModel.reviewMode.isInProofreadSession && viewModel.isProofreadSession {
                 Button {
@@ -41,6 +41,31 @@ struct WorkspaceToolbarContent: ToolbarContent {
             }
         }
 
+        // Right-to-left #4 (only in proofread session): Classic <-> Focus Proofreading presentation toggle
+        ToolbarItem(placement: .primaryAction) {
+            if viewModel.reviewMode.isInProofreadSession {
+                let isFocus = viewModel.isFocusProofreadActive
+                Button {
+                    viewModel.toggleProofreadPresentation()
+                } label: {
+                    Image(systemName: isFocus ? "viewfinder.circle.fill" : "viewfinder")
+                        .foregroundStyle(isFocus ? DS.Colors.proofread : DS.Colors.textPrimary)
+                }
+                .accessibilityLabel(
+                    Text(
+                        isFocus
+                            ? settingsStore.t("focus.toolbar.switch_classic")
+                            : settingsStore.t("focus.toolbar.switch_focus")
+                    )
+                )
+                .help(
+                    isFocus
+                        ? settingsStore.t("focus.toolbar.switch_classic_help")
+                        : settingsStore.t("focus.toolbar.switch_focus_help")
+                )
+            }
+        }
+
         // Right-to-left #3 (only in dual proofread mode): Filter (All / Changed / Unreviewed / Completed)
         ToolbarItem(placement: .primaryAction) {
             if viewModel.reviewMode == .proofreadDual {
@@ -53,10 +78,10 @@ struct WorkspaceToolbarContent: ToolbarContent {
             proofreadToolbarControl
         }
 
-        // Right-to-left #1 (rightmost): Toggle right workspace panel (stable position)
+        // Right-to-left #1 (rightmost): Toggle right workspace panel / Focus right drawer (stable position)
         ToolbarItem(placement: .primaryAction) {
             Button {
-                layoutState.toggleRightPanel()
+                layoutState.toggleRightPanel(isFocusMode: viewModel.isFocusProofreadActive)
             } label: {
                 Image(systemName: "sidebar.right")
             }
@@ -87,6 +112,14 @@ struct WorkspaceToolbarContent: ToolbarContent {
                     Button(settingsStore.t("menu.review.resume_dual")) {
                         viewModel.resumeDualProofreadMode()
                     }
+                }
+
+                Button(
+                    viewModel.isFocusProofreadActive
+                        ? settingsStore.t("focus.toolbar.switch_classic")
+                        : settingsStore.t("focus.toolbar.switch_focus")
+                ) {
+                    viewModel.toggleProofreadPresentation()
                 }
 
                 Divider()

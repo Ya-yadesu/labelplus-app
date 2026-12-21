@@ -427,6 +427,7 @@ extension WorkspaceViewModel {
     ) {
         persistCurrentFileProgress()
         replaceSession(merged, fileURL: fileURL)
+        applyLoadedDocumentDefaultModes()
         imagesDirectoryURL = imagesDirectory
         recoveredSuggestedBaseName = fileURL == nil
             ? String(format: settingsStore.t("merge.save.suggested_stem"), imagesDirectory.lastPathComponent)

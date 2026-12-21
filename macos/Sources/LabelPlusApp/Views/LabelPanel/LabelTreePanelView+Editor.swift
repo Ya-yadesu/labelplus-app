@@ -309,7 +309,7 @@ extension LabelTreePanelView {
 
 /// Custom-rendered category capsule button + compact popover for the editor header.
 /// Avoids macOS SwiftUI `Menu(.borderlessButton)` stripping color dots and capsule fills.
-private struct EditorCategoryPickerPill: View {
+struct EditorCategoryPickerPill: View {
     let selectedCategoryIndex: UInt32
     let categoryName: String
     let categoryHex: String

@@ -105,17 +105,23 @@ final class ExportPreviewContextState: ObservableObject {
     @Published var imagesDirectoryURL: URL?
 }
 
+/// Identifies which canvas anchor slot is targeted during one-shot canvas anchor picking.
+enum CanvasAnchorTarget: Equatable {
+    case classic
+    case focus
+}
+
 /// Narrow action closures injected into `SettingsView` so Settings tabs never depend
 /// directly on `WorkspaceViewModel`.
 struct SettingsActions {
     let checkForUpdates: @MainActor () async -> Void
     let applyPresetColors: @MainActor () -> Void
-    let beginCanvasAnchorPicking: @MainActor () -> Void
+    let beginCanvasAnchorPicking: @MainActor (CanvasAnchorTarget) -> Void
 
     init(
         checkForUpdates: @escaping @MainActor () async -> Void,
         applyPresetColors: @escaping @MainActor () -> Void,
-        beginCanvasAnchorPicking: @escaping @MainActor () -> Void = {}
+        beginCanvasAnchorPicking: @escaping @MainActor (CanvasAnchorTarget) -> Void = { _ in }
     ) {
         self.checkForUpdates = checkForUpdates
         self.applyPresetColors = applyPresetColors
@@ -132,4 +138,9 @@ final class CanvasViewportState: ObservableObject {
     @Published var viewportSize: CGSize = .zero
     @Published var centerRequest: CanvasCenterRequest?
     @Published var isPickingAnchor: Bool = false
+    var pickingAnchorTarget: CanvasAnchorTarget = .classic
+    /// Effective anchor computed by `FocusProofreadLayout` (e.g. shifted to `y = 0.32` on narrow bottom-dock).
+    @Published var focusEffectiveAnchor: CanvasViewportAnchor?
+    /// True while user long-presses pure `⌥` in Focus mode to temporarily fade floating card & pins.
+    @Published var isRawImagePreviewActive: Bool = false
 }

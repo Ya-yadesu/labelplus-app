@@ -119,8 +119,8 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
         func activeStageInsets(for viewportSize: CGSize) -> CanvasStageInsets {
             CanvasViewportMath.stageInsets(
                 viewportSize: viewportSize,
-                anchor: settingsStore.classicCanvasAnchor,
-                overscrollEnabled: settingsStore.overscrollStageEnabled
+                anchor: delegate.activeCanvasAnchor,
+                overscrollEnabled: delegate.isFocusProofreadActive ? true : settingsStore.overscrollStageEnabled
             )
         }
 
@@ -256,7 +256,7 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
             let targetOrigin = CanvasViewportMath.anchoredClipOrigin(
                 normalizedX: x,
                 normalizedY: y,
-                anchorInViewport: settingsStore.classicCanvasAnchor,
+                anchorInViewport: delegate.activeCanvasAnchor,
                 baseSize: baseSize,
                 scale: currentScale,
                 viewportSize: vp,
@@ -264,9 +264,12 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
             )
 
             let shouldAnimate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            // Cancel any in-flight pan animation first so rapid sequential shortcuts never queue stale frames.
+            cancelOngoingClipAnimation()
             if shouldAnimate {
+                let duration: TimeInterval = delegate.isFocusProofreadActive ? 0.14 : 0.22
                 NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.22
+                    ctx.duration = duration
                     ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
                     ctx.allowsImplicitAnimation = true
                     clipView.animator().setBoundsOrigin(targetOrigin)
@@ -278,9 +281,8 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
                     }
                 }
             } else {
-                cancelOngoingClipAnimation()
                 clipView.setBoundsOrigin(targetOrigin)
-                scrollView.reflectScrolledClipView(clipView)
+                scrollView.reflectScrolledClipView(scrollView.contentView)
             }
         }
 
@@ -336,7 +338,8 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
                 colorOpacity: settingsStore.labelColorOpacity,
                 textOpaque: settingsStore.labelTextOpaque,
                 selectedHighlightStyle: settingsStore.labelSelectedHighlightStyle,
-                darkModeCanvasDimOpacity: dimOpacity
+                darkModeCanvasDimOpacity: dimOpacity,
+                hideLabelPins: delegate.isRawImagePreviewActive
             )
             docView.updateHostedView(rootView: visual, size: metrics.documentSize)
             docView.updateTiledImageLayer(

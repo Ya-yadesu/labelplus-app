@@ -138,6 +138,16 @@ enum ShortcutHelpCatalog {
                     keys: "⌃⌥R",
                     description: L10n.t("shortcut.help.proofread.revert", language: lang)
                 ),
+                ShortcutHelpItem(
+                    id: "proofread_mirror_card",
+                    keys: settingsStore.binding(for: .focusMirrorCard).displayString,
+                    description: L10n.t("shortcut.help.proofread.mirror_card", language: lang)
+                ),
+                ShortcutHelpItem(
+                    id: "proofread_raw_preview",
+                    keys: L10n.t("shortcut.help.proofread.raw_preview_key", language: lang),
+                    description: L10n.t("shortcut.help.proofread.raw_preview", language: lang)
+                ),
             ]
         )
 

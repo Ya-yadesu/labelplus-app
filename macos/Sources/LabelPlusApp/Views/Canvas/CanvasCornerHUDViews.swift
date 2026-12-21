@@ -11,6 +11,7 @@ struct CanvasCornerHUDLayer: View {
     @ObservedObject var viewModel: WorkspaceViewModel
     @ObservedObject var viewportState: CanvasViewportState
     let viewportWidth: CGFloat
+    var showsWorkModeCapsule: Bool = true
 
     @Environment(\.dsAppearance) private var ds
     @Namespace private var workModeNamespace
@@ -46,13 +47,15 @@ struct CanvasCornerHUDLayer: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Top-Right WorkMode floating capsule
-            HStack {
-                Spacer(minLength: 0)
-                workModeCornerCapsule
+            // Top-Right WorkMode floating capsule (omitted in Focus proofread mode)
+            if showsWorkModeCapsule {
+                HStack {
+                    Spacer(minLength: 0)
+                    workModeCornerCapsule
+                }
+                .padding(.top, DS.Spacing.md)
+                .padding(.horizontal, DS.Spacing.md)
             }
-            .padding(.top, DS.Spacing.md)
-            .padding(.horizontal, DS.Spacing.md)
 
             Spacer(minLength: 0)
 

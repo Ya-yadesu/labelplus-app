@@ -37,35 +37,43 @@ struct ContentView: View {
                 DSSeparator(.horizontal, weight: .subtle)
             }
 
-            let isProofreadDual = viewModel.reviewMode == .proofreadDual
-            ProportionalWorkspaceSplitView(
-                isSidebarVisible: layoutState.isThumbnailSidebarVisible,
-                isRightPanelVisible: layoutState.isRightPanelVisible,
-                rightRatio: layoutState.activeRightRatio(isProofreadDual: isProofreadDual),
-                defaultRightRatio: layoutState.defaultRightRatio(isProofreadDual: isProofreadDual),
-                onCommitRightRatio: { newRatio in
-                    layoutState.setActiveRightRatio(newRatio, isProofreadDual: isProofreadDual)
-                },
-                sidebar: {
-                    PageThumbnailSidebarView(
-                        viewModel: viewModel,
-                        layoutState: layoutState
-                    )
-                },
-                canvas: {
-                    CanvasWorkspaceView(
-                        viewModel: viewModel,
-                        layoutState: layoutState
-                    )
-                },
-                rightPanel: {
-                    LabelTreePanelView(
-                        viewModel: viewModel,
-                        layoutState: layoutState
-                    )
-                }
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if viewModel.isFocusProofreadActive {
+                FocusProofreadWorkspace(
+                    viewModel: viewModel,
+                    layoutState: layoutState
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                let isProofreadDual = viewModel.reviewMode == .proofreadDual
+                ProportionalWorkspaceSplitView(
+                    isSidebarVisible: layoutState.isThumbnailSidebarVisible,
+                    isRightPanelVisible: layoutState.isRightPanelVisible,
+                    rightRatio: layoutState.activeRightRatio(isProofreadDual: isProofreadDual),
+                    defaultRightRatio: layoutState.defaultRightRatio(isProofreadDual: isProofreadDual),
+                    onCommitRightRatio: { newRatio in
+                        layoutState.setActiveRightRatio(newRatio, isProofreadDual: isProofreadDual)
+                    },
+                    sidebar: {
+                        PageThumbnailSidebarView(
+                            viewModel: viewModel,
+                            layoutState: layoutState
+                        )
+                    },
+                    canvas: {
+                        CanvasWorkspaceView(
+                            viewModel: viewModel,
+                            layoutState: layoutState
+                        )
+                    },
+                    rightPanel: {
+                        LabelTreePanelView(
+                            viewModel: viewModel,
+                            layoutState: layoutState
+                        )
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
         .overlay {
             if isDropTargeted {
@@ -229,8 +237,11 @@ private struct SearchPanelVisibilityObserver: View {
         Color.clear
             .frame(width: 0, height: 0)
             .onChange(of: searchState.isShowing) { isShowing in
-                guard isShowing else { return }
-                revealEditorForSearch()
+                if isShowing {
+                    revealEditorForSearch()
+                } else {
+                    collapseAutoOpenedFocusPanelIfNeeded()
+                }
             }
             .onChange(of: searchState.focusTrigger) { _ in
                 guard searchState.isShowing else { return }
@@ -239,11 +250,26 @@ private struct SearchPanelVisibilityObserver: View {
     }
 
     private func revealEditorForSearch() {
+        if viewModel.isFocusProofreadActive {
+            if !layoutState.isFocusRightDrawerVisible {
+                layoutState.focusRightDrawerOpenedBySearch = true
+                layoutState.isFocusRightDrawerVisible = true
+            }
+            return
+        }
         if !layoutState.isRightPanelVisible {
             layoutState.isRightPanelVisible = true
         }
         if !viewModel.isEditorExpanded {
             viewModel.isEditorExpanded = true
+        }
+    }
+
+    private func collapseAutoOpenedFocusPanelIfNeeded() {
+        guard layoutState.focusRightDrawerOpenedBySearch else { return }
+        layoutState.focusRightDrawerOpenedBySearch = false
+        if viewModel.isFocusProofreadActive {
+            layoutState.isFocusRightDrawerVisible = false
         }
     }
 }

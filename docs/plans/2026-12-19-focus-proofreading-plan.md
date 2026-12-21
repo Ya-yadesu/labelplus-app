@@ -1,8 +1,10 @@
 # LabelPlus App 实现计划：自定义画布定位锚点与沉浸校对模式
 
-2026-12-19 · 定稿计划（2026-12-22 进度同步）· macOS 客户端（SwiftUI / AppKit）· 基于 v2 `.proofread.json` 单轨校对架构
+2026-12-19 · 定稿计划（2026-12-22 阶段一/二进度同步）· macOS 客户端（SwiftUI / AppKit）· 基于 v2 `.proofread.json` 单轨校对架构
 
-> **当前进度**：阶段零（`feat/macos-canvas-custom-anchor` → `cc699e2`）已全部实现、通过双端测试（Rust `75/75`、macOS `138/138`）并合入 `main`；同时已完成前置的「未完成筛选下撤销确认回选」修复（`ef48571`）与 v2 校对 Diff 引擎下沉（`90750fc`）。下一步可切出 `feat/macos-focus-proofreading` 进入阶段一。
+> **当前进度**：
+> - 阶段零（`feat/macos-canvas-custom-anchor` → `cc699e2`）已全部实现、通过双端测试并合入 `main`；同时已完成前置的「未完成筛选下撤销确认回选」（`ef48571`）与 v2 校对 Diff 引擎下沉（`90750fc`）。
+> - 阶段一与阶段二（`feat/macos-focus-proofreading`）主体功能、实机手感打磨与阶段三验收均已完成，并合入 `main`。
 
 ## 目标与核心原则
 
@@ -20,14 +22,7 @@
 
 ### 1. 动态舞台留白（融合方案）
 
-保留当前基于 `NSScrollView` 的原生触控板平滑滚动、惯性（momentum）与光标锚定缩放，同时吸收 `LabelPlusFX_New`（`CLabelPane.kt`）任意角落均可无阻拦定位的优点：
-
 - 已在 `CanvasViewportMath.swift` 中引入显式四边非对称 `CanvasStageInsets(top, leading, bottom, trailing)` 与 `CanvasViewportAnchor`（夹紧 `[0.15, 0.85]²`）的动态舞台留白（Overscroll Stage）：
-  - 设目标定位锚点为归一化视口比例 `(anchorX, anchorY)`，四周最小留白满足：
-    - `leading >= viewportSize.width * anchorX`
-    - `trailing >= viewportSize.width * (1.0 - anchorX)`
-    - `top >= viewportSize.height * anchorY`
-    - `bottom >= viewportSize.height * (1.0 - anchorY)`
   - `layoutMetrics` 与 `zoomAnchoredOrigin` 共用同一套非对称 `stageInsets` 计算 `imageOrigin`，自定义锚点下缩放不漂移。
   - 新增 `viewportResizeAnchoredOrigin`，在窗口缩放或侧栏开关导致 `viewportSize` 变化时按视口中心锚定重算 `clipOrigin`，保持 `CATiledLayer` 仅挂载在 `metrics.imageRect`。
 - 已新增通用 `anchoredClipOrigin(normalizedX:normalizedY:anchorInViewport:...)`，将图片任意角落 `(0, 0) ~ (1, 1)` 精准推至目标锚点；`CanvasAppKitViewport` 已接入并自动响应系统「减弱动态效果」。
@@ -35,131 +30,97 @@
 
 ### 2. Excel 式自定义定位锚点选取
 
-解决不同用户标号习惯差异（例如习惯标在气泡右上角，若机械居中会导致气泡正文总落在画面偏左下）：
-
 - **配置持久化**：已在 `AppSettingsStore` 中独立持久化 `classicCanvasAnchor` 与 `focusCanvasAnchor`（夹紧至 `[0.15, 0.85] × [0.15, 0.85]`，默认 `(0.5, 0.5)`）及 `overscrollStageEnabled`。
-- **点选交互流程**：已落地 `CanvasAnchorPickerOverlay.swift` 与 `AppDelegate` 非破坏性窗口切换闭环：
-  1. 设置页点击「在画布上点选位置…」后，将主工作区窗口置前，将设置窗口临时透明隐退（兼容 macOS 全屏 Space，监听窗口关闭、主窗口失焦与 `Esc` 确保自动恢复），在主画布顶部展示提示横幅：「点击画布指定标号落点，按 Esc 取消」。
-  2. 画布进入一次性点选态，绘制 `[15%, 85%]²` 安全区边界、实时十字准星、比例坐标读数以及左下方淡虚线模拟竖排漫画气泡。
-  3. 单击落点后写入 `classicCanvasAnchor`（同步开启 `autoCenterLabel`）、对当前选中标号立即执行定位预览并恢复设置窗口；空白启动画布同样支持点选。
+- **点选交互流程**：已落地 `CanvasAnchorPickerOverlay.swift` 与 `AppDelegate` 非破坏性窗口切换闭环，支持在设置页分别点选与重置经典模式与沉浸校对模式的画布定位锚点。
 
 ### 3. 统一导航队列抽象与快捷分组切换
 
-- **统一导航队列（`LabelNavigationQueue.swift`）**：已抽离纯队列导航器，统一处理跨页连续遍历（自动跳过空页与全软删页）及四态 `reviewFilter`（全部 / 仅看差异 / 未完成 / 已完成）筛选队列；`⌘ ↓`（`.labelNext`）与 `⌘ ↑`（`.labelPrev`）默认跨页连续切换，`confirmAndJumpToNextUnreviewed` 共用同一套筛选队列语义。
-- **编辑态临时标号与数字切组**：已补齐编辑模式下的 `⌘ + 右键` 直接删除标号（配合已有 `⌘ + 左键` 添加）与 `⌘ + 1~9` 快捷切组（编辑译文时同样生效；分组数 `< 9` 时保留 `⌘9` 适配窗口缩放）。
-- **同步完成的设置体验优化**：顺手完成了 `\star` 默认符号修正为 `☆`、转义规则与快捷输入合并为统一单表（含旧配置 `quickInputItems` 无损迁移）、设置窗口收窄至 `560–640pt`（纵排标号外观预览）及快捷键页原生交替行背景。
+- **统一导航队列（`LabelNavigationQueue.swift`）**：统一处理跨页连续遍历（自动跳过空页与全软删页）及四态 `reviewFilter` 筛选队列。
+- **编辑态临时标号与数字切组**：补齐 `⌘ + 右键` 直接删除标号、`⌘ + 左键` 添加与 `⌘ + 1~9` 快捷切组（分组数 `< 9` 时保留 `⌘9` 适配窗口缩放）。
 
 ### 阶段零验收标准
 
-- [x] `CanvasViewportMath` 单元测试（`CanvasCustomAnchorAndNavigationTests`）覆盖四角坐标 `(0.02, 0.02)`、`(0.98, 0.02)`、`(0.98, 0.98)`、`(0.02, 0.98)` 在任意非对称锚点 `(ax, ay)` 下的精确落点、缩放锚定与视口尺寸变化稳定性。
-- [x] 设置页 Excel 式点选流程在有工程、无工程空白页、全屏窗口及按 `Esc` / 失焦取消等路径下均正常恢复窗口状态，持久化与点选状态机单测通过。
-- [x] `LabelNavigationQueue` 单元测试覆盖跨空页、跨全软删页、四态 `reviewFilter` 遍历与首尾边界，`⌘ ↓` / `⌘ ↑` 与 `⌘ + 1~9` 切组回归测试全部通过（Rust `75/75`、macOS `138/138`）。
+- [x] `CanvasViewportMath` 单元测试覆盖四角坐标在任意非对称锚点下的精确落点、缩放锚定与视口尺寸变化稳定性。
+- [x] 设置页 Excel 式点选流程在有工程、无工程空白页、全屏窗口及按 `Esc` / 失焦取消等路径下均正常恢复窗口状态。
+- [x] `LabelNavigationQueue` 单元测试与双端全量回归通过。
 
 ---
 
-## 阶段一（MVP 分支）：沉浸校对工作空间基础闭环
-
-建议分支：`feat/macos-focus-proofreading`
+## 阶段一（已完成 · `feat/macos-focus-proofreading`）：沉浸校对工作空间基础闭环
 
 ### 1. 工作空间呈现模式与视图架构
 
-引入独立于文档数据的视图呈现态：
+- 新增 `Models/ProofreadPresentation.swift`（`ProofreadPresentation` 与 `FocusCardSide`），并在 `AppSettingsStore` 持久化 `preferredProofreadPresentation` 与 `focusAutoConfirmOnNext`。
+- **与 `reviewMode` 的状态矩阵**：
+  - 打开普通 `.txt` / MEO `.json`（`reviewMode == .translation`）时始终展示经典工作区，同时保留 `preferredProofreadPresentation` 偏好，下次打开 `.proofread.json` 时自动恢复沉浸校对。
+  - 处于 `.proofreadSingleHidden`（隐藏原翻译稿）且在沉浸模式下时，仅折叠 `FocusProofreadCard` 内的原译文只读区。
+  - 打开任意已有文件（`.txt` / MEO `.json` / `.proofread.json` / `.bak` / 合并文件）默认进入**输入模式 + 顺序浏览**，省去反复切回顺序列表的步骤。
+- 已新增目录 `Views/FocusProofread/`：
+  - `FocusProofreadWorkspace.swift`：组合全幅画布、悬浮校对卡与左右比例推挤侧栏。
+  - `FocusProofreadCard.swift`：独立生命周期的高可读性近不透明悬浮校对编辑器。
+  - `FocusProofreadLayout.swift`：纯几何布局计算（锚点联动、相对偏移、窄窗口三级降级链、镜像翻转、固定边缘单向生长）。
+  - `FocusOptionPreviewController.swift`：长按纯 `⌥` 原图预览状态机。
 
-```swift
-enum ProofreadPresentation: String, Codable {
-    case classic
-    case focus
-}
-```
+### 2. 比例推挤式可折叠左右侧栏 + 中心独立浮窗（实机打磨调整）
 
-- **与 `reviewMode` 的状态矩阵约定**：
-  - 打开普通 `.txt` / MEO `.json`（`reviewMode == .translation`）时始终展示经典工作区，但保留 `preferredProofreadPresentation` 偏好，下次打开 `.proofread.json` 时自动恢复沉浸校对。
-  - 处于 `.proofreadSingleHidden`（隐藏原翻译稿）且在沉浸模式下时，仅折叠 `FocusProofreadCard` 内的原译文只读区，保持顶部模式按钮语义清晰无冲突。
-
-建议新增目录 `Views/FocusProofread/`：
-- `FocusProofreadWorkspace.swift`：组合全幅画布、浮窗层与左右贴边浮层抽屉（Overlay Drawer）。
-- `FocusProofreadCard.swift`：独立生命周期的悬浮校对编辑器（不复用 Hover Tooltip 的临时生命周期）。
-- `FocusProofreadLayout.swift`：纯几何布局计算（锚点联动、相对偏移、窄窗口降级链、镜像翻转）。
-
-### 2. 贴边浮层抽屉（Overlay）+ 中心独立浮窗
-
-沉浸模式下的左右抽屉采用**贴边浮层覆盖（Overlay Drawer）**而非推挤式分栏（`ProportionalWorkspaceSplitView`），确保按需展开缩略图或 `⌘ F` 搜索抽屉时**不压缩画布 `viewportSize`**、不导致锚点偏移或触发中央浮窗窄窗口降级抖动：
+> **设计演进**：实机体验后发现，纯覆盖式抽屉在展开时会遮挡画布边缘与浮窗，迫使用户必须收起侧栏才能继续工作。因此改为直接复用经典模式的 `ProportionalWorkspaceSplitView`：默认双侧收起（100% 全幅画布），展开左侧页面导航或右侧标号列表时画布与浮窗区以 `0.22s easeInOut` 动画**按比例平滑让出宽度**，用户可按需常驻侧栏继续校对；左右边缘均配备对称的展开手柄与悬停显示隐藏收起手柄（`CanvasLeftCollapseHandle` / `CanvasRightCollapseHandle`）。
 
 | 区域 | 默认状态 | 职责与约束 |
 | :--- | :--- | :--- |
-| **左侧页面导航浮层抽屉** | 收起 | 复用 `PageThumbnailSidebarView`，按需滑出切页与查看整话进度。 |
-| **中央全幅画布 + 浮窗** | 常驻 | 全幅画布 + `FocusProofreadCard`（原译文只读区 + 校对稿 `MacTextEditor`）。 |
-| **右侧标号/搜索浮层抽屉** | 收起 | 与左侧对称折叠；复用校对对照表与右上角 4 态筛选，**彻底卸载底部编辑区**；按需展开用于上下文回看及承载 `⌘ F` 搜索结果。 |
+| **左侧页面导航栏** | 收起 | 复用 `PageThumbnailSidebarView`，按需滑出切页与查看整话进度；外沿配悬停隐藏收起手柄。 |
+| **中央画布 + 独立浮窗** | 常驻 | 全幅画布 + `FocusProofreadCard`（原译文只读区 + 唯一活跃 `MacTextEditor`）；独立持久化 `focusRightRatio`（默认 `0.34`）。 |
+| **右侧标号/搜索栏** | 收起 | 与左侧对称折叠；复用 `LabelTreePanelView(showsEditorSection: false)` **彻底卸载底部编辑区**；外沿配镜像隐藏收起手柄并支持拖动分隔线调宽。 |
 
-### 3. `FocusProofreadCard` 视觉与长文本策略
+### 3. `FocusProofreadCard`、列表多行换行与「上下堆叠」标签栏样式
 
-- **信息精简**：仅保留当前标号序号、分组徽章、修改/确认状态、原译文只读区（有改动时展示轻量差异高亮）、校对稿编辑区、一键恢复原译文以及底部极简动作条（上一条 / 进度 / 下一条 / 完成并下一条）。
-- **固定边缘单向生长（防视线跳动）**：浮窗随文本自动换行平滑增高，但在左右停靠时**固定顶边不动、向下生长**（底部停靠时固定底边、向上生长），避免不同字数标号切换时标题与首行译文上下跳动；超过各自最大高度上限（浮窗总高不超过视口可用高度的 55%–60%）时切换为区域内部滚动。
-- **材质可读性**：采用接近不透明的系统面板材质与柔和阴影，确保复杂黑白漫画背景上的长时间文字阅读与输入清晰稳定。
+- **固定边缘单向生长（防视线跳动）**：左右/自定义停靠锁定顶边向下生长，窄窗底部停靠锁定底边向上生长；总高上限为视口可用高度 `58%`，超限时参考区与编辑区各自内部滚动。
+- **特殊状态闭环**：支持校对新增（轻量提示条）、软删幽灵钉恢复态、队列终点完成摘要态（「切回经典校对」/「切换为全部」/「回到第一条」）、以及沉浸模式下切换顶部筛选时自动定位至新队列首项（空队列直达完成摘要）。
+- **悬停与鼠标规则打磨**：
+  - 沉浸模式下鼠标停留在当前已选中标号（或已选中软删幽灵钉）上时不再重复弹出悬停预览；悬停其他未选中标号仍正常预览。
+  - 对齐标号模式右键行为：经典校对 + 标号模式下右键直接软删标号（与翻译模式一致）；输入模式与沉浸模式下普通右键弹出菜单、`⌘ + 左/右键` 临时增删。
+- **标签栏多行自动换行 + 可选「上下堆叠」样式（通用同步受益）**：
+  - 标准列表与双栏校对表全部移除 `.lineLimit(1)` 改为多行自动换行，窄栏下不再出现省略号截断，下方条目自然顺延。
+  - 在「设置 → 通用 → 编辑器与工作区 → 列表密度」下方及「显示」菜单新增**标签栏样式（`DSLabelListStyle`：左右分栏 / 上下堆叠）**，全局生效于沉浸、经典校对与翻译模式；「上下堆叠」在窄栏下采用 `▾ 页面名` + 交替底色 + `● 01: 原译文` 与缩进 `✎ 校对稿` 垂直排布，充分利用竖向空间。
 
-### 4. 连续校对快捷键与特殊状态
+### 4. 画布平移与连续校对快捷键
 
-经典与沉浸完全共用一套快捷键配置（`ShortcutSystem.swift`）：
-
-| 操作 | 快捷键 | 行为说明 |
-| :--- | :--- | :--- |
-| 确认并下一条（跨页） | `⌘ ↩` | 校对模式下自动确认当前条并跳至下一条（可在设置中关闭自动确认退回纯跳转）。 |
-| 上一条（跨页） | `⌘ ⇧ ↩` | 回到上一条有效标号，不修改确认状态。 |
-| 跳过 / 纯移动（跨页） | `⌘ ↓` / `⌘ ↑` | 不改确认态，按顺序跨页移动。 |
-| 仅切换确认态 | `⌘ ⌥ ↩`（可配） | 切换当前条确认状态但不跳转。 |
-| 存疑标记 | `⌃ X` | 复用现有标记逻辑。 |
-| 临时增删标号与切组 | `⌘ + 左/右键`、`⌘ + 1~9` | 沿用现有编辑态机制；普通鼠标点击仅选点与手势缩放拖动，防误建标号。 |
-
-- **特殊标号处理**：
-  - 校对新增标号（Added）：原译文区收起或显示轻量“校对新增”标识。
-  - 已软删标号（Deleted Ghost）：连续跳转自动跳过；手动点击画布上的红色幽灵钉时，浮窗显示原译文并提供「恢复」按钮。
-  - 队列终点态：当前筛选队列全部完成后，浮窗展示完成摘要并提供「切回经典校对」或「切换为全部」入口。
-
-### 5. 画布平移与动效约束
-
-- 保持浮窗位置静止，仅平移背后画布：
-  - 同页相邻切换：100–160ms 短距平滑过渡。
-  - 连续快速连按：立即取消过期动画，直达最新目标。
-  - 跨页切换：待新页图像就绪后原子切换，避免空白闪烁。
-  - 系统开启「减弱动态效果」时：立即定位，零动画。
+- 复用 `ShortcutSystem.swift` 连续校对快捷键（`⌘↩` 确认并下一条，可在设置中关闭自动确认退回纯跳转；`⌘⇧↩` 上一条；`⌘↓/↑` 纯跨页移动；`⌘⌥↩` 仅切换确认态；`⌃X` 存疑标记；`⌘+1~9` 切组）。
+- 沉浸模式同页切换 `140ms` 短距平滑过渡，连按立即取消过期动画，系统开启「减弱动态效果」时零动画。
 
 ---
 
-## 阶段二：浮窗空间交互、拖动手柄与搜索抽屉联动
+## 阶段二（已完成 · `feat/macos-focus-proofreading`）：自由拖动浮窗、长按原图预览与搜索联动
 
-### 1. 双元素摆放与卡片拖动手柄
+### 1. 自由拖动浮窗、记住相对偏移与 `⌘⌥L` 快捷镜像
 
-- **可视化双元素摆放**：沉浸模式下的锚点设置界面同时展示「标号十字准星」与「半透明模拟浮窗」，支持点击定锚点并拖动浮窗定相对偏移，无需理解抽象的保护半径数值。
-- **浮窗内置拖动手柄**：在 `FocusProofreadCard` 边缘/顶部设计类似 `CanvasLeftGrabberHandle` 视觉语言的小手柄，明确提示可点击拖拽；拖动后将浮窗锚定在用户选定的视口相对位置，切换标号时保持静止，并提供「重置位置」回到默认摆放。
-- **快捷镜像与窄窗口降级**：
-  - 新增可配置快捷键（建议 `⌘ ⌥ L`）一键将浮窗镜像翻转至锚点另一侧。
-  - 窗口过窄导致浮窗越界时，按顺序降级：压缩锚点间距（下限 `48pt`） → 收窄浮窗宽度（下限 `300pt`） → 底部居中停靠（锚点上移至视口 `32%` 高度）。
+> **设计演进**：取消原计划的「设置页双元素摆放预览」，改为**直接在画布上通过浮窗顶部磨砂手柄自由拖动**并记住浮窗相对标号锚点的偏移量，交互更直观且所见即所得；「设置 → 模式」中保留经典与沉浸两套画布定位锚点的独立点选与重置入口。
 
-### 2. 长按修饰键临时预览原图
+- **浮窗顶部拖动手柄**：`FocusCardTopDragHandle` 复刻左侧抓手胶囊视觉语言，悬停抓手光标、拖动握持光标，释放后将浮窗相对标号锚点的偏移 `focusCardCustomOffset` 持久化至 `WorkspaceLayoutState`（切换标号、缩放窗口或重启后保持相对位置，支持拖入下半区且顶边仍锁定不跳动）；双击手柄或点击标题栏复位按钮一键回到默认停靠位。
+- **快捷镜像翻转（`⌘⌥L`）**：新增可配置全局快捷键 `.focusMirrorCard`（默认 `⌘⌥L`），一键将浮窗围绕标号锚点水平镜像翻转至另一侧；窄窗口仍保留逐级降级链（压缩锚点间距至 `48pt` → 收窄浮窗至 `300pt` → 底部居中停靠并将锚点上移至视口 `32%` 高度）。
 
-- 长按纯 `⌥`（Option，无其他修饰键叠加）超过 **220–250ms**，且当前 `MacTextEditor` 无中文/日文 IME `markedText`、期间无任何 `keyDown` 时，同步淡出 `FocusProofreadCard` 与画布上的标号圆点，展示纯粹漫画原图（解决标号圆点压字及确认人物表情的需求）。
-- **防误触与状态复位**：
-  - 按住 `⌥` 期间一旦收到任何普通键按下（如 `⌥⌫` 删词、`⌥←/→` 按词移动、`⌥↑/↓` 移序、`⌥;` 输入省略号等），立即取消待触发或已激活的预览，避免编辑组合键闪烁。
-  - 监听窗口失焦 / 切应用（`windowDidResignKey`、`applicationDidResignActive`），强制复位预览状态，防止 `flagsChanged` 释放事件丢失导致浮窗卡在透明态。
-- 松开 `⌥` 立即恢复浮窗与标号显示，不改变当前选中标号、不丢失光标焦点、不提交未完成编辑。
+### 2. 长按纯 `⌥`（Option）临时预览纯粹原图
 
-### 3. 右侧抽屉承接 `⌘ F` 搜索与结果展示
+- 已实现 `FocusOptionPreviewController`（默认长按阈值 `230ms`），通过 `AppDelegate` 的 `.flagsChanged` 与 `.keyDown` 监听器驱动 `CanvasViewportState.isRawImagePreviewActive`：
+  - 长按纯 `⌥`（无其他修饰键叠加）且无中文/日文 IME `markedText`、期间无任何普通按键时，同步淡出 `FocusProofreadCard`（不卸载 `MacTextEditor`，零焦点与输入态损失）与 `CanvasVisualLayer` 标号圆点/幽灵钉。
+  - 按住 `⌥` 期间一旦触发任意普通按键（`⌥⌫`、`⌥←/→`、`⌥↑/↓`、`⌥;`、`⌥⌘L` 等）立即取消待触发或已激活预览并抑制至释放 `⌥`；监听窗口失焦与切应用强制复位，杜绝卡透明态。
 
-- 在沉浸模式下按下 `⌘ F` 时，自动展开右侧可折叠抽屉（不打断中央浮窗与画布）。
-- 抽屉顶部显示搜索与替换栏，下方整块列表区域展示跨页搜索匹配结果（页码、标号序号、上下文命中片段），直接复用 Rust `DocumentSession.find_all_search_matches`。
-- 点击或键盘切换搜索命中项时，画布同步平移至目标标号，中央 `FocusProofreadCard` 同步切换文本并在编辑区内高亮命中片段；按 `Esc` 收起搜索后可按需保持或自动收起右侧抽屉。
+### 3. 右侧栏承接 `⌘F` 跨页搜索与一键收起
+
+- 修复沉浸模式浮窗 `editorTargetID` 与 `jumpToSearchMatch` 对齐问题，确保点击命中或按 `⌘G`/`⇧⌘G` 时中央浮窗同步触发金色弹跳定位气泡并滚动选中命中片段。
+- **`⌘F` 双向开关 + 智能收起**：再次按下 `⌘F` 直接收起搜索栏；若搜索前右侧标号栏原本处于收起状态，收起搜索时自动帮用户收起右侧栏（若原本就已展开或用户手动操作过侧栏，则保持展开不动）。
+- **整栏跨页结果视图**：在沉浸模式下输入搜索词后，右侧搜索框下方提供「当前页标号 | 搜索结果 (N)」轻量切换条，默认展开整栏全高搜索结果列表（含页码、序号、多行自动换行与精确 UTF-16 命中词琥珀高亮），点击任意命中项画布与浮窗同步联动。
 
 ---
 
-## 阶段三：偏好持久化、三语本地化与实机验收
+## 阶段三：三语本地化收口与实机验收
 
-- **布局状态持久化**：在 `WorkspaceLayoutState` 中独立持久化沉浸模式的浮窗位置偏好、镜像侧、自定义偏移及左右抽屉收起态。
-- **三语本地化**：在 `L10n+{ZhHans,ZhHant,English}.swift` 补齐全部新增词条并通过三语键一致性单元测试。
-- **实机手感验收**：
-  - [ ] 连续 50 条 `⌘ ↩` 校对与中/日文 IME 选词测试：零误跳转、零丢焦点、零双编辑器状态错乱。
-  - [ ] 混合四角边缘气泡、超长旁白、新增标号、软删幽灵钉与跨页跳转：浮窗不遮挡原文、不裁切、不抖动。
-  - [ ] 深色模式柔光遮罩下浮窗与漫画原图对比度清晰，长按 `⌥` 预览与释放响应顺滑。
-  - [ ] `swift test --package-path macos` 与 `cargo test --manifest-path engine/Cargo.toml` 全量通过。
+- [x] **布局与偏好持久化**：`AppSettingsStore`（`preferredProofreadPresentation`、`focusAutoConfirmOnNext`、`labelListStyle`、`focusCanvasAnchor`）与 `WorkspaceLayoutState`（`focusRightRatio`、`focusCardSide`、`focusCardCustomOffset`）全部落盘并通过重启恢复单测。
+- [x] **三语本地化**：`L10n+{ZhHans,ZhHant,English}.swift` 已补齐全部新增词条并通过三语键一致性单元测试。
+- [x] **自动化测试**：`swift test --package-path macos` 与 `cargo test --manifest-path engine/Cargo.toml` 全量通过。
+- [x] **实机手感终验**：
+  - [x] 连续 `⌘↩` 校对、筛选切换回选与中/日文 IME 选词测试：零误跳转、零丢焦点、零双编辑器状态错乱。
+  - [x] 混合四角边缘气泡、超长旁白、新增标号、软删幽灵钉、跨页跳转与 `⌘F` 跨页搜索：浮窗不遮挡原文、不裁切、不抖动。
+  - [x] 深色模式柔光遮罩下浮窗、上下堆叠标签栏与漫画原图对比度清晰，长按 `⌥` 预览与释放响应顺滑。
 
 ---
 
@@ -167,5 +128,3 @@ enum ProofreadPresentation: String, Codable {
 
 - OCR 原文识别、气泡区域自动检测、AI 辅助校对或术语库。
 - 新工程文件格式或对 v2 `.proofread.json` 的结构性破坏。
-
-> 注：原记录的「未完成筛选下撤销确认不回选」Bug 已前置修复并补齐同页/跨页回归测试，阶段一的 `⌘ ↩` → `⌘ Z` 连续校对回退闭环可直接受益。

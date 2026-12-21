@@ -63,7 +63,7 @@ struct ExportSettingsTab: View {
 
 struct ModeSettingsTab: View {
     @ObservedObject var settingsStore: AppSettingsStore
-    var beginCanvasAnchorPicking: @MainActor () -> Void = {}
+    var beginCanvasAnchorPicking: @MainActor (CanvasAnchorTarget) -> Void = { _ in }
 
     var body: some View {
         Form {
@@ -108,16 +108,21 @@ struct ModeSettingsTab: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
+                Toggle(settingsStore.t("settings.mode.focus_auto_confirm"), isOn: $settingsStore.focusAutoConfirmOnNext)
+                Text(settingsStore.t("settings.mode.focus_auto_confirm_hint"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(settingsStore.t("settings.mode.custom_anchor"))
-                        Text(anchorSummaryText)
+                        Text(anchorSummaryText(for: settingsStore.classicCanvasAnchor))
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
                     Button(settingsStore.t("settings.mode.pick_anchor")) {
-                        beginCanvasAnchorPicking()
+                        beginCanvasAnchorPicking(.classic)
                     }
                     .controlSize(.small)
 
@@ -127,13 +132,32 @@ struct ModeSettingsTab: View {
                     .controlSize(.small)
                     .disabled(settingsStore.classicCanvasAnchor.isCenter)
                 }
+
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(settingsStore.t("settings.mode.focus_custom_anchor"))
+                        Text(anchorSummaryText(for: settingsStore.focusCanvasAnchor))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(settingsStore.t("settings.mode.pick_anchor")) {
+                        beginCanvasAnchorPicking(.focus)
+                    }
+                    .controlSize(.small)
+
+                    Button(settingsStore.t("settings.mode.reset_anchor")) {
+                        settingsStore.resetFocusCanvasAnchor()
+                    }
+                    .controlSize(.small)
+                    .disabled(settingsStore.focusCanvasAnchor.isCenter)
+                }
             }
         }
         .formStyle(.grouped)
     }
 
-    private var anchorSummaryText: String {
-        let a = settingsStore.classicCanvasAnchor
+    private func anchorSummaryText(for a: CanvasViewportAnchor) -> String {
         let xPct = Int((a.x * 100).rounded())
         let yPct = Int((a.y * 100).rounded())
         if a.isCenter {

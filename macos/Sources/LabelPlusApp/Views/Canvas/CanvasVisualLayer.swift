@@ -26,6 +26,7 @@ struct CanvasVisualLayer: View {
     let textOpaque: Bool
     let selectedHighlightStyle: LabelSelectedHighlightStyle
     let darkModeCanvasDimOpacity: Double
+    var hideLabelPins: Bool = false
 
     private var diffStatusByCandidateIndex: [UInt32: LabelDiffStatus] {
         guard showReviewOverlays, let pageDiff else { return [:] }
@@ -111,6 +112,7 @@ struct CanvasVisualLayer: View {
                     // Avoid prematurely plotting pins/overlays on the 720x1000 fallback box while
                     // an uncached page image is still decoding asynchronously.
                     if cachedImage != nil || !isLoadingImage {
+                        Group {
                         // Dual-File Proofread Mode ghost overlays (moved connectors & deleted reference pins)
                         if showReviewOverlays && (!movedEntries.isEmpty || !deletedEntries.isEmpty) {
                         Canvas { ctx, size in
@@ -199,6 +201,9 @@ struct CanvasVisualLayer: View {
                                 y: CGFloat(label.y) * metrics.scaledSize.height
                             )
                         }
+                        }
+                        .opacity(hideLabelPins ? 0.0 : 1.0)
+                        .animation(appearance.reduceMotion ? nil : .easeOut(duration: 0.12), value: hideLabelPins)
                     }
                 }
                 .frame(width: metrics.scaledSize.width, height: metrics.scaledSize.height)
