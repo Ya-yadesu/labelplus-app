@@ -7,6 +7,7 @@
 /macos/Packages/LabelPlusEngine/Artifacts/
 /macos/Packages/LabelPlusEngine/Sources/LabelPlusEngine/Generated/
 /macos/Tests/42/
+/macos/Tests/23/
 
 # Xcode & macOS
 *.xcodeproj/xcuserdata/
