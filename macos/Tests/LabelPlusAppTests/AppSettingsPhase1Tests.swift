@@ -64,7 +64,7 @@ final class AppSettingsPhase1Tests: XCTestCase {
                 rules: reloaded.ligatureRules
             )
         )
-        XCTAssertEqual(text1.replacingCharacters(in: match1.replaceRange, with: match1.replacement), "今天天气真好⭐")
+        XCTAssertEqual(text1.replacingCharacters(in: match1.replaceRange, with: match1.replacement), "今天天气真好☆")
 
         let text2 = "\\(" as NSString
         let match2 = try XCTUnwrap(
@@ -85,7 +85,7 @@ final class AppSettingsPhase1Tests: XCTestCase {
                 rules: reloaded.ligatureRules
             )
         )
-        XCTAssertEqual(text3.replacingCharacters(in: match3.replaceRange, with: match3.replacement), "前置文本😀12345678901⭐")
+        XCTAssertEqual(text3.replacingCharacters(in: match3.replaceRange, with: match3.replacement), "前置文本😀12345678901☆")
         XCTAssertNil(
             LigatureEngine.matchReplacement(
                 in: "这是一段不含反斜杠的普通长译文" as NSString,

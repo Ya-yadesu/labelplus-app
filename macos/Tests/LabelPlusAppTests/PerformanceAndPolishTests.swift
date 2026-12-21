@@ -200,7 +200,7 @@ final class PerformanceAndPolishTests: XCTestCase {
             LigatureRuleItem(trigger: "c", replacement: "©"),
             LigatureRuleItem(trigger: "cc", replacement: "◎"),
             LigatureRuleItem(trigger: "st", replacement: "☆"),
-            LigatureRuleItem(trigger: "star", replacement: "⭐"),
+            LigatureRuleItem(trigger: "star", replacement: "☆"),
             LigatureRuleItem(trigger: "music", replacement: "♪"),
         ]
         let warnings = LigatureEngine.detectPrefixShadowing(in: shadowedRules)
@@ -217,7 +217,7 @@ final class PerformanceAndPolishTests: XCTestCase {
         let dupRules = [
             LigatureRuleItem(trigger: "cc", replacement: "◎"),
             LigatureRuleItem(trigger: "cc", replacement: "○"),
-            LigatureRuleItem(trigger: "star", replacement: "⭐"),
+            LigatureRuleItem(trigger: "star", replacement: "☆"),
         ]
         XCTAssertEqual(LigatureEngine.detectDuplicateTriggers(in: dupRules), ["cc"])
     }

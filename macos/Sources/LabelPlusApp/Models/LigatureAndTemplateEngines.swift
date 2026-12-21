@@ -17,7 +17,7 @@ struct LigatureRuleItem: Identifiable, Codable, Equatable {
         LigatureRuleItem(trigger: ")", replacement: "」"),
         LigatureRuleItem(trigger: "（", replacement: "『"),
         LigatureRuleItem(trigger: "）", replacement: "』"),
-        LigatureRuleItem(trigger: "star", replacement: "⭐"),
+        LigatureRuleItem(trigger: "star", replacement: "☆"),
         LigatureRuleItem(trigger: "square", replacement: "♢"),
         LigatureRuleItem(trigger: "heart", replacement: "♡"),
         LigatureRuleItem(trigger: "music", replacement: "♪"),
@@ -36,7 +36,7 @@ struct QuickInputItem: Identifiable, Codable, Equatable {
     }
 
     static let defaultItems: [QuickInputItem] = [
-        "「", "」", "『", "』", "⭐", "♢", "♡", "♪", "◎", "※", "♥",
+        "「", "」", "『", "』", "☆", "♢", "♡", "♪", "◎", "※", "♥",
     ].map { QuickInputItem(text: $0) }
 }
 
