@@ -64,8 +64,7 @@ extension L10n {
         // Settings tabs
         "tab.general": "General",
         "tab.group": "Groups",
-        "tab.ligature": "Ligature",
-        "tab.quick_input": "Quick Input",
+        "tab.ligature": "Ligatures & Input",
         "tab.shortcut": "Shortcuts",
         "tab.export": "Export",
         "tab.mode": "Mode",
@@ -214,24 +213,20 @@ extension L10n {
         "settings.group.warn_duplicate": "Duplicate preset group name \"%@\".",
         "settings.group.warn_none_selected": "No valid preset is checked for \"Create on New\"; new projects will fall back to defaults.",
 
-        // Settings: Ligature
-        "settings.ligature.desc": "Example: from * to ※. Typing \\* in the editor replaces it with ※ immediately (inactive during IME composition).",
-        "settings.ligature.col_from": "From (trigger without \\)",
-        "settings.ligature.col_to": "To (replacement)",
-        "settings.ligature.empty": "No ligature rules. Click \"Add Rule\" below to create one.",
-        "settings.ligature.trigger_placeholder": "Trigger",
-        "settings.ligature.replacement_placeholder": "Replacement",
-        "settings.ligature.add": "Add Rule",
+        // Settings: Ligature & Quick Input (unified)
+        "settings.ligature.desc": "Typing \\trigger in the editor replaces it automatically (inactive during IME composition). Items checked for Quick Input also appear in the editor's right-click menu; leave trigger blank for quick-input-only phrases.",
+        "settings.ligature.col_from": "Trigger (opt.)",
+        "settings.ligature.col_to": "Symbol / Phrase",
+        "settings.ligature.col_quick_input": "Quick Input",
+        "settings.ligature.quick_input_toggle_help": "Show this item in the editor's right-click \"Quick Input\" menu",
+        "settings.ligature.empty": "No ligature or quick-input entries. Click \"Add Entry\" below to create one.",
+        "settings.ligature.trigger_placeholder": "Optional",
+        "settings.ligature.replacement_placeholder": "Symbol or phrase",
+        "settings.ligature.add": "Add Entry",
         "settings.ligature.warn_dup_banner": "Duplicate triggers detected (%@): when multiple rules share a trigger, only the last one applies.",
         "settings.ligature.warn_shadow_banner": "Prefix shadowing detected (%@): shorter triggers fire immediately as you type, preventing longer triggers from firing.",
         "settings.ligature.warn_dup_row": "Duplicate trigger \"\\%@\" — only the last rule takes effect",
         "settings.ligature.warn_shadow_row": "Shadowed by prefix \"\\%@\" — typing \"\\%@\" will trigger the shorter rule first",
-
-        // Settings: Quick Input
-        "settings.quick_input.desc": "Right-click the translation editor → \"Quick Input\" to insert these frequently used symbols or phrases.",
-        "settings.quick_input.empty": "No quick input phrases. Click \"Add Phrase\" below to create one.",
-        "settings.quick_input.placeholder": "Symbol or phrase",
-        "settings.quick_input.add": "Add Phrase",
 
         // Settings: Shortcuts
         "settings.shortcut.desc": "Click a shortcut button on the right and press a new key combination; press Esc to cancel or click reset.",
@@ -647,5 +642,14 @@ extension L10n {
         "snr.regex_err.badge": "Regex Error",
         "snr.regex_err.lookaround": "Look-around assertions ((?=...) / (?<=...)) are not supported",
         "snr.regex_err.backreference": "Backreferences (\\1, \\2) are not supported",
+        "settings.mode.overscroll_stage": "Free Overscroll Stage (Edge Positioning)",
+        "settings.mode.overscroll_stage_hint": "Adds dynamic margins around the page so corner speech bubbles can pan freely to the target anchor",
+        "settings.mode.custom_anchor": "Label Focus Anchor",
+        "settings.mode.pick_anchor": "Pick on Canvas…",
+        "settings.mode.reset_anchor": "Reset Center",
+        "settings.mode.anchor_center_fmt": "Default Center (X %d%% · Y %d%%)",
+        "settings.mode.anchor_custom_fmt": "Custom Anchor (X %d%% · Y %d%%)",
+        "canvas.anchor_picker.banner": "Click on the canvas to set label focus anchor, or press Esc to cancel",
+        "canvas.anchor_picker.saved_fmt": "Updated label focus anchor (X %d%% · Y %d%%)",
     ]
 }

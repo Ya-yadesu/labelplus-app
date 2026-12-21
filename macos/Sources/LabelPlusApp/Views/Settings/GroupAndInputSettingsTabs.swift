@@ -35,21 +35,21 @@ struct GroupSettingsTab: View {
                 .padding(.top, 12)
 
             // Header
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Text(settingsStore.t("settings.group.col_name"))
                     .font(.caption.weight(.semibold))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(settingsStore.t("settings.group.col_color"))
                     .font(.caption.weight(.semibold))
-                    .frame(width: 120, alignment: .leading)
+                    .frame(width: 104, alignment: .leading)
                 Text(settingsStore.t("settings.group.col_create_on_new"))
                     .font(.caption.weight(.semibold))
-                    .frame(width: 100, alignment: .center)
+                    .frame(width: 78, alignment: .center)
                 Text(settingsStore.t("common.actions"))
                     .font(.caption.weight(.semibold))
-                    .frame(width: 54, alignment: .center)
+                    .frame(width: 42, alignment: .center)
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 18)
 
             Divider()
 
@@ -65,11 +65,11 @@ struct GroupSettingsTab: View {
             } else {
                 List {
                     ForEach($settingsStore.presetGroups) { $item in
-                        HStack(spacing: 12) {
+                        HStack(spacing: 10) {
                             TextField(settingsStore.t("settings.group.placeholder"), text: $item.name)
                                 .textFieldStyle(.roundedBorder)
 
-                            HStack(spacing: 6) {
+                            HStack(spacing: 5) {
                                 ColorPicker(
                                     "",
                                     selection: Binding(
@@ -83,12 +83,12 @@ struct GroupSettingsTab: View {
                                     .font(.caption.monospaced())
                                     .foregroundStyle(.secondary)
                             }
-                            .frame(width: 120, alignment: .leading)
+                            .frame(width: 104, alignment: .leading)
 
                             Toggle("", isOn: $item.createOnNew)
                                 .labelsHidden()
                                 .disabled(item.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                .frame(width: 100, alignment: .center)
+                                .frame(width: 78, alignment: .center)
 
                             Button(role: .destructive) {
                                 settingsStore.presetGroups.removeAll { $0.id == item.id }
@@ -96,7 +96,7 @@ struct GroupSettingsTab: View {
                                 Image(systemName: "trash")
                             }
                             .buttonStyle(.borderless)
-                            .frame(width: 54, alignment: .center)
+                            .frame(width: 42, alignment: .center)
                             .help(settingsStore.t("settings.group.delete_help"))
                         }
                         .padding(.vertical, 2)
@@ -214,18 +214,21 @@ struct LigatureSettingsTab: View {
                 .padding(.horizontal, 16)
             }
 
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Text(settingsStore.t("settings.ligature.col_from"))
                     .font(.caption.weight(.semibold))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(width: 118, alignment: .leading)
                 Text(settingsStore.t("settings.ligature.col_to"))
                     .font(.caption.weight(.semibold))
                     .frame(maxWidth: .infinity, alignment: .leading)
+                Text(settingsStore.t("settings.ligature.col_quick_input"))
+                    .font(.caption.weight(.semibold))
+                    .frame(width: 68, alignment: .center)
                 Text(settingsStore.t("common.actions"))
                     .font(.caption.weight(.semibold))
-                    .frame(width: 54, alignment: .center)
+                    .frame(width: 38, alignment: .center)
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 18)
 
             Divider()
 
@@ -244,7 +247,7 @@ struct LigatureSettingsTab: View {
                         let blocker = shadowMap[rule.trigger]
                         let isDuplicate = duplicates.contains(rule.trigger)
                         VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 12) {
+                            HStack(spacing: 10) {
                                 HStack(spacing: 4) {
                                     Text("\\")
                                         .font(.body.monospaced())
@@ -252,11 +255,17 @@ struct LigatureSettingsTab: View {
                                     TextField(settingsStore.t("settings.ligature.trigger_placeholder"), text: $rule.trigger)
                                         .textFieldStyle(.roundedBorder)
                                 }
-                                .frame(maxWidth: .infinity)
+                                .frame(width: 118)
 
                                 TextField(settingsStore.t("settings.ligature.replacement_placeholder"), text: $rule.replacement)
                                     .textFieldStyle(.roundedBorder)
                                     .frame(maxWidth: .infinity)
+
+                                Toggle("", isOn: $rule.showInQuickInput)
+                                    .labelsHidden()
+                                    .disabled(rule.replacement.isEmpty)
+                                    .frame(width: 68, alignment: .center)
+                                    .help(settingsStore.t("settings.ligature.quick_input_toggle_help"))
 
                                 Button(role: .destructive) {
                                     settingsStore.ligatureRules.removeAll { $0.id == rule.id }
@@ -264,7 +273,7 @@ struct LigatureSettingsTab: View {
                                     Image(systemName: "trash")
                                 }
                                 .buttonStyle(.borderless)
-                                .frame(width: 54, alignment: .center)
+                                .frame(width: 38, alignment: .center)
                             }
 
                             if isDuplicate {
@@ -301,7 +310,9 @@ struct LigatureSettingsTab: View {
                 }
                 Spacer()
                 Button {
-                    settingsStore.ligatureRules.append(LigatureRuleItem(trigger: "", replacement: ""))
+                    settingsStore.ligatureRules.append(
+                        LigatureRuleItem(trigger: "", replacement: "", showInQuickInput: true)
+                    )
                 } label: {
                     Label(settingsStore.t("settings.ligature.add"), systemImage: "plus")
                 }
@@ -312,69 +323,5 @@ struct LigatureSettingsTab: View {
     }
 }
 
-// MARK: - 4. Quick Input Tab
-
-struct QuickInputSettingsTab: View {
-    @ObservedObject var settingsStore: AppSettingsStore
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(settingsStore.t("settings.quick_input.desc"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-
-            Divider()
-
-            if settingsStore.quickInputItems.isEmpty {
-                Spacer()
-                HStack {
-                    Spacer()
-                    Text(settingsStore.t("settings.quick_input.empty"))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                }
-                Spacer()
-            } else {
-                List {
-                    ForEach($settingsStore.quickInputItems) { $item in
-                        HStack(spacing: 12) {
-                            TextField(settingsStore.t("settings.quick_input.placeholder"), text: $item.text)
-                                .textFieldStyle(.roundedBorder)
-
-                            Button(role: .destructive) {
-                                settingsStore.quickInputItems.removeAll { $0.id == item.id }
-                            } label: {
-                                Image(systemName: "trash")
-                            }
-                            .buttonStyle(.borderless)
-                            .frame(width: 40, alignment: .center)
-                        }
-                        .padding(.vertical, 2)
-                    }
-                }
-                .listStyle(.inset)
-            }
-
-            Divider()
-
-            HStack {
-                Button(settingsStore.t("common.restore_defaults")) {
-                    settingsStore.quickInputItems = QuickInputItem.defaultItems
-                }
-                Spacer()
-                Button {
-                    settingsStore.quickInputItems.append(QuickInputItem(text: ""))
-                } label: {
-                    Label(settingsStore.t("settings.quick_input.add"), systemImage: "plus")
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 12)
-        }
-    }
-}
-
-// MARK: - 5. Shortcuts Tab
+// MARK: - 4. Shortcuts Tab
 

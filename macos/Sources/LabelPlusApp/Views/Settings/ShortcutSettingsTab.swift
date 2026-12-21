@@ -57,7 +57,7 @@ struct ShortcutSettingsTab: View {
                     }
                 }
             }
-            .listStyle(.inset)
+            .listStyle(.inset(alternatesRowBackgrounds: true))
 
             if !conflictMessages.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
@@ -137,7 +137,7 @@ struct ShortcutSettingsTab: View {
             .disabled(!isCustom)
             .help(settingsStore.f("settings.shortcut.reset_single_help", action.defaultBinding.displayString))
         }
-        .padding(.vertical, 1)
+        .padding(.vertical, 2)
     }
 
     private func updateRecordingMonitor(active: Bool) {

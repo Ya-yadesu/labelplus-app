@@ -110,6 +110,17 @@ final class ExportPreviewContextState: ObservableObject {
 struct SettingsActions {
     let checkForUpdates: @MainActor () async -> Void
     let applyPresetColors: @MainActor () -> Void
+    let beginCanvasAnchorPicking: @MainActor () -> Void
+
+    init(
+        checkForUpdates: @escaping @MainActor () async -> Void,
+        applyPresetColors: @escaping @MainActor () -> Void,
+        beginCanvasAnchorPicking: @escaping @MainActor () -> Void = {}
+    ) {
+        self.checkForUpdates = checkForUpdates
+        self.applyPresetColors = applyPresetColors
+        self.beginCanvasAnchorPicking = beginCanvasAnchorPicking
+    }
 }
 
 /// Isolated high-frequency canvas viewport state (zoom scale, viewport size, and
@@ -120,4 +131,5 @@ final class CanvasViewportState: ObservableObject {
     @Published var scale: Double = 0.8
     @Published var viewportSize: CGSize = .zero
     @Published var centerRequest: CanvasCenterRequest?
+    @Published var isPickingAnchor: Bool = false
 }

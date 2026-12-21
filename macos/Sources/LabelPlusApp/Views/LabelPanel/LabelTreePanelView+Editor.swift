@@ -149,7 +149,7 @@ extension LabelTreePanelView {
                         textInset: DS.Metrics.editorInset,
                         lineSpacing: DS.ContentTypography.editorLineSpacing(for: settingsStore.editorFontSize),
                         ligatureRules: settingsStore.ligatureRules,
-                        quickInputItems: settingsStore.quickInputItems,
+                        quickInputPhrases: settingsStore.quickInputPhrases,
                         onAdjustFontSize: { delta in
                             settingsStore.adjustEditorFontSize(delta: delta)
                         }

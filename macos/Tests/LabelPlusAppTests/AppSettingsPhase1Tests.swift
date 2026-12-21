@@ -64,7 +64,7 @@ final class AppSettingsPhase1Tests: XCTestCase {
                 rules: reloaded.ligatureRules
             )
         )
-        XCTAssertEqual(text1.replacingCharacters(in: match1.replaceRange, with: match1.replacement), "今天天气真好⭐")
+        XCTAssertEqual(text1.replacingCharacters(in: match1.replaceRange, with: match1.replacement), "今天天气真好☆")
 
         let text2 = "\\(" as NSString
         let match2 = try XCTUnwrap(
@@ -85,7 +85,7 @@ final class AppSettingsPhase1Tests: XCTestCase {
                 rules: reloaded.ligatureRules
             )
         )
-        XCTAssertEqual(text3.replacingCharacters(in: match3.replaceRange, with: match3.replacement), "前置文本😀12345678901⭐")
+        XCTAssertEqual(text3.replacingCharacters(in: match3.replaceRange, with: match3.replacement), "前置文本😀12345678901☆")
         XCTAssertNil(
             LigatureEngine.matchReplacement(
                 in: "这是一段不含反斜杠的普通长译文" as NSString,
@@ -93,6 +93,48 @@ final class AppSettingsPhase1Tests: XCTestCase {
                 rules: reloaded.ligatureRules
             )
         )
+
+        // Unified quickInputPhrases derives from ligatureRules (including quick-input-only empty-trigger items)
+        XCTAssertTrue(reloaded.quickInputPhrases.contains("☆"))
+        XCTAssertTrue(reloaded.quickInputPhrases.contains("♥"))
+        reloaded.ligatureRules = [
+            LigatureRuleItem(trigger: "star", replacement: "☆", showInQuickInput: true),
+            LigatureRuleItem(trigger: "hidden", replacement: "※", showInQuickInput: false),
+            LigatureRuleItem(trigger: "", replacement: "纯快捷短语", showInQuickInput: true),
+            LigatureRuleItem(trigger: "dup", replacement: "☆", showInQuickInput: true),
+        ]
+        XCTAssertEqual(reloaded.quickInputPhrases, ["☆", "纯快捷短语"])
+        XCTAssertTrue(LigatureEngine.detectDuplicateTriggers(in: reloaded.ligatureRules).isEmpty)
+
+        // Legacy persisted JSON with separate `quickInputItems` migrates losslessly into `ligatureRules`
+        let legacyJSON = """
+        {
+            "ligatureRules": [
+                {"id": "\(UUID().uuidString)", "trigger": "star", "replacement": "☆"},
+                {"id": "\(UUID().uuidString)", "trigger": "cc", "replacement": "◎"}
+            ],
+            "quickInputItems": [
+                {"id": "\(UUID().uuidString)", "text": "☆"},
+                {"id": "\(UUID().uuidString)", "text": "自定义短语"}
+            ]
+        }
+        """
+        let legacySuite = "com.labelplus.legacy_quick.\(UUID().uuidString)"
+        let legacyDefaults = try XCTUnwrap(UserDefaults(suiteName: legacySuite))
+        defer { UserDefaults(suiteName: legacySuite)?.removePersistentDomain(forName: legacySuite) }
+        legacyDefaults.set(Data(legacyJSON.utf8), forKey: "settings")
+        let migratedStore = AppSettingsStore(
+            userDefaults: legacyDefaults,
+            storageKey: "settings",
+            secretStore: InMemorySecretStore()
+        )
+        XCTAssertEqual(migratedStore.ligatureRules.count, 3)
+        XCTAssertTrue(migratedStore.ligatureRules[0].showInQuickInput)
+        XCTAssertFalse(migratedStore.ligatureRules[1].showInQuickInput)
+        XCTAssertEqual(migratedStore.ligatureRules[2].trigger, "")
+        XCTAssertEqual(migratedStore.ligatureRules[2].replacement, "自定义短语")
+        XCTAssertTrue(migratedStore.ligatureRules[2].showInQuickInput)
+        XCTAssertEqual(migratedStore.quickInputPhrases, ["☆", "自定义短语"])
 
         // Export template substitution
         let exportBase = ExportTemplateFormatter.resolveBaseName(

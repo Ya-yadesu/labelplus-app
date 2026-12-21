@@ -86,6 +86,8 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
             scale: 0.8,
             viewportSize: CGSize(width: 600, height: 600)
         )
+        var lastStageInsets: CanvasStageInsets = .standard
+        var lastLayoutViewportSize: CGSize = .zero
         var lastHandledCenterToken: Int?
         var lastReportedViewportSize: CGSize = .zero
         var isSpacePressed: Bool = false
@@ -114,14 +116,41 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
             CGFloat(settingsStore.labelRadius * currentScale)
         }
 
+        func activeStageInsets(for viewportSize: CGSize) -> CanvasStageInsets {
+            CanvasViewportMath.stageInsets(
+                viewportSize: viewportSize,
+                anchor: settingsStore.classicCanvasAnchor,
+                overscrollEnabled: settingsStore.overscrollStageEnabled
+            )
+        }
+
         func handleViewportResize(_ newSize: CGSize) {
             guard newSize.width > 1, newSize.height > 1 else { return }
             let changed = abs(newSize.width - lastReportedViewportSize.width) > 0.5
                 || abs(newSize.height - lastReportedViewportSize.height) > 0.5
             guard changed else { return }
+            let previousSize = lastLayoutViewportSize
             lastReportedViewportSize = newSize
 
-            updateDocumentLayout(preservingOrigin: scrollView?.contentView.bounds.origin)
+            let preservedOrigin: CGPoint?
+            if previousSize.width > 1,
+               previousSize.height > 1,
+               let currentOrigin = scrollView?.contentView.bounds.origin {
+                let nextInsets = activeStageInsets(for: newSize)
+                preservedOrigin = CanvasViewportMath.viewportResizeAnchoredOrigin(
+                    oldViewportSize: previousSize,
+                    newViewportSize: newSize,
+                    baseSize: baseSize,
+                    scale: currentScale,
+                    currentClipOrigin: currentOrigin,
+                    oldStageInsets: lastStageInsets,
+                    newStageInsets: nextInsets
+                )
+            } else {
+                preservedOrigin = scrollView?.contentView.bounds.origin
+            }
+
+            updateDocumentLayout(preservingOrigin: preservedOrigin)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 if self.delegate.canvasViewportSize != newSize {
@@ -149,10 +178,13 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
             let oldBaseSize = self.baseSize
             self.baseSize = baseSize
 
+            let vp = viewportSize
+            let nextInsets = activeStageInsets(for: vp)
+            let insetsChanged = lastLayoutViewportSize.width > 1 && nextInsets != lastStageInsets
+
             var targetOrigin: CGPoint?
-            if abs(newScale - oldScale) > 0.0001 {
-                // External scale change (slider, 100%, Fit): zoom smoothly around the center of viewport
-                let vp = viewportSize
+            if abs(newScale - oldScale) > 0.0001 || insetsChanged {
+                // External scale or stage-insets change: keep viewport center visually anchored
                 let clipOrigin = scrollView?.contentView.bounds.origin ?? .zero
                 let anchor = CGPoint(x: vp.width * 0.5, y: vp.height * 0.5)
                 targetOrigin = CanvasViewportMath.zoomAnchoredOrigin(
@@ -162,7 +194,9 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
                     newBaseSize: baseSize,
                     viewportSize: vp,
                     currentClipOrigin: clipOrigin,
-                    anchorInViewport: anchor
+                    anchorInViewport: anchor,
+                    oldStageInsets: lastStageInsets,
+                    newStageInsets: nextInsets
                 )
                 currentScale = newScale
             }
@@ -191,6 +225,7 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
 
             cancelOngoingClipAnimation()
             let vp = viewportSize
+            let insets = activeStageInsets(for: vp)
             let clipOrigin = scrollView?.contentView.bounds.origin ?? .zero
             let nextOrigin = CanvasViewportMath.zoomAnchoredOrigin(
                 oldScale: currentScale,
@@ -199,7 +234,9 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
                 newBaseSize: baseSize,
                 viewportSize: vp,
                 currentClipOrigin: clipOrigin,
-                anchorInViewport: anchorInViewport
+                anchorInViewport: anchorInViewport,
+                oldStageInsets: insets,
+                newStageInsets: insets
             )
 
             currentScale = newScale
@@ -215,15 +252,19 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
             let vp = viewportSize
             guard vp.width > 10, vp.height > 10 else { return }
 
-            let targetOrigin = CanvasViewportMath.centeredClipOrigin(
+            let insets = activeStageInsets(for: vp)
+            let targetOrigin = CanvasViewportMath.anchoredClipOrigin(
                 normalizedX: x,
                 normalizedY: y,
+                anchorInViewport: settingsStore.classicCanvasAnchor,
                 baseSize: baseSize,
                 scale: currentScale,
-                viewportSize: vp
+                viewportSize: vp,
+                stageInsets: insets
             )
 
-            if animated {
+            let shouldAnimate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            if shouldAnimate {
                 NSAnimationContext.runAnimationGroup { ctx in
                     ctx.duration = 0.22
                     ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -246,12 +287,16 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
         func updateDocumentLayout(preservingOrigin desiredOrigin: CGPoint?) {
             guard let scrollView, let docView = documentView else { return }
             let vp = viewportSize
+            let insets = activeStageInsets(for: vp)
             let metrics = CanvasViewportMath.layoutMetrics(
                 baseSize: baseSize,
                 scale: currentScale,
-                viewportSize: vp
+                viewportSize: vp,
+                stageInsets: insets
             )
             currentMetrics = metrics
+            lastStageInsets = insets
+            lastLayoutViewportSize = vp
 
             if docView.frame.size != metrics.documentSize {
                 docView.frame = CGRect(origin: .zero, size: metrics.documentSize)

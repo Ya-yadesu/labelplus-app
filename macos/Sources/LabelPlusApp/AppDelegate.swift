@@ -11,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var digitSequencer = CanvasDigitGroupSequencer()
     private let workspaceWindows = NSHashTable<NSWindow>.weakObjects()
     private let settingsWindows = NSHashTable<NSWindow>.weakObjects()
+    private var hiddenSettingsDuringAnchorPick: [NSWindow] = []
+    private var anchorPickResignObserver: NSObjectProtocol?
     weak var viewModel: WorkspaceViewModel?
 
     func bind(to viewModel: WorkspaceViewModel) {
@@ -18,6 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         self.viewModel = viewModel
+        viewModel.onAnchorPickingEnded = { [weak self] in
+            self?.restoreSettingsAfterAnchorPicking()
+        }
         languageChangeCancellable = viewModel.settingsStore.$appLanguage
             .dropFirst()
             .sink { [weak self] _ in
@@ -47,6 +52,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !settingsWindows.contains(window) {
             settingsWindows.add(window)
         }
+        let minSize = NSSize(width: 560, height: 500)
+        let maxSize = NSSize(width: 640, height: 820)
+        window.contentMinSize = minSize
+        window.contentMaxSize = maxSize
+
+        // Override any oversized autosaved Settings frame (e.g. legacy 800pt width)
+        if window.contentLayoutRect.width > maxSize.width + 1 {
+            let targetWidth: CGFloat = 580
+            let currentFrame = window.frame
+            let deltaW = currentFrame.width - targetWidth
+            let newFrame = NSRect(
+                x: currentFrame.origin.x + deltaW * 0.5,
+                y: currentFrame.origin.y,
+                width: targetWidth,
+                height: max(currentFrame.height, minSize.height)
+            )
+            window.setFrame(newFrame, display: true, animate: false)
+        }
     }
 
     func isWorkspaceWindow(_ window: NSWindow) -> Bool {
@@ -61,6 +84,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let rawID = window.identifier?.rawValue else { return false }
         return rawID == "com_apple_SwiftUI_Settings_window"
             || rawID.localizedCaseInsensitiveContains("settings")
+    }
+
+    func beginCanvasAnchorPickingFromSettings() {
+        guard let viewModel else { return }
+        guard let mainWindow = workspaceWindows.allObjects.first(where: { $0.isVisible || $0.isMiniaturized }) else {
+            return
+        }
+
+        // Collect all visible settings windows and fade them out non-destructively (Full-Screen Space safe).
+        var visibleSettings: [NSWindow] = settingsWindows.allObjects.filter { $0.isVisible }
+        for win in NSApp.windows where Self.isSettingsWindowIdentifier(win) && win.isVisible {
+            if !visibleSettings.contains(where: { $0 === win }) {
+                visibleSettings.append(win)
+            }
+        }
+        hiddenSettingsDuringAnchorPick = visibleSettings
+        for win in visibleSettings {
+            win.alphaValue = 0.0
+            win.ignoresMouseEvents = true
+        }
+
+        viewModel.beginCanvasAnchorPicking()
+
+        if mainWindow.isMiniaturized {
+            mainWindow.deminiaturize(nil)
+        }
+        mainWindow.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+
+        if let anchorPickResignObserver {
+            NotificationCenter.default.removeObserver(anchorPickResignObserver)
+        }
+        anchorPickResignObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification,
+            object: mainWindow,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.viewModel?.viewportState.isPickingAnchor == true else { return }
+                self.viewModel?.cancelCanvasAnchorPicking()
+            }
+        }
+    }
+
+    func restoreSettingsAfterAnchorPicking() {
+        if let anchorPickResignObserver {
+            NotificationCenter.default.removeObserver(anchorPickResignObserver)
+            self.anchorPickResignObserver = nil
+        }
+        let toRestore = hiddenSettingsDuringAnchorPick
+        hiddenSettingsDuringAnchorPick.removeAll()
+        for win in toRestore {
+            win.alphaValue = 1.0
+            win.ignoresMouseEvents = false
+            if win.isVisible {
+                win.makeKeyAndOrderFront(nil)
+            }
+        }
     }
 
     func closeSettingsWindowsIfNoWorkspaceRemains(excluding closingWindow: NSWindow? = nil) {
@@ -126,12 +207,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                       self.isWorkspaceWindow(closingWindow) else {
                     return
                 }
+                if self.viewModel?.viewportState.isPickingAnchor == true {
+                    self.viewModel?.cancelCanvasAnchorPicking()
+                }
                 self.closeSettingsWindowsIfNoWorkspaceRemains(excluding: closingWindow)
             }
         }
 
-        // Dispatch canvas-scoped & non-menu shortcuts strictly inside registered workspace windows
-        // when focus is NOT in any text input and no sheet/panel/alert is active.
+        // Dispatch anchor-pick Esc, ⌘+1~9 quick category switching, and canvas-scoped shortcuts
+        // strictly inside registered workspace windows when no sheet/panel/alert is active.
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self,
                   let viewModel = self.viewModel,
@@ -140,16 +224,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                   window === NSApp.keyWindow,
                   window.sheetParent == nil,
                   window.attachedSheet == nil,
-                  !(window is NSPanel),
-                  !(window.firstResponder is NSText) else {
+                  !(window is NSPanel) else {
                 self?.digitSequencer.reset()
+                return event
+            }
+
+            // 0a. Esc cancels active one-shot canvas anchor picking regardless of responder
+            if viewModel.viewportState.isPickingAnchor, event.keyCode == 53 {
+                viewModel.cancelCanvasAnchorPicking()
+                return nil
+            }
+
+            let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+
+            // 0b. `⌘ + 1~9` quick category switching (works even while typing in the translation editor).
+            // Only consumes digits within `1...categories.count` so `⌘9` preserves Zoom-to-Fit when < 9 groups.
+            if flags == .command,
+               let chars = event.charactersIgnoringModifiers,
+               chars.count == 1,
+               let digit = Int(chars),
+               (1...9).contains(digit),
+               digit <= viewModel.snapshot.categories.count {
+                if viewModel.applyCategoryToSelectedLabelOrActive(byNumber: digit) {
+                    return nil
+                }
+            }
+
+            guard !(window.firstResponder is NSText) else {
+                self.digitSequencer.reset()
                 return event
             }
 
             let store = viewModel.settingsStore
 
             // 1. Digit group switching (1-9 direct, 0xx multi-digit with timeout) when no modifier is held
-            let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
             if flags.isEmpty,
                let chars = event.charactersIgnoringModifiers,
                chars.count == 1,
@@ -211,6 +319,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NotificationCenter.default.removeObserver(windowCloseObserver)
             self.windowCloseObserver = nil
         }
+        if let anchorPickResignObserver {
+            NotificationCenter.default.removeObserver(anchorPickResignObserver)
+            self.anchorPickResignObserver = nil
+        }
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
@@ -224,6 +336,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let windowCloseObserver {
             NotificationCenter.default.removeObserver(windowCloseObserver)
+        }
+        if let anchorPickResignObserver {
+            NotificationCenter.default.removeObserver(anchorPickResignObserver)
         }
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)

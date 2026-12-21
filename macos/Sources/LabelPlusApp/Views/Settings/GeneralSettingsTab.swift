@@ -24,7 +24,6 @@ struct GeneralSettingsTab: View {
                     }
                 }
                 .pickerStyle(.menu)
-                .frame(maxWidth: 340)
 
                 Text(settingsStore.t("settings.general.language_hint"))
                     .font(DS.Typography.caption)
@@ -54,7 +53,6 @@ struct GeneralSettingsTab: View {
                     }
                 }
                 .pickerStyle(.menu)
-                .frame(maxWidth: 360)
 
                 Toggle(settingsStore.t("settings.general.auto_open_last"), isOn: $settingsStore.autoOpenLastFile)
                 Toggle(settingsStore.t("settings.general.auto_backup"), isOn: $settingsStore.autoCheckBackup)
@@ -107,7 +105,7 @@ struct GeneralSettingsTab: View {
                     isOn: $settingsStore.darkModeCanvasDimEnabled
                 )
 
-                HStack(spacing: DS.Spacing.md) {
+                HStack(spacing: DS.Spacing.sm) {
                     Text(settingsStore.t("settings.general.canvas_dim_opacity"))
                         .foregroundStyle(settingsStore.darkModeCanvasDimEnabled ? DS.Colors.textPrimary : DS.Colors.textSecondary)
                     Slider(
@@ -115,12 +113,12 @@ struct GeneralSettingsTab: View {
                         in: AppSettingsStore.darkModeCanvasDimOpacityRange,
                         step: 0.01
                     )
-                    .frame(width: 200)
+                    .frame(minWidth: 100, maxWidth: 170)
                     .disabled(!settingsStore.darkModeCanvasDimEnabled)
                     Text("\(Int(round(settingsStore.darkModeCanvasDimOpacity * 100)))%")
                         .font(DS.Typography.bodyDigits)
                         .foregroundStyle(settingsStore.darkModeCanvasDimEnabled ? DS.Colors.textPrimary : DS.Colors.textSecondary)
-                        .frame(width: 48, alignment: .trailing)
+                        .frame(width: 42, alignment: .trailing)
                     Button(settingsStore.t("settings.general.reset")) {
                         settingsStore.darkModeCanvasDimOpacity = AppSettingsStore.defaultDarkModeCanvasDimOpacity
                     }
@@ -132,17 +130,17 @@ struct GeneralSettingsTab: View {
                     .font(DS.Typography.caption)
                     .foregroundStyle(DS.Colors.textSecondary)
 
-                HStack(spacing: DS.Spacing.md) {
+                HStack(spacing: DS.Spacing.sm) {
                     Text(settingsStore.t("settings.general.font_size"))
                     Slider(
                         value: $settingsStore.editorFontSize,
                         in: DS.ContentTypography.editorFontSizeRange,
                         step: 1
                     )
-                    .frame(width: 200)
+                    .frame(minWidth: 100, maxWidth: 170)
                     Text("\(Int(round(settingsStore.editorFontSize))) pt")
                         .font(DS.Typography.bodyDigits)
-                        .frame(width: 48, alignment: .trailing)
+                        .frame(width: 42, alignment: .trailing)
                     Button(settingsStore.t("settings.general.reset")) {
                         settingsStore.editorFontSize = DS.ContentTypography.defaultEditorFontSize
                     }

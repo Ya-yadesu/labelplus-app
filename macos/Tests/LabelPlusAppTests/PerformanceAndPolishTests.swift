@@ -109,7 +109,7 @@ final class PerformanceAndPolishTests: XCTestCase {
         // Burst of edits to non-workspace-chrome settings must coalesce writes and NOT redraw workspace
         for i in 0..<5 {
             store.ligatureRules.append(LigatureRuleItem(trigger: "k\(i)", replacement: "v\(i)"))
-            store.quickInputItems.append(QuickInputItem(text: "q\(i)"))
+            store.ligatureRules.append(LigatureRuleItem(trigger: "", replacement: "q\(i)", showInQuickInput: true))
         }
         XCTAssertEqual(store.settingsDiskWriteCount, 0, "Debounced writes should not hit disk synchronously on each keystroke")
         XCTAssertEqual(vmChangeCount, 0, "Editing ligature/quick-input rules must not invalidate WorkspaceViewModel")
@@ -200,7 +200,7 @@ final class PerformanceAndPolishTests: XCTestCase {
             LigatureRuleItem(trigger: "c", replacement: "©"),
             LigatureRuleItem(trigger: "cc", replacement: "◎"),
             LigatureRuleItem(trigger: "st", replacement: "☆"),
-            LigatureRuleItem(trigger: "star", replacement: "⭐"),
+            LigatureRuleItem(trigger: "star", replacement: "☆"),
             LigatureRuleItem(trigger: "music", replacement: "♪"),
         ]
         let warnings = LigatureEngine.detectPrefixShadowing(in: shadowedRules)
@@ -217,7 +217,7 @@ final class PerformanceAndPolishTests: XCTestCase {
         let dupRules = [
             LigatureRuleItem(trigger: "cc", replacement: "◎"),
             LigatureRuleItem(trigger: "cc", replacement: "○"),
-            LigatureRuleItem(trigger: "star", replacement: "⭐"),
+            LigatureRuleItem(trigger: "star", replacement: "☆"),
         ]
         XCTAssertEqual(LigatureEngine.detectDuplicateTriggers(in: dupRules), ["cc"])
     }

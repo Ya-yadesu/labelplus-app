@@ -68,6 +68,9 @@ struct LabelPlusApp: App {
                     },
                     applyPresetColors: {
                         viewModel.applyPresetColorsToCurrentSession()
+                    },
+                    beginCanvasAnchorPicking: {
+                        appDelegate.beginCanvasAnchorPickingFromSettings()
                     }
                 ),
                 onSettingsWindowAttached: { window in

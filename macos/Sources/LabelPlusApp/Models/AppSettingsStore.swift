@@ -137,9 +137,16 @@ private struct PersistedSettingsPayload: Codable {
     var defaultSaveFormat: DefaultSaveFormat
     var editorFontSize: Double
     var showStatsBar: Bool
+    private enum LegacyQuickInputCodingKeys: String, CodingKey {
+        case quickInputItems
+    }
+
+    private struct LegacyQuickInputPayload: Decodable {
+        let text: String
+    }
+
     var presetGroups: [PresetGroupItem]
     var ligatureRules: [LigatureRuleItem]
-    var quickInputItems: [QuickInputItem]
     var shortcuts: [String: KeyBinding]
     var useExportNameTemplate: Bool
     var exportNameTemplate: String
@@ -149,6 +156,11 @@ private struct PersistedSettingsPayload: Codable {
     var useWheelToScale: Bool
     var instantTranslate: Bool
     var autoCenterLabel: Bool
+    var overscrollStageEnabled: Bool
+    var classicCanvasAnchorX: Double
+    var classicCanvasAnchorY: Double
+    var focusCanvasAnchorX: Double
+    var focusCanvasAnchorY: Double
     var labelRadius: Double
     var labelColorOpacity: Double
     var labelTextOpaque: Bool
@@ -176,7 +188,6 @@ private struct PersistedSettingsPayload: Codable {
         showStatsBar: Bool = true,
         presetGroups: [PresetGroupItem] = PresetGroupItem.defaultItems,
         ligatureRules: [LigatureRuleItem] = LigatureRuleItem.defaultItems,
-        quickInputItems: [QuickInputItem] = QuickInputItem.defaultItems,
         shortcuts: [String: KeyBinding] = Self.defaultShortcutsDict(),
         useExportNameTemplate: Bool = false,
         exportNameTemplate: String = ExportTemplateFormatter.defaultTemplate,
@@ -186,6 +197,11 @@ private struct PersistedSettingsPayload: Codable {
         useWheelToScale: Bool = false,
         instantTranslate: Bool = false,
         autoCenterLabel: Bool = true,
+        overscrollStageEnabled: Bool = true,
+        classicCanvasAnchorX: Double = CanvasViewportAnchor.center.x,
+        classicCanvasAnchorY: Double = CanvasViewportAnchor.center.y,
+        focusCanvasAnchorX: Double = CanvasViewportAnchor.center.x,
+        focusCanvasAnchorY: Double = CanvasViewportAnchor.center.y,
         labelRadius: Double = 24.0,
         labelColorOpacity: Double = Double(0x80) / 255.0,
         labelTextOpaque: Bool = false,
@@ -212,7 +228,6 @@ private struct PersistedSettingsPayload: Codable {
         self.showStatsBar = showStatsBar
         self.presetGroups = presetGroups
         self.ligatureRules = ligatureRules
-        self.quickInputItems = quickInputItems
         self.shortcuts = shortcuts
         self.useExportNameTemplate = useExportNameTemplate
         self.exportNameTemplate = exportNameTemplate
@@ -222,6 +237,11 @@ private struct PersistedSettingsPayload: Codable {
         self.useWheelToScale = useWheelToScale
         self.instantTranslate = instantTranslate
         self.autoCenterLabel = autoCenterLabel
+        self.overscrollStageEnabled = overscrollStageEnabled
+        self.classicCanvasAnchorX = classicCanvasAnchorX.clamped(to: CanvasViewportAnchor.clampedRange)
+        self.classicCanvasAnchorY = classicCanvasAnchorY.clamped(to: CanvasViewportAnchor.clampedRange)
+        self.focusCanvasAnchorX = focusCanvasAnchorX.clamped(to: CanvasViewportAnchor.clampedRange)
+        self.focusCanvasAnchorY = focusCanvasAnchorY.clamped(to: CanvasViewportAnchor.clampedRange)
         self.labelRadius = labelRadius
         self.labelColorOpacity = labelColorOpacity
         self.labelTextOpaque = labelTextOpaque
@@ -269,8 +289,22 @@ private struct PersistedSettingsPayload: Codable {
         self.editorFontSize = (try c.decodeIfPresent(Double.self, forKey: .editorFontSize) ?? defaults.editorFontSize).clamped(to: 12.0...48.0)
         self.showStatsBar = try c.decodeIfPresent(Bool.self, forKey: .showStatsBar) ?? defaults.showStatsBar
         self.presetGroups = try c.decodeIfPresent([PresetGroupItem].self, forKey: .presetGroups) ?? defaults.presetGroups
-        self.ligatureRules = try c.decodeIfPresent([LigatureRuleItem].self, forKey: .ligatureRules) ?? defaults.ligatureRules
-        self.quickInputItems = try c.decodeIfPresent([QuickInputItem].self, forKey: .quickInputItems) ?? defaults.quickInputItems
+        var decodedRules = try c.decodeIfPresent([LigatureRuleItem].self, forKey: .ligatureRules) ?? defaults.ligatureRules
+        // One-way lossless migration from legacy separate `quickInputItems` table into unified `ligatureRules`
+        let legacyContainer = try decoder.container(keyedBy: LegacyQuickInputCodingKeys.self)
+        if let legacyQuickItems = try legacyContainer.decodeIfPresent([LegacyQuickInputPayload].self, forKey: .quickInputItems) {
+            let legacyQuickSet = Set(legacyQuickItems.map(\.text).filter { !$0.isEmpty })
+            for idx in decodedRules.indices {
+                decodedRules[idx].showInQuickInput = legacyQuickSet.contains(decodedRules[idx].replacement)
+            }
+            var existingReplacements = Set(decodedRules.map(\.replacement))
+            for item in legacyQuickItems where !item.text.isEmpty && existingReplacements.insert(item.text).inserted {
+                decodedRules.append(
+                    LigatureRuleItem(trigger: "", replacement: item.text, showInQuickInput: true)
+                )
+            }
+        }
+        self.ligatureRules = decodedRules
         self.shortcuts = try c.decodeIfPresent([String: KeyBinding].self, forKey: .shortcuts) ?? defaults.shortcuts
         self.useExportNameTemplate = try c.decodeIfPresent(Bool.self, forKey: .useExportNameTemplate) ?? defaults.useExportNameTemplate
         self.exportNameTemplate = ExportTemplateFormatter.sanitizeTemplate(
@@ -282,6 +316,15 @@ private struct PersistedSettingsPayload: Codable {
         self.useWheelToScale = try c.decodeIfPresent(Bool.self, forKey: .useWheelToScale) ?? defaults.useWheelToScale
         self.instantTranslate = try c.decodeIfPresent(Bool.self, forKey: .instantTranslate) ?? defaults.instantTranslate
         self.autoCenterLabel = try c.decodeIfPresent(Bool.self, forKey: .autoCenterLabel) ?? defaults.autoCenterLabel
+        self.overscrollStageEnabled = try c.decodeIfPresent(Bool.self, forKey: .overscrollStageEnabled) ?? defaults.overscrollStageEnabled
+        self.classicCanvasAnchorX = (try c.decodeIfPresent(Double.self, forKey: .classicCanvasAnchorX) ?? defaults.classicCanvasAnchorX)
+            .clamped(to: CanvasViewportAnchor.clampedRange)
+        self.classicCanvasAnchorY = (try c.decodeIfPresent(Double.self, forKey: .classicCanvasAnchorY) ?? defaults.classicCanvasAnchorY)
+            .clamped(to: CanvasViewportAnchor.clampedRange)
+        self.focusCanvasAnchorX = (try c.decodeIfPresent(Double.self, forKey: .focusCanvasAnchorX) ?? defaults.focusCanvasAnchorX)
+            .clamped(to: CanvasViewportAnchor.clampedRange)
+        self.focusCanvasAnchorY = (try c.decodeIfPresent(Double.self, forKey: .focusCanvasAnchorY) ?? defaults.focusCanvasAnchorY)
+            .clamped(to: CanvasViewportAnchor.clampedRange)
         self.labelRadius = (try c.decodeIfPresent(Double.self, forKey: .labelRadius) ?? defaults.labelRadius).clamped(to: 8.0...48.0)
         self.labelColorOpacity = (try c.decodeIfPresent(Double.self, forKey: .labelColorOpacity) ?? defaults.labelColorOpacity).clamped(to: 0.05...1.0)
         self.labelTextOpaque = try c.decodeIfPresent(Bool.self, forKey: .labelTextOpaque) ?? defaults.labelTextOpaque
@@ -355,11 +398,20 @@ final class AppSettingsStore: ObservableObject {
     // Tab: Group
     @Published var presetGroups: [PresetGroupItem] { didSet { persistIfReady() } }
 
-    // Tab: Ligature
+    // Tab: Ligature & Quick Input (unified single table)
     @Published var ligatureRules: [LigatureRuleItem] { didSet { persistIfReady() } }
 
-    // Tab: Quick Input
-    @Published var quickInputItems: [QuickInputItem] { didSet { persistIfReady() } }
+    /// Derived deduplicated phrases shown in the editor's right-click "Quick Input" menu.
+    var quickInputPhrases: [String] {
+        var seen = Set<String>()
+        var phrases: [String] = []
+        for rule in ligatureRules where rule.showInQuickInput {
+            let text = rule.replacement
+            guard !text.isEmpty, seen.insert(text).inserted else { continue }
+            phrases.append(text)
+        }
+        return phrases
+    }
 
     // Tab: Shortcuts
     @Published var shortcuts: [ShortcutActionID: KeyBinding] { didSet { persistIfReady() } }
@@ -384,6 +436,35 @@ final class AppSettingsStore: ObservableObject {
     @Published var useWheelToScale: Bool { didSet { persistIfReady() } }
     @Published var instantTranslate: Bool { didSet { persistIfReady() } }
     @Published var autoCenterLabel: Bool { didSet { persistIfReady() } }
+    @Published var overscrollStageEnabled: Bool { didSet { persistIfReady() } }
+    @Published var classicCanvasAnchor: CanvasViewportAnchor {
+        didSet {
+            let clamped = classicCanvasAnchor.clamped
+            if clamped != classicCanvasAnchor {
+                classicCanvasAnchor = clamped
+                return
+            }
+            persistIfReady()
+        }
+    }
+    @Published var focusCanvasAnchor: CanvasViewportAnchor {
+        didSet {
+            let clamped = focusCanvasAnchor.clamped
+            if clamped != focusCanvasAnchor {
+                focusCanvasAnchor = clamped
+                return
+            }
+            persistIfReady()
+        }
+    }
+
+    func resetClassicCanvasAnchor() {
+        classicCanvasAnchor = .center
+    }
+
+    func resetFocusCanvasAnchor() {
+        focusCanvasAnchor = .center
+    }
 
     // Tab: Label Appearance
     @Published var labelRadius: Double { didSet { persistIfReady() } }
@@ -458,7 +539,6 @@ final class AppSettingsStore: ObservableObject {
         self.showStatsBar = payload.showStatsBar
         self.presetGroups = payload.presetGroups
         self.ligatureRules = payload.ligatureRules
-        self.quickInputItems = payload.quickInputItems
 
         var normalizedShortcuts: [ShortcutActionID: KeyBinding] = [:]
         for action in ShortcutActionID.allCases {
@@ -479,6 +559,15 @@ final class AppSettingsStore: ObservableObject {
         self.useWheelToScale = payload.useWheelToScale
         self.instantTranslate = payload.instantTranslate
         self.autoCenterLabel = payload.autoCenterLabel
+        self.overscrollStageEnabled = payload.overscrollStageEnabled
+        self.classicCanvasAnchor = CanvasViewportAnchor(
+            x: payload.classicCanvasAnchorX,
+            y: payload.classicCanvasAnchorY
+        ).clamped
+        self.focusCanvasAnchor = CanvasViewportAnchor(
+            x: payload.focusCanvasAnchorX,
+            y: payload.focusCanvasAnchorY
+        ).clamped
         self.labelRadius = payload.labelRadius
         self.labelColorOpacity = payload.labelColorOpacity
         self.labelTextOpaque = payload.labelTextOpaque
@@ -734,7 +823,6 @@ final class AppSettingsStore: ObservableObject {
             showStatsBar: showStatsBar,
             presetGroups: presetGroups,
             ligatureRules: ligatureRules,
-            quickInputItems: quickInputItems,
             shortcuts: rawShortcuts,
             useExportNameTemplate: useExportNameTemplate,
             exportNameTemplate: exportNameTemplate,
@@ -744,6 +832,11 @@ final class AppSettingsStore: ObservableObject {
             useWheelToScale: useWheelToScale,
             instantTranslate: instantTranslate,
             autoCenterLabel: autoCenterLabel,
+            overscrollStageEnabled: overscrollStageEnabled,
+            classicCanvasAnchorX: classicCanvasAnchor.x,
+            classicCanvasAnchorY: classicCanvasAnchor.y,
+            focusCanvasAnchorX: focusCanvasAnchor.x,
+            focusCanvasAnchorY: focusCanvasAnchor.y,
             labelRadius: labelRadius,
             labelColorOpacity: labelColorOpacity,
             labelTextOpaque: labelTextOpaque,

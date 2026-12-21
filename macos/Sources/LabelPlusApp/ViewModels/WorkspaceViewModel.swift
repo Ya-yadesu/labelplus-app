@@ -306,6 +306,7 @@ final class WorkspaceViewModel: ObservableObject {
     var lastCheckedPageNamesForMissingCount: [String] = []
     var lastCheckedImagesDirForMissingCount: URL?
     var recoveredSuggestedBaseName: String?
+    var onAnchorPickingEnded: (@MainActor () -> Void)?
 
     init(
         settingsStore: AppSettingsStore? = nil,

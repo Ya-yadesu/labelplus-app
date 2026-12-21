@@ -64,8 +64,7 @@ extension L10n {
         // Settings tabs
         "tab.general": "通用",
         "tab.group": "分组",
-        "tab.ligature": "转义",
-        "tab.quick_input": "快捷输入",
+        "tab.ligature": "转义与快捷输入",
         "tab.shortcut": "快捷键",
         "tab.export": "导出",
         "tab.mode": "模式",
@@ -214,24 +213,20 @@ extension L10n {
         "settings.group.warn_duplicate": "存在重复的预设分组名称「%@」。",
         "settings.group.warn_none_selected": "未勾选任何「新建翻译时创建」的有效分组，新建翻译将回退使用默认分组（框内 / 框外）。",
 
-        // Settings: Ligature
-        "settings.ligature.desc": "例如：从 * 到 ※，在翻译编辑框中输入 \\* 会自动变成 ※（拼音组词未上屏时不会误触发）。",
-        "settings.ligature.col_from": "从（触发词，无需含 \\）",
-        "settings.ligature.col_to": "到（替换文本）",
-        "settings.ligature.empty": "没有转义规则，点击下方「添加规则」创建一个",
-        "settings.ligature.trigger_placeholder": "触发词",
-        "settings.ligature.replacement_placeholder": "替换后文本",
-        "settings.ligature.add": "添加规则",
+        // Settings: Ligature & Quick Input (unified)
+        "settings.ligature.desc": "在翻译编辑框中输入「\\触发词」可自动替换为目标字符（拼音未上屏时不触发）；勾选「快捷输入」后会同步出现在编辑框右键菜单。触发词留空可作为纯快捷输入项。",
+        "settings.ligature.col_from": "触发词（可选）",
+        "settings.ligature.col_to": "替换字符 / 短语",
+        "settings.ligature.col_quick_input": "快捷输入",
+        "settings.ligature.quick_input_toggle_help": "是否在翻译编辑框右键「快捷输入」菜单中显示此项",
+        "settings.ligature.empty": "没有转义或快捷输入条目，点击下方「添加条目」创建一个",
+        "settings.ligature.trigger_placeholder": "可选",
+        "settings.ligature.replacement_placeholder": "字符或短语",
+        "settings.ligature.add": "添加条目",
         "settings.ligature.warn_dup_banner": "检测到重复触发词（%@）：相同触发词存在多条规则时，较前规则会被最后一条覆盖。",
         "settings.ligature.warn_shadow_banner": "检测到短前缀遮蔽（%@）：实时转义在短触发词输入完成时即刻替换，较长规则将无法通过顺序输入触发。",
         "settings.ligature.warn_dup_row": "触发词「\\%@」存在重复，仅最后一条规则生效",
         "settings.ligature.warn_shadow_row": "被「\\%@」前缀遮蔽，顺序输入「\\%@」时将提前触发前者",
-
-        // Settings: Quick Input
-        "settings.quick_input.desc": "编辑翻译时，右键点击底部翻译编辑框 →「快捷输入」即可插入下列常用符号或短语。",
-        "settings.quick_input.empty": "没有快捷输入短语，点击下方「添加短语」创建一个",
-        "settings.quick_input.placeholder": "常用符号或短语",
-        "settings.quick_input.add": "添加短语",
 
         // Settings: Shortcuts
         "settings.shortcut.desc": "点击右侧快捷键按钮后直接按下新组合键即可修改；录制时按 Esc 取消，点击重置图标恢复单项默认。",
@@ -647,5 +642,14 @@ extension L10n {
         "snr.regex_err.badge": "正则错误",
         "snr.regex_err.lookaround": "不支持环视断言（(?=...) / (?<=...)）",
         "snr.regex_err.backreference": "不支持反向引用（\\1、\\2）",
+        "settings.mode.overscroll_stage": "启用自由舞台留白（边缘越界定位）",
+        "settings.mode.overscroll_stage_hint": "允许画布四角边缘气泡无阻拦平移至目标定位锚点，推荐与自定义锚点配合开启",
+        "settings.mode.custom_anchor": "自定义标号定位锚点",
+        "settings.mode.pick_anchor": "在画布上点选位置…",
+        "settings.mode.reset_anchor": "重置居中",
+        "settings.mode.anchor_center_fmt": "默认居中（X %d%% · Y %d%%）",
+        "settings.mode.anchor_custom_fmt": "自定义落点（X %d%% · Y %d%%）",
+        "canvas.anchor_picker.banner": "点击画布指定标号落点，按 Esc 取消",
+        "canvas.anchor_picker.saved_fmt": "已更新标号定位锚点（X %d%% · Y %d%%）",
     ]
 }

@@ -309,42 +309,27 @@ extension WorkspaceViewModel {
         }
 
         guard !snapshot.pages.isEmpty else { return }
-        let startPage = selectedPageIndex ?? 0
-        let startLabel = (selectedLabelIndex ?? -1) + 1
-
-        func isUnreviewed(_ label: LabelSnapshot) -> Bool {
-            !label.isDeleted && !label.proofreadConfirmed
+        let unreviewedQueue = LabelNavigationQueue.filteredProofreadPositions(
+            in: snapshot,
+            diffByPageName: diffCacheByPageName,
+            filter: .unreviewed
+        )
+        guard case .target(let dest) = LabelNavigationQueue.step(
+            in: unreviewedQueue,
+            from: selectedPageIndex,
+            currentLabelIndex: selectedLabelIndex,
+            direction: .forward,
+            wrapAround: true
+        ) else {
+            statusMessage = "全项目标号均已校对完成 ✓"
+            return
         }
-
-        // Search forward across all pages, wrapping once to catch earlier unreviewed items
-        for pageOffset in 0..<snapshot.pages.count {
-            let pIdx = (startPage + pageOffset) % snapshot.pages.count
-            let page = snapshot.pages[pIdx]
-            let firstIdx = (pageOffset == 0) ? startLabel : 0
-            if firstIdx < page.labels.count {
-                for lIdx in firstIdx..<page.labels.count {
-                    if isUnreviewed(page.labels[lIdx]) {
-                        if selectedPageIndex != pIdx {
-                            selectPage(pIdx)
-                        }
-                        selectLabel(lIdx, focusEditor: true, centerCanvas: true)
-                        return
-                    }
-                }
-            }
+        if selectedPageIndex != dest.pageIndex {
+            selectPage(dest.pageIndex, selectingLabel: dest.labelIndex)
+            selectLabel(dest.labelIndex, focusEditor: true, centerCanvas: false)
+        } else {
+            selectLabel(dest.labelIndex, focusEditor: true, centerCanvas: true)
         }
-        // Check labels before startLabel on startPage
-        if startPage < snapshot.pages.count {
-            let page = snapshot.pages[startPage]
-            let upper = min(startLabel, page.labels.count)
-            for lIdx in 0..<upper {
-                if isUnreviewed(page.labels[lIdx]) {
-                    selectLabel(lIdx, focusEditor: true, centerCanvas: true)
-                    return
-                }
-            }
-        }
-        statusMessage = "全项目标号均已校对完成 ✓"
     }
 
     func jumpToNextDiffEntry() {

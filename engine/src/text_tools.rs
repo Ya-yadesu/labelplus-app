@@ -218,11 +218,11 @@ mod tests {
     #[test]
     fn matches_ligature_with_utf16_surrogate_pairs_and_last_rule_wins() {
         // "😀" occupies 2 UTF-16 code units, so "😀\\star" has length 2 + 5 = 7 UTF-16 units.
-        let rules = vec![rule("star", "★"), rule("star", "⭐"), rule("s", "§")];
+        let rules = vec![rule("star", "★"), rule("star", "☆"), rule("s", "§")];
         let matched = match_ligature_replacement("😀\\star".into(), 7, rules).unwrap();
         assert_eq!(matched.utf16_location, 2);
         assert_eq!(matched.utf16_length, 5);
-        assert_eq!(matched.replacement, "⭐");
+        assert_eq!(matched.replacement, "☆");
     }
 
     #[test]

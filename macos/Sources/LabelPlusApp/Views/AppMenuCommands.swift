@@ -387,12 +387,12 @@ struct AppMenuCommands: Commands {
             Divider()
 
             Button(settingsStore.t("menu.tools.prev_label")) {
-                viewModel.selectPreviousLabel(crossPage: false)
+                viewModel.selectPreviousLabel(crossPage: true)
             }
             .configuredShortcut(settingsStore.binding(for: .labelPrev))
 
             Button(settingsStore.t("menu.tools.next_label")) {
-                viewModel.selectNextLabel(crossPage: false)
+                viewModel.selectNextLabel(crossPage: true)
             }
             .configuredShortcut(settingsStore.binding(for: .labelNext))
 
