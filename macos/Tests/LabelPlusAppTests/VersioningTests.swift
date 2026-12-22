@@ -369,5 +369,97 @@ final class VersioningTests: XCTestCase {
         // Reject double vV prefix as invalid SemVer
         let doublePrefix = try runScript(["--print-build", "--build-number", "0"])
         XCTAssertNotEqual(doublePrefix.status, 0)
+
+        // Reject --bump combined with NEW_VERSION, --check, or invalid level
+        XCTAssertNotEqual(try runScript(["--bump", "patch", "2.0.1"]).status, 0)
+        XCTAssertNotEqual(try runScript(["--bump", "patch", "--check"]).status, 0)
+        XCTAssertNotEqual(try runScript(["--bump", "invalid"]).status, 0)
+        XCTAssertNotEqual(try runScript(["--bump"]).status, 0)
+    }
+
+    func testSyncVersionBumpAndReleaseTagGuardInIsolatedGitRepo() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory
+            .appendingPathComponent("lp-version-script-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        // Copy only the script + the 5 version-tracked files into an isolated temp git repo
+        let filesToCopy = [
+            "scripts/sync-version.sh",
+            "VERSION",
+            "engine/Cargo.toml",
+            "engine/Cargo.lock",
+            "macos/Sources/LabelPlusApp/Info.plist",
+            "macos/Sources/LabelPlusApp/Services/UpdateCheckerService.swift",
+        ]
+        for rel in filesToCopy {
+            let src = repoRootURL.appendingPathComponent(rel)
+            let dst = tempRoot.appendingPathComponent(rel)
+            try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.copyItem(at: src, to: dst)
+        }
+
+        @discardableResult
+        func run(_ exe: String, _ args: [String], cwd: URL = tempRoot) throws -> (status: Int32, stdout: String, stderr: String) {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: exe)
+            p.arguments = args
+            p.currentDirectoryURL = cwd
+            let outPipe = Pipe()
+            let errPipe = Pipe()
+            p.standardOutput = outPipe
+            p.standardError = errPipe
+            try p.run()
+            p.waitUntilExit()
+            let out = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            let err = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            return (p.terminationStatus, out, err)
+        }
+
+        let script = tempRoot.appendingPathComponent("scripts/sync-version.sh").path
+        XCTAssertEqual(try run("/usr/bin/git", ["init"]).status, 0)
+        XCTAssertEqual(try run("/usr/bin/git", ["config", "user.email", "test@example.com"]).status, 0)
+        XCTAssertEqual(try run("/usr/bin/git", ["config", "user.name", "Test"]).status, 0)
+
+        // Start from prerelease 2.0.0-beta.1 -> --bump release -> 2.0.0
+        XCTAssertEqual(try run("/bin/bash", [script, "2.0.0-beta.1", "--build-number", "10"]).status, 0)
+        XCTAssertEqual(try run("/bin/bash", [script, "--bump", "release", "--build-number", "11"]).status, 0)
+        XCTAssertEqual(try run("/bin/bash", [script, "--print-version"]).stdout.trimmingCharacters(in: .whitespacesAndNewlines), "2.0.0")
+        XCTAssertEqual(try run("/bin/bash", [script, "--check"]).status, 0)
+
+        // --bump release fails when already stable
+        XCTAssertNotEqual(try run("/bin/bash", [script, "--bump", "release", "--build-number", "12"]).status, 0)
+
+        // Commit 2.0.0 and tag v2.0.0
+        XCTAssertEqual(try run("/usr/bin/git", ["add", "."]).status, 0)
+        XCTAssertEqual(try run("/usr/bin/git", ["commit", "-m", "release 2.0.0"]).status, 0)
+
+        // Tag check passes before tag exists and when HEAD == v2.0.0
+        XCTAssertEqual(try run("/bin/bash", [script, "--check-release-tag"]).status, 0)
+        XCTAssertEqual(try run("/usr/bin/git", ["tag", "-a", "v2.0.0", "-m", "v2.0.0"]).status, 0)
+        XCTAssertEqual(try run("/bin/bash", [script, "--check-release-tag"]).status, 0)
+
+        // New commit without bumping VERSION triggers --check-release-tag guard!
+        try "hello\n".write(to: tempRoot.appendingPathComponent("README.tmp"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(try run("/usr/bin/git", ["add", "README.tmp"]).status, 0)
+        XCTAssertEqual(try run("/usr/bin/git", ["commit", "-m", "post-release fix"]).status, 0)
+
+        let blocked = try run("/bin/bash", [script, "--check-release-tag"])
+        XCTAssertNotEqual(blocked.status, 0)
+        XCTAssertTrue(blocked.stderr.contains("--bump patch"), "Guard error should hint --bump patch: \(blocked.stderr)")
+
+        // --bump patch -> 2.0.1 -> tag guard passes again!
+        XCTAssertEqual(try run("/bin/bash", [script, "--bump", "patch"]).status, 0)
+        XCTAssertEqual(try run("/bin/bash", [script, "--print-version"]).stdout.trimmingCharacters(in: .whitespacesAndNewlines), "2.0.1")
+        XCTAssertEqual(try run("/bin/bash", [script, "--check"]).status, 0)
+        XCTAssertEqual(try run("/bin/bash", [script, "--check-release-tag"]).status, 0)
+
+        // --bump minor -> 2.1.0, --bump major -> 3.0.0
+        XCTAssertEqual(try run("/bin/bash", [script, "--bump", "minor"]).status, 0)
+        XCTAssertEqual(try run("/bin/bash", [script, "--print-version"]).stdout.trimmingCharacters(in: .whitespacesAndNewlines), "2.1.0")
+        XCTAssertEqual(try run("/bin/bash", [script, "--bump", "major"]).status, 0)
+        XCTAssertEqual(try run("/bin/bash", [script, "--print-version"]).stdout.trimmingCharacters(in: .whitespacesAndNewlines), "3.0.0")
+        XCTAssertEqual(try run("/bin/bash", [script, "--check"]).status, 0)
     }
 }

@@ -63,22 +63,22 @@ engine/（Rust crate：labelplus-engine）
 
 项目采用仓库根目录 `VERSION` 作为唯一版本真源，完整规范见 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
-### 常规打包
+### 常规打包与一键 DMG
 
 ```bash
-./scripts/build-macos-app.sh --release
+./scripts/build-macos-app.sh --release --dmg
 ```
 
-- 打包脚本会自动读取根目录 `VERSION` 与当前 `git rev-list --count HEAD` 作为构建号，并将 `CFBundleShortVersionString` 与 `CFBundleVersion` 动态写入产出物 `dist/LabelPlus.app` 和 `labelplus_engineFFI.framework` 的 `Info.plist`。
+- 打包脚本会自动读取根目录 `VERSION` 与当前 `git rev-list --count HEAD` 作为构建号，自动校验版本一致性与 **防忘升版 Tag 门禁**，将 `CFBundleShortVersionString` 与 `CFBundleVersion` 动态写入 `dist/LabelPlus.app` 与 `labelplus_engineFFI.framework`，并生成经 `hdiutil verify` 校验的 `dist/LabelPlus-<VERSION>-arm64.dmg`。
 - 该过程仅写入打包产物，不会修改仓库中受 Git 跟踪的源码文件。
 
 ### 升版与打包注意事项
 
-1. **统一通过脚本升版**：需要升级版本号（如 `2.0.0-beta.2` 或正式版 `2.0.0`）时，运行：
+1. **一键递增版本号**：需要发布新版本时，直接运行：
    ```bash
-   ./scripts/sync-version.sh 2.0.0-beta.2
+   ./scripts/sync-version.sh --bump patch   # 2.0.0 -> 2.0.1（亦支持 minor / major / release 或显式版本号）
    ```
-   脚本会自动同步 `VERSION`、`engine/Cargo.toml`、`macos/Sources/LabelPlusApp/Info.plist` 和 `UpdateCheckerService.swift`。
+   脚本会自动同步 `VERSION`、`engine/Cargo.toml`、`engine/Cargo.lock`、`macos/Sources/LabelPlusApp/Info.plist` 和 `UpdateCheckerService.swift`。
 2. **打包前自动一致性校验**：`build-macos-app.sh` 与 `build-macos-engine.sh` 会在构建前自动执行 `./scripts/sync-version.sh --check`；若仅手动修改了某处版本号而未同步，脚本会提前拦截并提示先同步，避免打出客户端与 Rust 引擎版本不一致的包。
 3. **升版后首次打包勿加 `--skip-engine`**：`engineVersion()` 在编译期写入 Rust 动态库，升版后的首次打包应保持默认行为（重编引擎），不要传 `--skip-engine`。
 

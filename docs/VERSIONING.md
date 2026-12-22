@@ -35,8 +35,9 @@
 
 | 目标文件 | 同步字段 |
 | --- | --- |
-| `VERSION` | 根版本号（例如 `2.0.0-beta.1`） |
+| `VERSION` | 根版本号（例如 `2.0.1`） |
 | `engine/Cargo.toml` | `[package].version`（运行时通过 `engineVersion()` 暴露） |
+| `engine/Cargo.lock` | `labelplus-engine` 包版本 |
 | `macos/Sources/LabelPlusApp/Info.plist` | `CFBundleShortVersionString` 与 `CFBundleVersion` |
 | `macos/Sources/LabelPlusApp/Services/UpdateCheckerService.swift` | `currentAppVersionString` |
 | `labelplus_engineFFI.framework` / `LabelPlus.app` 打包产物 | 构建脚本动态写入 `CFBundleShortVersionString` 与 `CFBundleVersion` |
@@ -46,25 +47,23 @@
 [`UpdateCheckerService`](../macos/Sources/LabelPlusApp/Services/UpdateCheckerService.swift) 完整支持 SemVer 2.0.0 预发布比较（例如 `2.0.0-beta.1 < 2.0.0-beta.2 < 2.0.0-beta.10 < 2.0.0-rc.1 < 2.0.0`）：
 
 - **正式版客户端**（无 `-prerelease` 后缀）：查询 GitHub `/releases/latest`，仅接收正式版更新，不被测试版打扰。
-- **测试版客户端**（含 `-beta.x` / `-rc.x` 等后缀）：查询 GitHub `/releases?per_page=20`，自动忽略草稿（`draft: true`），按 SemVer 选出最高版本，可平滑升级到下一个 `beta`/`rc` 以及最终的 `2.0.0` 正式版。
+- **测试版客户端**（含 `-beta.x` / `-rc.x` 等后缀）：查询 GitHub `/releases?per_page=100`，自动忽略草稿（`draft: true`），按 SemVer 选出最高版本，可平滑升级到下一个 `beta`/`rc` 以及最终的 `2.0.0` 正式版。
 
 ## 4. 日常升版与发版命令
 
 ```bash
-# 1. 升级版本号并同步到所有受控文件
-./scripts/sync-version.sh 2.0.0-beta.2
+# 1. 一键递增版本号并同步到全部 5 个受控文件（支持 patch / minor / major / release，或显式指定版本号）
+./scripts/sync-version.sh --bump patch
 
-# 2. 校验仓库内所有版本号是否一致（可用于 CI / 发版前检查）
+# 2. 校验仓库内所有版本号是否一致，并检查当前 VERSION 对应的 Git Tag 是否已被占用
 ./scripts/sync-version.sh --check
+./scripts/sync-version.sh --check-release-tag
 
-# 3. 重新构建 Rust 引擎并运行全部测试
-./scripts/build-macos-engine.sh
-cargo test --manifest-path engine/Cargo.toml
-swift test --package-path macos
+# 3. 打包 Release 版 macOS .app 与 .dmg（自动重编引擎、执行防忘升版门禁、签名并输出 SHA-256）
+./scripts/build-macos-app.sh --release --dmg
 
-# 4. 打包发布版 macOS .app（自动校验版本并写入最新 git build 号）
-./scripts/build-macos-app.sh --release
-
-# 5. 提交并打标签（测试版发布到 GitHub Releases 时勾选 "Set as a pre-release"）
-git tag -a v2.0.0-beta.2 -m "Release v2.0.0-beta.2"
+# 4. 提交并打标签（测试版发布到 GitHub Releases 时勾选 "Set as a pre-release"）
+git tag -a v2.0.1 -m "Release v2.0.1"
 ```
+
+> **防忘升版门禁**：`build-macos-app.sh --release` 会自动执行 `--check-release-tag`。若 `v<VERSION>` 标签已存在且 `HEAD` 已产生新提交，脚本会直接中止并提示运行 `./scripts/sync-version.sh --bump patch`（如确需重打同一版本，可显式传入 `--allow-same-version`）。

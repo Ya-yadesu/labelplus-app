@@ -16,20 +16,28 @@ usage() {
     cat <<'EOF'
 Usage:
   ./scripts/sync-version.sh [NEW_VERSION] [--build-number N]
+  ./scripts/sync-version.sh --bump <patch|minor|major|release> [--build-number N]
   ./scripts/sync-version.sh --check
+  ./scripts/sync-version.sh --check-release-tag
   ./scripts/sync-version.sh --print-version
   ./scripts/sync-version.sh --print-build [--build-number N]
 
 Options:
-  NEW_VERSION       Optional SemVer 2.0.0 string (e.g. 2.0.0-beta.1, 2.0.0).
-                    If provided, writes NEW_VERSION into root VERSION first.
-  --build-number N  Override CFBundleVersion (defaults to LABELPLUS_BUILD_NUMBER
-                    or `git rev-list --count HEAD`).
-  --check           Verify Cargo.toml, Cargo.lock, Info.plist, and
-                    UpdateCheckerService.swift match root VERSION without modifying files.
-  --print-version   Print validated version from root VERSION and exit.
-  --print-build     Print resolved integer build number and exit.
-  -h, --help        Show this help message.
+  NEW_VERSION          Optional SemVer 2.0.0 string (e.g. 2.0.0-beta.1, 2.0.0).
+                       If provided, writes NEW_VERSION into root VERSION first.
+  --bump LEVEL         Automatically bump root VERSION and synchronize all files:
+                       patch (2.0.0 -> 2.0.1; graduates prerelease 2.0.0-beta.1 -> 2.0.0),
+                       minor (2.0.1 -> 2.1.0), major (2.1.0 -> 3.0.0),
+                       release (strips prerelease suffix, e.g. 2.0.0-beta.1 -> 2.0.0).
+  --build-number N     Override CFBundleVersion (defaults to LABELPLUS_BUILD_NUMBER
+                       or `git rev-list --count HEAD`).
+  --check              Verify Cargo.toml, Cargo.lock, Info.plist, and
+                       UpdateCheckerService.swift match root VERSION without modifying files.
+  --check-release-tag  Fail if git tag v<VERSION> already exists on a different commit than HEAD
+                       (prevents accidentally releasing new commits without bumping VERSION).
+  --print-version      Print validated version from root VERSION and exit.
+  --print-build        Print resolved integer build number and exit.
+  -h, --help           Show this help message.
 EOF
 }
 
@@ -101,7 +109,73 @@ resolve_build_number() {
 MODE="apply"
 MODE_EXPLICIT=0
 NEW_VERSION=""
+BUMP_LEVEL=""
 BUILD_OVERRIDE=""
+
+compute_bumped_version() {
+    local current="$1"
+    local level="$2"
+    local core="${current%%-*}"
+    local prerelease=""
+    if [[ "$current" == *-* ]]; then
+        prerelease="${current#*-}"
+    fi
+    IFS='.' read -r major minor patch <<< "$core"
+    case "$level" in
+        major)
+            printf '%d.0.0' "$((major + 1))"
+            ;;
+        minor)
+            printf '%d.%d.0' "$major" "$((minor + 1))"
+            ;;
+        patch)
+            if [[ -n "$prerelease" ]]; then
+                printf '%d.%d.%d' "$major" "$minor" "$patch"
+            else
+                printf '%d.%d.%d' "$major" "$minor" "$((patch + 1))"
+            fi
+            ;;
+        release)
+            if [[ -z "$prerelease" ]]; then
+                echo "Error: current version '$current' is already a stable release (no prerelease suffix to strip)" >&2
+                exit 1
+            fi
+            printf '%d.%d.%d' "$major" "$minor" "$patch"
+            ;;
+        *)
+            echo "Error: invalid --bump level '$level' (expected patch, minor, major, or release)" >&2
+            exit 1
+            ;;
+    esac
+}
+
+check_release_tag() {
+    local version="$1"
+    local tag="v${version}"
+    if ! git -C "$ROOT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        echo "Release tag check skipped: not inside a git work tree."
+        return 0
+    fi
+    if ! git -C "$ROOT_DIR" rev-parse -q --verify "refs/tags/${tag}" >/dev/null 2>&1; then
+        echo "Release tag check passed: tag ${tag} does not exist yet."
+        return 0
+    fi
+    local tag_commit head_commit
+    tag_commit="$(git -C "$ROOT_DIR" rev-list -n 1 "refs/tags/${tag}")"
+    head_commit="$(git -C "$ROOT_DIR" rev-parse HEAD)"
+    if [[ "$tag_commit" == "$head_commit" ]]; then
+        echo "Release tag check passed: HEAD matches existing tag ${tag}."
+        return 0
+    fi
+    local ahead_count short_tag
+    ahead_count="$(git -C "$ROOT_DIR" rev-list --count "${tag_commit}..HEAD" 2>/dev/null || echo "unknown")"
+    short_tag="$(git -C "$ROOT_DIR" rev-parse --short "$tag_commit" 2>/dev/null || printf '%s' "$tag_commit")"
+    echo "Error: release tag '${tag}' already exists at ${short_tag}, and HEAD is ${ahead_count} commit(s) ahead." >&2
+    echo "Did you forget to bump VERSION before releasing?" >&2
+    echo "Run: ./scripts/sync-version.sh --bump patch" >&2
+    echo "(Or pass --allow-same-version to build-macos-app.sh if intentionally rebuilding ${tag}.)" >&2
+    exit 1
+}
 
 set_mode() {
     local next_mode="$1"
@@ -120,6 +194,10 @@ while [[ $# -gt 0 ]]; do
             set_mode "check"
             shift
             ;;
+        --check-release-tag)
+            set_mode "check-release-tag"
+            shift
+            ;;
         --print-version)
             set_mode "print-version"
             shift
@@ -127,6 +205,18 @@ while [[ $# -gt 0 ]]; do
         --print-build)
             set_mode "print-build"
             shift
+            ;;
+        --bump)
+            if [[ $# -lt 2 ]]; then
+                echo "Error: --bump requires a level (patch, minor, major, or release)" >&2
+                exit 1
+            fi
+            if [[ -n "$BUMP_LEVEL" ]]; then
+                echo "Error: --bump specified more than once" >&2
+                exit 1
+            fi
+            BUMP_LEVEL="$(trim_whitespace "$2")"
+            shift 2
             ;;
         --build-number)
             if [[ $# -lt 2 ]]; then
@@ -163,13 +253,25 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+if [[ -n "$BUMP_LEVEL" && -n "$NEW_VERSION" ]]; then
+    echo "Error: --bump ('$BUMP_LEVEL') cannot be combined with explicit NEW_VERSION ('$NEW_VERSION')" >&2
+    usage >&2
+    exit 1
+fi
+
+if [[ -n "$BUMP_LEVEL" && "$MODE" != "apply" ]]; then
+    echo "Error: --bump ('$BUMP_LEVEL') cannot be combined with --$MODE" >&2
+    usage >&2
+    exit 1
+fi
+
 if [[ -n "$NEW_VERSION" && "$MODE" != "apply" ]]; then
     echo "Error: NEW_VERSION ('$NEW_VERSION') cannot be combined with --$MODE" >&2
     usage >&2
     exit 1
 fi
 
-if [[ -n "$BUILD_OVERRIDE" && ( "$MODE" == "check" || "$MODE" == "print-version" ) ]]; then
+if [[ -n "$BUILD_OVERRIDE" && ( "$MODE" == "check" || "$MODE" == "check-release-tag" || "$MODE" == "print-version" ) ]]; then
     echo "Error: --build-number cannot be combined with --$MODE" >&2
     usage >&2
     exit 1
@@ -186,9 +288,18 @@ case "$MODE" in
         printf '\n'
         exit 0
         ;;
+    check-release-tag)
+        check_release_tag "$(read_version_file)"
+        exit 0
+        ;;
 esac
 
-if [[ "$MODE" == "apply" && -n "$NEW_VERSION" ]]; then
+if [[ "$MODE" == "apply" && -n "$BUMP_LEVEL" ]]; then
+    CURRENT_VERSION="$(read_version_file)"
+    VERSION="$(compute_bumped_version "$CURRENT_VERSION" "$BUMP_LEVEL")"
+    validate_semver "$VERSION"
+    WRITE_VERSION_FILE="1"
+elif [[ "$MODE" == "apply" && -n "$NEW_VERSION" ]]; then
     validate_semver "$NEW_VERSION"
     VERSION="$NEW_VERSION"
     WRITE_VERSION_FILE="1"

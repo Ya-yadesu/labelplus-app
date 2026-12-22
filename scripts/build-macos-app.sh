@@ -10,15 +10,23 @@ APP_BUNDLE="$DIST_DIR/${APP_NAME}.app"
 
 CONFIG="release"
 SKIP_ENGINE=0
+CREATE_DMG=0
+ALLOW_SAME_VERSION=0
 
 for arg in "$@"; do
     case "$arg" in
         --debug) CONFIG="debug" ;;
         --release) CONFIG="release" ;;
         --skip-engine) SKIP_ENGINE=1 ;;
+        --dmg) CREATE_DMG=1 ;;
+        --allow-same-version) ALLOW_SAME_VERSION=1 ;;
+        -h|--help)
+            echo "Usage: $0 [--debug|--release] [--skip-engine] [--dmg] [--allow-same-version]"
+            exit 0
+            ;;
         *)
             echo "Unknown option: $arg" >&2
-            echo "Usage: $0 [--debug|--release] [--skip-engine]" >&2
+            echo "Usage: $0 [--debug|--release] [--skip-engine] [--dmg] [--allow-same-version]" >&2
             exit 1
             ;;
     esac
@@ -27,6 +35,21 @@ done
 APP_VERSION="$(bash "$SCRIPT_DIR/sync-version.sh" --print-version)"
 BUILD_NUMBER="$(bash "$SCRIPT_DIR/sync-version.sh" --print-build)"
 bash "$SCRIPT_DIR/sync-version.sh" --check
+
+if [[ "$CONFIG" == "release" && "$ALLOW_SAME_VERSION" -eq 0 ]]; then
+    bash "$SCRIPT_DIR/sync-version.sh" --check-release-tag
+fi
+
+# Non-blocking heads-up if an older dist/LabelPlus.app already exists for the exact same VERSION
+# with an older build number (helpful even before a git tag has been created).
+if [[ "$CONFIG" == "release" && -f "$APP_BUNDLE/Contents/Info.plist" ]]; then
+    PREV_VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_BUNDLE/Contents/Info.plist" 2>/dev/null || true)"
+    PREV_BUILD="$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP_BUNDLE/Contents/Info.plist" 2>/dev/null || true)"
+    if [[ "$PREV_VERSION" == "$APP_VERSION" && "$PREV_BUILD" =~ ^[0-9]+$ && "$BUILD_NUMBER" =~ ^[0-9]+$ && "$PREV_BUILD" -lt "$BUILD_NUMBER" ]]; then
+        echo "Warning: existing $APP_BUNDLE is already v${PREV_VERSION} (build ${PREV_BUILD}), now rebuilding v${APP_VERSION} (build ${BUILD_NUMBER})." >&2
+        echo "         If v${APP_VERSION} was already distributed, run './scripts/sync-version.sh --bump patch' first." >&2
+    fi
+fi
 
 if [[ "$SKIP_ENGINE" -eq 0 ]]; then
     echo "==> Building Rust engine XCFramework ($CONFIG)..."
@@ -106,5 +129,21 @@ fi
 
 echo "==> Ad-hoc signing $APP_BUNDLE..."
 codesign --force --deep --sign - "$APP_BUNDLE"
+codesign --verify --deep --strict "$APP_BUNDLE"
 
 echo "Done! macOS app bundle ready at: $APP_BUNDLE (v${APP_VERSION}, build ${BUILD_NUMBER})"
+
+if [[ "$CREATE_DMG" -eq 1 ]]; then
+    ARCH="$(uname -m)"
+    DMG_PATH="$DIST_DIR/${APP_NAME}-${APP_VERSION}-${ARCH}.dmg"
+    DMG_STAGE="$(mktemp -d)"
+    trap 'rm -rf "$DMG_STAGE"' EXIT
+    echo "==> Staging and creating $DMG_PATH..."
+    ditto "$APP_BUNDLE" "$DMG_STAGE/${APP_NAME}.app"
+    ln -s /Applications "$DMG_STAGE/Applications"
+    hdiutil create -volname "${APP_NAME} ${APP_VERSION}" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_PATH"
+    hdiutil verify "$DMG_PATH"
+    DMG_SHA256="$(shasum -a 256 "$DMG_PATH" | awk '{print $1}')"
+    echo "Done! DMG ready at: $DMG_PATH"
+    echo "SHA-256: $DMG_SHA256"
+fi
