@@ -245,10 +245,22 @@ private struct PersistedSettingsPayload: Codable {
         self.instantTranslate = instantTranslate
         self.autoCenterLabel = autoCenterLabel
         self.overscrollStageEnabled = overscrollStageEnabled
-        self.classicCanvasAnchorX = classicCanvasAnchorX.clamped(to: CanvasViewportAnchor.clampedRange)
-        self.classicCanvasAnchorY = classicCanvasAnchorY.clamped(to: CanvasViewportAnchor.clampedRange)
-        self.focusCanvasAnchorX = focusCanvasAnchorX.clamped(to: CanvasViewportAnchor.clampedRange)
-        self.focusCanvasAnchorY = focusCanvasAnchorY.clamped(to: CanvasViewportAnchor.clampedRange)
+        self.classicCanvasAnchorX = classicCanvasAnchorX.clampedFinite(
+            to: CanvasViewportAnchor.clampedRange,
+            default: CanvasViewportAnchor.center.x
+        )
+        self.classicCanvasAnchorY = classicCanvasAnchorY.clampedFinite(
+            to: CanvasViewportAnchor.clampedRange,
+            default: CanvasViewportAnchor.center.y
+        )
+        self.focusCanvasAnchorX = focusCanvasAnchorX.clampedFinite(
+            to: CanvasViewportAnchor.clampedRange,
+            default: CanvasViewportAnchor.center.x
+        )
+        self.focusCanvasAnchorY = focusCanvasAnchorY.clampedFinite(
+            to: CanvasViewportAnchor.clampedRange,
+            default: CanvasViewportAnchor.center.y
+        )
         self.preferredProofreadPresentation = preferredProofreadPresentation
         self.focusAutoConfirmOnNext = focusAutoConfirmOnNext
         self.labelRadius = labelRadius
@@ -908,5 +920,12 @@ final class AppSettingsStore: ObservableObject {
 private extension Comparable {
     func clamped(to limits: ClosedRange<Self>) -> Self {
         min(max(self, limits.lowerBound), limits.upperBound)
+    }
+}
+
+private extension Double {
+    func clampedFinite(to limits: ClosedRange<Double>, default fallback: Double) -> Double {
+        let safe = isFinite ? self : fallback
+        return min(max(safe, limits.lowerBound), limits.upperBound)
     }
 }

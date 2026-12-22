@@ -34,9 +34,11 @@ struct CanvasViewportAnchor: Equatable, Codable {
     static let clampedRange: ClosedRange<Double> = 0.15...0.85
 
     var clamped: CanvasViewportAnchor {
-        CanvasViewportAnchor(
-            x: min(max(x, Self.clampedRange.lowerBound), Self.clampedRange.upperBound),
-            y: min(max(y, Self.clampedRange.lowerBound), Self.clampedRange.upperBound)
+        let safeX = x.isFinite ? x : Self.center.x
+        let safeY = y.isFinite ? y : Self.center.y
+        return CanvasViewportAnchor(
+            x: min(max(safeX, Self.clampedRange.lowerBound), Self.clampedRange.upperBound),
+            y: min(max(safeY, Self.clampedRange.lowerBound), Self.clampedRange.upperBound)
         )
     }
 
@@ -65,7 +67,8 @@ enum CanvasViewportMath {
     static let maxScale: Double = 4.0
 
     static func clampScale(_ scale: Double) -> Double {
-        min(max(scale, minScale), maxScale)
+        guard scale.isFinite else { return 0.8 }
+        return min(max(scale, minScale), maxScale)
     }
 
     /// Computes asymmetric stage insets so any image point `(nx, ny) ∈ [0, 1]²` can be pushed
@@ -94,16 +97,19 @@ enum CanvasViewportMath {
         viewportSize: CGSize,
         stageInsets: CanvasStageInsets
     ) -> CanvasLayoutMetrics {
-        let safeBaseW = baseSize.width > 0 ? baseSize.width : 720.0
-        let safeBaseH = baseSize.height > 0 ? baseSize.height : 1000.0
-        let scaledW = max(safeBaseW * CGFloat(scale), minScaledWidth)
-        let scaledH = max(safeBaseH * CGFloat(scale), minScaledHeight)
+        let safeScale = clampScale(scale)
+        let safeBaseW = (baseSize.width.isFinite && baseSize.width > 0) ? baseSize.width : 720.0
+        let safeBaseH = (baseSize.height.isFinite && baseSize.height > 0) ? baseSize.height : 1000.0
+        let safeVpW = (viewportSize.width.isFinite && viewportSize.width > 0) ? viewportSize.width : 0.0
+        let safeVpH = (viewportSize.height.isFinite && viewportSize.height > 0) ? viewportSize.height : 0.0
+        let scaledW = max(safeBaseW * CGFloat(safeScale), minScaledWidth)
+        let scaledH = max(safeBaseH * CGFloat(safeScale), minScaledHeight)
         let scaledSize = CGSize(width: scaledW, height: scaledH)
 
         let minDocW = scaledW + stageInsets.leading + stageInsets.trailing
         let minDocH = scaledH + stageInsets.top + stageInsets.bottom
-        let docW = max(viewportSize.width, minDocW)
-        let docH = max(viewportSize.height, minDocH)
+        let docW = max(safeVpW, minDocW)
+        let docH = max(safeVpH, minDocH)
         let docSize = CGSize(width: docW, height: docH)
 
         let extraW = max(0.0, docW - minDocW)
@@ -134,11 +140,45 @@ enum CanvasViewportMath {
         documentSize: CGSize,
         viewportSize: CGSize
     ) -> CGPoint {
+        let safeX = rawOrigin.x.isFinite ? rawOrigin.x : 0.0
+        let safeY = rawOrigin.y.isFinite ? rawOrigin.y : 0.0
         let maxX = max(0.0, documentSize.width - viewportSize.width)
         let maxY = max(0.0, documentSize.height - viewportSize.height)
         return CGPoint(
-            x: min(max(rawOrigin.x, 0.0), maxX),
-            y: min(max(rawOrigin.y, 0.0), maxY)
+            x: min(max(safeX, 0.0), maxX),
+            y: min(max(safeY, 0.0), maxY)
+        )
+    }
+
+    /// Computes the natural initial clip origin for an uncentered page (e.g. blank page with zero labels
+    /// or initial load before any label centering request) so overscroll stage insets never push the page
+    /// into the bottom-right corner on frame 1:
+    /// - Horizontally centered in the viewport.
+    /// - Vertically centered when the full page fits, otherwise aligned with a comfortable top margin.
+    static func initialPageClipOrigin(
+        baseSize: CGSize,
+        scale: Double,
+        viewportSize: CGSize,
+        stageInsets: CanvasStageInsets,
+        topMargin: CGFloat = defaultCanvasPadding
+    ) -> CGPoint {
+        let metrics = layoutMetrics(
+            baseSize: baseSize,
+            scale: scale,
+            viewportSize: viewportSize,
+            stageInsets: stageInsets
+        )
+        let centeredX = metrics.imageOrigin.x + (metrics.scaledSize.width - viewportSize.width) * 0.5
+        let targetY: CGFloat
+        if metrics.scaledSize.height + topMargin * 2 <= viewportSize.height {
+            targetY = metrics.imageOrigin.y + (metrics.scaledSize.height - viewportSize.height) * 0.5
+        } else {
+            targetY = metrics.imageOrigin.y - topMargin
+        }
+        return clampedClipOrigin(
+            CGPoint(x: centeredX, y: targetY),
+            documentSize: metrics.documentSize,
+            viewportSize: viewportSize
         )
     }
 

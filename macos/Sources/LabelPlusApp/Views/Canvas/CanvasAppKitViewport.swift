@@ -35,7 +35,9 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
         let clipView = FlippedClipView()
         clipView.drawsBackground = true
         clipView.backgroundColor = appearance.canvasStageNSColor
+        clipView.postsBoundsChangedNotifications = true
         scrollView.contentView = clipView
+        coordinator.observeClipBounds(clipView)
 
         let docView = CanvasDocumentNSView()
         docView.coordinator = coordinator
@@ -88,9 +90,13 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
         )
         var lastStageInsets: CanvasStageInsets = .standard
         var lastLayoutViewportSize: CGSize = .zero
+        var lastKnownClipOrigin: CGPoint = .zero
+        var lastCenteredPageIdentity: String?
         var lastHandledCenterToken: Int?
         var lastReportedViewportSize: CGSize = .zero
         var isSpacePressed: Bool = false
+        var isApplyingLayoutUpdate: Bool = false
+        private var clipBoundsObserver: NSObjectProtocol?
 
         var pendingContextMenuLabelIndex: Int?
         var pendingRestoreDeletedEntry: LabelDiffEntry?
@@ -99,7 +105,36 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
             self.delegate = delegate
             self.settingsStore = settingsStore
             self.appearance = appearance
-            self.currentScale = delegate.canvasScale
+            self.currentScale = CanvasViewportMath.clampScale(delegate.canvasScale)
+        }
+
+        deinit {
+            if let clipBoundsObserver {
+                NotificationCenter.default.removeObserver(clipBoundsObserver)
+            }
+        }
+
+        func observeClipBounds(_ clipView: NSClipView) {
+            if let clipBoundsObserver {
+                NotificationCenter.default.removeObserver(clipBoundsObserver)
+            }
+            clipBoundsObserver = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification,
+                object: clipView,
+                queue: .main
+            ) { [weak self, weak clipView] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let clipView, !self.isApplyingLayoutUpdate else { return }
+                    if self.lastLayoutViewportSize.width > 1, self.lastLayoutViewportSize.height > 1 {
+                        self.lastKnownClipOrigin = clipView.bounds.origin
+                    }
+                }
+            }
+        }
+
+        var hasRealViewportSize: Bool {
+            guard let size = scrollView?.contentView.bounds.size else { return false }
+            return size.width > 1 && size.height > 1
         }
 
         var viewportSize: CGSize {
@@ -132,25 +167,37 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
             let previousSize = lastLayoutViewportSize
             lastReportedViewportSize = newSize
 
-            let preservedOrigin: CGPoint?
-            if previousSize.width > 1,
-               previousSize.height > 1,
-               let currentOrigin = scrollView?.contentView.bounds.origin {
-                let nextInsets = activeStageInsets(for: newSize)
+            let nextInsets = activeStageInsets(for: newSize)
+            let preservedOrigin: CGPoint
+            if previousSize.width > 1, previousSize.height > 1 {
                 preservedOrigin = CanvasViewportMath.viewportResizeAnchoredOrigin(
                     oldViewportSize: previousSize,
                     newViewportSize: newSize,
                     baseSize: baseSize,
                     scale: currentScale,
-                    currentClipOrigin: currentOrigin,
+                    currentClipOrigin: lastKnownClipOrigin,
                     oldStageInsets: lastStageInsets,
                     newStageInsets: nextInsets
                 )
             } else {
-                preservedOrigin = scrollView?.contentView.bounds.origin
+                // First real layout after mount: position the page naturally instead of locking onto (0, 0)
+                // inside the overscroll top-left padding (which pushed uncentered pages into the bottom-right corner).
+                preservedOrigin = CanvasViewportMath.initialPageClipOrigin(
+                    baseSize: baseSize,
+                    scale: currentScale,
+                    viewportSize: newSize,
+                    stageInsets: nextInsets
+                )
             }
 
             updateDocumentLayout(preservingOrigin: preservedOrigin)
+
+            if let req = delegate.canvasCenterRequest,
+               req.token != lastHandledCenterToken {
+                lastHandledCenterToken = req.token
+                centerOnNormalizedPoint(x: req.x, y: req.y, animated: req.animated)
+            }
+
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 if self.delegate.canvasViewportSize != newSize {
@@ -174,30 +221,57 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
             self.isLoadingImage = isLoadingImage
 
             let oldScale = currentScale
-            let newScale = delegate.canvasScale
+            let newScale = CanvasViewportMath.clampScale(delegate.canvasScale)
             let oldBaseSize = self.baseSize
             self.baseSize = baseSize
 
             let vp = viewportSize
             let nextInsets = activeStageInsets(for: vp)
-            let insetsChanged = lastLayoutViewportSize.width > 1 && nextInsets != lastStageInsets
+            let hasValidPrevLayout = lastLayoutViewportSize.width > 1 && lastLayoutViewportSize.height > 1
+            let insetsChanged = hasValidPrevLayout && nextInsets != lastStageInsets
+            let currentPageIdentity: String? = delegate.currentPage.map { "\($0.index):\($0.name)" }
+            let pageChanged = (currentPageIdentity != lastCenteredPageIdentity)
+            if pageChanged {
+                lastCenteredPageIdentity = currentPageIdentity
+            }
+
+            let pendingCenterReq: CanvasCenterRequest? = {
+                guard let req = delegate.canvasCenterRequest, req.token != lastHandledCenterToken else {
+                    return nil
+                }
+                return req
+            }()
 
             var targetOrigin: CGPoint?
-            if abs(newScale - oldScale) > 0.0001 || insetsChanged {
-                // External scale or stage-insets change: keep viewport center visually anchored
-                let clipOrigin = scrollView?.contentView.bounds.origin ?? .zero
-                let anchor = CGPoint(x: vp.width * 0.5, y: vp.height * 0.5)
-                targetOrigin = CanvasViewportMath.zoomAnchoredOrigin(
-                    oldScale: oldScale,
-                    newScale: newScale,
-                    oldBaseSize: oldBaseSize,
-                    newBaseSize: baseSize,
-                    viewportSize: vp,
-                    currentClipOrigin: clipOrigin,
-                    anchorInViewport: anchor,
-                    oldStageInsets: lastStageInsets,
-                    newStageInsets: nextInsets
-                )
+            if hasRealViewportSize {
+                if !hasValidPrevLayout || (pageChanged && pendingCenterReq == nil) {
+                    targetOrigin = CanvasViewportMath.initialPageClipOrigin(
+                        baseSize: baseSize,
+                        scale: newScale,
+                        viewportSize: vp,
+                        stageInsets: nextInsets
+                    )
+                    currentScale = newScale
+                } else if abs(newScale - oldScale) > 0.0001 || insetsChanged {
+                    // External scale or stage-insets change: cancel any in-flight clip animation first,
+                    // then keep viewport center visually anchored.
+                    cancelOngoingClipAnimation()
+                    let clipOrigin = scrollView?.contentView.bounds.origin ?? lastKnownClipOrigin
+                    let anchor = CGPoint(x: vp.width * 0.5, y: vp.height * 0.5)
+                    targetOrigin = CanvasViewportMath.zoomAnchoredOrigin(
+                        oldScale: oldScale,
+                        newScale: newScale,
+                        oldBaseSize: oldBaseSize,
+                        newBaseSize: baseSize,
+                        viewportSize: vp,
+                        currentClipOrigin: clipOrigin,
+                        anchorInViewport: anchor,
+                        oldStageInsets: lastStageInsets,
+                        newStageInsets: nextInsets
+                    )
+                    currentScale = newScale
+                }
+            } else {
                 currentScale = newScale
             }
 
@@ -205,10 +279,12 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
                 delegate.canvasHoverState.clear()
             }
 
+            if targetOrigin != nil {
+                cancelOngoingClipAnimation()
+            }
             updateDocumentLayout(preservingOrigin: targetOrigin)
 
-            if let req = delegate.canvasCenterRequest,
-               req.token != lastHandledCenterToken {
+            if hasRealViewportSize, let req = pendingCenterReq {
                 lastHandledCenterToken = req.token
                 centerOnNormalizedPoint(x: req.x, y: req.y, animated: req.animated)
             }
@@ -270,6 +346,7 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
             let shouldAnimate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             // Cancel any in-flight pan animation first so rapid sequential shortcuts never queue stale frames.
             cancelOngoingClipAnimation()
+            lastKnownClipOrigin = targetOrigin
             if shouldAnimate {
                 let duration: TimeInterval = delegate.isFocusProofreadActive ? 0.14 : 0.22
                 NSAnimationContext.runAnimationGroup { ctx in
@@ -277,21 +354,25 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
                     ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
                     ctx.allowsImplicitAnimation = true
                     clipView.animator().setBoundsOrigin(targetOrigin)
-                } completionHandler: { [weak scrollView, weak clipView] in
+                } completionHandler: { [weak self, weak scrollView, weak clipView] in
                     Task { @MainActor in
                         if let scrollView, let clipView {
                             scrollView.reflectScrolledClipView(clipView)
+                            self?.lastKnownClipOrigin = clipView.bounds.origin
                         }
                     }
                 }
             } else {
+                isApplyingLayoutUpdate = true
                 clipView.setBoundsOrigin(targetOrigin)
                 scrollView.reflectScrolledClipView(scrollView.contentView)
+                isApplyingLayoutUpdate = false
             }
         }
 
         func updateDocumentLayout(preservingOrigin desiredOrigin: CGPoint?) {
             guard let scrollView, let docView = documentView else { return }
+            let realViewport = hasRealViewportSize
             let vp = viewportSize
             let insets = activeStageInsets(for: vp)
             let metrics = CanvasViewportMath.layoutMetrics(
@@ -301,8 +382,13 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
                 stageInsets: insets
             )
             currentMetrics = metrics
-            lastStageInsets = insets
-            lastLayoutViewportSize = vp
+            if realViewport {
+                lastStageInsets = insets
+                lastLayoutViewportSize = vp
+            }
+
+            isApplyingLayoutUpdate = true
+            defer { isApplyingLayoutUpdate = false }
 
             if docView.frame.size != metrics.documentSize {
                 docView.frame = CGRect(origin: .zero, size: metrics.documentSize)
@@ -360,6 +446,9 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
                 )
                 scrollView.contentView.setBoundsOrigin(clamped)
                 scrollView.reflectScrolledClipView(scrollView.contentView)
+                if realViewport {
+                    lastKnownClipOrigin = clamped
+                }
             } else {
                 let current = scrollView.contentView.bounds.origin
                 let clamped = CanvasViewportMath.clampedClipOrigin(
@@ -370,6 +459,9 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
                 if abs(current.x - clamped.x) > 0.5 || abs(current.y - clamped.y) > 0.5 {
                     scrollView.contentView.setBoundsOrigin(clamped)
                     scrollView.reflectScrolledClipView(scrollView.contentView)
+                }
+                if realViewport {
+                    lastKnownClipOrigin = clamped
                 }
             }
         }
@@ -821,6 +913,7 @@ final class CanvasDocumentNSView: NSView {
         )
         scrollView.contentView.setBoundsOrigin(clamped)
         scrollView.reflectScrolledClipView(scrollView.contentView)
+        coordinator.lastKnownClipOrigin = clamped
     }
 
     private func refreshCursor(forDocPoint docPoint: CGPoint?) {

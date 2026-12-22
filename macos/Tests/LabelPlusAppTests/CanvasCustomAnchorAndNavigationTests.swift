@@ -345,4 +345,70 @@ final class CanvasCustomAnchorAndNavigationTests: XCTestCase {
         vm.undo()
         XCTAssertEqual(vm.currentLabel?.categoryIndex, 0)
     }
+
+    // MARK: - 5. Overscroll Initial Page Centering, NaN/Inf Guards & Secondary-Click Delete Matrix (3A)
+
+    @MainActor
+    func testOverscrollInitialPageClipOriginNaNGuardsAndSecondaryClickDeleteMatrix() throws {
+        // 1. Overscroll initialPageClipOrigin centers page horizontally & aligns near top instead of (0, 0) bottom-right push
+        let vp = CGSize(width: 1000, height: 800)
+        let baseSize = CGSize(width: 720, height: 1000)
+        let insets = CanvasViewportMath.stageInsets(viewportSize: vp, anchor: .center, overscrollEnabled: true)
+        let origin = CanvasViewportMath.initialPageClipOrigin(
+            baseSize: baseSize,
+            scale: 1.0,
+            viewportSize: vp,
+            stageInsets: insets
+        )
+        let metrics = CanvasViewportMath.layoutMetrics(baseSize: baseSize, scale: 1.0, viewportSize: vp, stageInsets: insets)
+        // Image horizontal center should align with viewport horizontal center
+        let visibleImageCenterX = metrics.imageOrigin.x + metrics.scaledSize.width * 0.5 - origin.x
+        XCTAssertEqual(visibleImageCenterX, vp.width * 0.5, accuracy: 0.5)
+        // Top of tall image should sit at default topMargin below viewport top (never pushed down by 400pt overscroll inset)
+        let visibleImageTopY = metrics.imageOrigin.y - origin.y
+        XCTAssertEqual(visibleImageTopY, CanvasViewportMath.defaultCanvasPadding, accuracy: 0.5)
+
+        // Short page that fits vertically is centered vertically as well
+        let shortOrigin = CanvasViewportMath.initialPageClipOrigin(
+            baseSize: CGSize(width: 400, height: 500),
+            scale: 1.0,
+            viewportSize: vp,
+            stageInsets: insets
+        )
+        let shortMetrics = CanvasViewportMath.layoutMetrics(
+            baseSize: CGSize(width: 400, height: 500),
+            scale: 1.0,
+            viewportSize: vp,
+            stageInsets: insets
+        )
+        let visibleShortCenterY = shortMetrics.imageOrigin.y + shortMetrics.scaledSize.height * 0.5 - shortOrigin.y
+        XCTAssertEqual(visibleShortCenterY, vp.height * 0.5, accuracy: 0.5)
+
+        // 2. NaN / infinite values clamp cleanly without stack overflow or NaN propagation
+        XCTAssertEqual(CanvasViewportAnchor(x: .nan, y: .infinity).clamped, .center)
+        XCTAssertEqual(CanvasViewportAnchor(x: -.infinity, y: .nan).clamped, .center)
+        XCTAssertEqual(CanvasViewportMath.clampScale(.nan), 0.8, accuracy: 0.0001)
+        XCTAssertEqual(CanvasViewportMath.clampScale(.infinity), 0.8, accuracy: 0.0001)
+        XCTAssertEqual(CanvasViewportMath.clampScale(-.infinity), 0.8, accuracy: 0.0001)
+
+        let (store, _, suiteName) = try makeIsolatedStore()
+        defer { cleanupDefaults(suiteName) }
+        store.classicCanvasAnchor = CanvasViewportAnchor(x: .nan, y: .infinity)
+        XCTAssertEqual(store.classicCanvasAnchor, .center)
+        store.focusCanvasAnchor = CanvasViewportAnchor(x: .nan, y: -.infinity)
+        XCTAssertEqual(store.focusCanvasAnchor, .center)
+
+        // 3. Secondary-click direct delete matrix across all modes
+        typealias Coord = InteractiveCanvasRepresentable.Coordinator
+        // ⌘ + right click ALWAYS direct-deletes in every mode
+        XCTAssertTrue(Coord.shouldDirectDeleteOnSecondaryClick(cmdPressed: true, workMode: .input, reviewMode: .translation, isFocusProofreadActive: false))
+        XCTAssertTrue(Coord.shouldDirectDeleteOnSecondaryClick(cmdPressed: true, workMode: .label, reviewMode: .proofreadDual, isFocusProofreadActive: false))
+        XCTAssertTrue(Coord.shouldDirectDeleteOnSecondaryClick(cmdPressed: true, workMode: .input, reviewMode: .proofreadDual, isFocusProofreadActive: true))
+        // Plain right click: ONLY direct-deletes in translation/single-hidden classic label mode
+        XCTAssertTrue(Coord.shouldDirectDeleteOnSecondaryClick(cmdPressed: false, workMode: .label, reviewMode: .translation, isFocusProofreadActive: false))
+        XCTAssertFalse(Coord.shouldDirectDeleteOnSecondaryClick(cmdPressed: false, workMode: .input, reviewMode: .translation, isFocusProofreadActive: false))
+        XCTAssertFalse(Coord.shouldDirectDeleteOnSecondaryClick(cmdPressed: false, workMode: .label, reviewMode: .proofreadDual, isFocusProofreadActive: false))
+        XCTAssertFalse(Coord.shouldDirectDeleteOnSecondaryClick(cmdPressed: false, workMode: .label, reviewMode: .proofreadDual, isFocusProofreadActive: true))
+        XCTAssertFalse(Coord.shouldDirectDeleteOnSecondaryClick(cmdPressed: false, workMode: .label, reviewMode: .proofreadSingleHidden, isFocusProofreadActive: true))
+    }
 }

@@ -378,15 +378,23 @@ final class FocusProofreadPhase1Tests: XCTestCase {
             CanvasHoverPreviewModel.labelID(vm.snapshot.pages[0].labels[1].runtimeId)
         )
 
-        // In Classic Proofread + Label mode, plain right-click on a pin directly soft-deletes it
-        // (matching Translation + Label mode behavior).
+        // In Classic Dual Proofread + Label mode, plain right-click opens the proofread context menu
+        // (never silently deletes), while ⌘ + Right Click directly soft-deletes the pin.
         vm.setProofreadPresentation(.classic)
         vm.workMode = .label
-        let rightClickEvent = try XCTUnwrap(
+        XCTAssertFalse(
+            InteractiveCanvasRepresentable.Coordinator.shouldDirectDeleteOnSecondaryClick(
+                cmdPressed: false,
+                workMode: vm.workMode,
+                reviewMode: vm.reviewMode,
+                isFocusProofreadActive: vm.isFocusProofreadActive
+            )
+        )
+        let cmdRightClickEvent = try XCTUnwrap(
             NSEvent.mouseEvent(
                 with: .rightMouseDown,
                 location: .zero,
-                modifierFlags: [],
+                modifierFlags: [.command],
                 timestamp: 0,
                 windowNumber: 0,
                 context: nil,
@@ -397,7 +405,7 @@ final class FocusProofreadPhase1Tests: XCTestCase {
         )
         coordinator.handleSecondaryClick(
             atDocumentPoint: CGPoint(x: 300, y: 300),
-            event: rightClickEvent,
+            event: cmdRightClickEvent,
             in: NSView()
         )
         XCTAssertTrue(vm.snapshot.pages[0].labels[0].isDeleted)

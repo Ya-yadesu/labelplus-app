@@ -60,10 +60,10 @@
 
 #### 3A. 画布几何与 Overscroll 精度（`[R2]`）
 
-- [ ] **`[Critical][R2]` 修复 Overscroll 舞台首帧将空白页/未居中页推入右下角**（`CanvasAppKitViewport.swift`、`CanvasViewportMath.swift`）：拿到真实 `contentView.bounds.size > 1` 前禁止写入 `lastLayoutViewportSize`（消除 `600×600` 占位锁死图片左上角）；无标号居中请求时将初始 `clipOrigin` 定位至水平居中 + 顶部留白（或整页居中）。
-- [ ] **`[High][R2]` `CanvasViewportAnchor.clamped` 与 `clampScale` 防 `NaN`/非有限值**（`CanvasViewportMath.swift`、`AppSettingsStore.swift`）：对 `!isFinite` 值先回退 `.center` / `0.8`，杜绝 `AppSettingsStore` `didSet` 因 `.nan != .nan` 无限递归栈溢出及 `docView.frame` 污染。
-- [ ] **`[Medium][R2]` 修复 `handleViewportResize` 漂移与 `syncFromSwiftUI` 未取消在途动画**（`CanvasAppKitViewport.swift`）：缓存 resize 前 `lastKnownClipOrigin` 传入 `viewportResizeAnchoredOrigin`；`syncFromSwiftUI` 应用 `targetOrigin` 前先调用 `cancelOngoingClipAnimation()`。
-- [ ] **`[Medium][R2][R4]` 修复经典双栏校对下右键删除矩阵回归**（`CanvasAppKitViewport+Interactions.swift`）：统一条件为 `cmdPressed || (workMode == .label && !reviewMode.showsDualReviewUI && !isFocusProofreadActive)`，同时修复 Round 2 禁用 `⌘+右键` 与 Round 4 经典双栏普通右键误直接删标两处偏差。
+- [x] **`[Critical][R2]` 修复 Overscroll 舞台首帧将空白页/未居中页推入右下角**（`CanvasAppKitViewport.swift`、`CanvasViewportMath.swift`）：拿到真实 `contentView.bounds.size > 1` 前禁止写入 `lastLayoutViewportSize`（消除 `600×600` 占位锁死图片左上角）；无标号居中请求时将初始 `clipOrigin` 定位至水平居中 + 顶部留白（或整页居中）。
+- [x] **`[High][R2]` `CanvasViewportAnchor.clamped` 与 `clampScale` 防 `NaN`/非有限值**（`CanvasViewportMath.swift`、`AppSettingsStore.swift`）：对 `!isFinite` 值先回退 `.center` / `0.8`，杜绝 `AppSettingsStore` `didSet` 因 `.nan != .nan` 无限递归栈溢出及 `docView.frame` 污染。
+- [x] **`[Medium][R2]` 修复 `handleViewportResize` 漂移与 `syncFromSwiftUI` 未取消在途动画**（`CanvasAppKitViewport.swift`）：缓存 resize 前 `lastKnownClipOrigin` 传入 `viewportResizeAnchoredOrigin`；`syncFromSwiftUI` 应用 `targetOrigin` 前先调用 `cancelOngoingClipAnimation()`。
+- [x] **`[Medium][R2][R4]` 修复经典双栏校对下右键删除矩阵回归**（`CanvasAppKitViewport+Interactions.swift`）：统一条件为 `cmdPressed || (workMode == .label && !reviewMode.showsDualReviewUI && !isFocusProofreadActive)`，同时修复 Round 2 禁用 `⌘+右键` 与 Round 4 经典双栏普通右键误直接删标两处偏差。
 
 #### 3B. 浮卡布局契约与编辑器 / IME（`[R4]`）
 
