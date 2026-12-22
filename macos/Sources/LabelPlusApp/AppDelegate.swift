@@ -30,6 +30,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let auxiliaryWindows = NSHashTable<NSWindow>.weakObjects()
     private var hiddenSettingsDuringAnchorPick: [NSWindow] = []
     private var anchorPickResignObserver: NSObjectProtocol?
+    private var hasConfirmedWorkspaceCloseForTermination = false
+    /// Overridable termination hook for unit tests; defaults to `NSApp?.terminate(nil)`.
+    var onTerminateAfterLastWorkspaceWindowClosed: (@MainActor () -> Void)? = nil
     weak var viewModel: WorkspaceViewModel?
 
     func bind(to viewModel: WorkspaceViewModel) {
@@ -63,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func registerWorkspaceWindow(_ window: NSWindow) {
         guard !Self.isSettingsWindowIdentifier(window) else { return }
+        hasConfirmedWorkspaceCloseForTermination = false
         if !workspaceWindows.contains(window) {
             workspaceWindows.add(window)
         }
@@ -199,23 +203,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func closeSettingsWindowsIfNoWorkspaceRemains(excluding closingWindow: NSWindow? = nil) {
-        let remainingWorkspace = workspaceWindows.allObjects.contains { win in
-            win !== closingWindow && win.isVisible
+    func hasRemainingWorkspaceWindow(excluding closingWindow: NSWindow? = nil) -> Bool {
+        workspaceWindows.allObjects.contains { win in
+            win !== closingWindow && (win.isVisible || win.isMiniaturized)
         }
-        guard !remainingWorkspace else { return }
+    }
+
+    @discardableResult
+    func closeSettingsWindowsIfNoWorkspaceRemains(excluding closingWindow: NSWindow? = nil) -> Bool {
+        guard !hasRemainingWorkspaceWindow(excluding: closingWindow) else { return false }
 
         viewModel?.persistCurrentFileProgress()
         viewModel?.settingsStore.flushPendingPersistence()
 
         var toClose: [NSWindow] = settingsWindows.allObjects + auxiliaryWindows.allObjects
-        for win in NSApp.windows where Self.isSettingsWindowIdentifier(win) {
+        for win in NSApp?.windows ?? [] where Self.isSettingsWindowIdentifier(win) {
             if !toClose.contains(where: { $0 === win }) {
                 toClose.append(win)
             }
         }
         for win in toClose where win !== closingWindow && (win.isVisible || win.isMiniaturized) {
             win.close()
+        }
+        return true
+    }
+
+    func scheduleTerminationAfterLastWorkspaceClosed(excluding closingWindow: NSWindow? = nil) {
+        hasConfirmedWorkspaceCloseForTermination = true
+        if let hook = onTerminateAfterLastWorkspaceWindowClosed {
+            hook()
+            return
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.hasRemainingWorkspaceWindow(excluding: closingWindow) else { return }
+            NSApp?.terminate(nil)
         }
     }
 
@@ -267,7 +288,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.viewModel?.cancelCanvasAnchorPicking()
                 }
                 self.optionPreviewController.reset()
-                self.closeSettingsWindowsIfNoWorkspaceRemains(excluding: closingWindow)
+                if self.closeSettingsWindowsIfNoWorkspaceRemains(excluding: closingWindow) {
+                    self.scheduleTerminationAfterLastWorkspaceClosed(excluding: closingWindow)
+                }
             }
         }
 
@@ -410,9 +433,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let viewModel else { return .terminateNow }
         viewModel.persistCurrentFileProgress()
+        if hasConfirmedWorkspaceCloseForTermination && !hasRemainingWorkspaceWindow() {
+            return .terminateNow
+        }
         return viewModel.confirmDiscardUnsavedChanges(actionDescription: "退出应用")
             ? .terminateNow
             : .terminateCancel

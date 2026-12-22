@@ -302,8 +302,47 @@ final class AppSettingsPhase1Tests: XCTestCase {
         spySettings.identifier = NSUserInterfaceItemIdentifier("com_apple_SwiftUI_Settings_window")
         delegate.registerSettingsWindow(spySettings)
         XCTAssertFalse(delegate.isWorkspaceWindow(spySettings))
-        delegate.closeSettingsWindowsIfNoWorkspaceRemains(excluding: workspaceWin)
+
+        let spyAbout = CloseSpyWindow()
+        spyAbout.title = "关于 LabelPlus"
+        delegate.registerAuxiliaryWindow(spyAbout)
+        XCTAssertFalse(delegate.isWorkspaceWindow(spyAbout))
+
+        XCTAssertTrue(delegate.applicationShouldTerminateAfterLastWindowClosed(NSApplication.shared))
+        var didRequestTerminate = false
+        delegate.onTerminateAfterLastWorkspaceWindowClosed = {
+            didRequestTerminate = true
+        }
+        let closedLast = delegate.closeSettingsWindowsIfNoWorkspaceRemains(excluding: workspaceWin)
+        XCTAssertTrue(closedLast)
         XCTAssertTrue(spySettings.didClose)
+        XCTAssertTrue(spyAbout.didClose)
+
+        delegate.scheduleTerminationAfterLastWorkspaceClosed(excluding: workspaceWin)
+        XCTAssertTrue(didRequestTerminate)
+
+        // After confirming close on the last workspace window, applicationShouldTerminate does not double-prompt
+        let suiteName = "com.labelplus.terminate.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = AppSettingsStore(userDefaults: defaults, storageKey: "terminate_settings")
+        let dialogs = StubWorkspaceDialogs()
+        dialogs.unsavedDecisions = [.cancel]
+        let vm = WorkspaceViewModel(settingsStore: store, dialogs: dialogs)
+        vm.newDocument()
+        vm.addPage(name: "01.jpg")
+        vm.addLabel(x: 0.5, y: 0.5, categoryIndex: 0, translation: "测试")
+        XCTAssertTrue(vm.snapshot.isDirty)
+        delegate.viewModel = vm
+
+        XCTAssertEqual(delegate.applicationShouldTerminate(NSApplication.shared), .terminateNow)
+        XCTAssertEqual(dialogs.unsavedConfirmationCount, 0, "Should not re-prompt after workspace window already confirmed close")
+
+        // When a visible workspace window IS open (e.g. direct ⌘Q), applicationShouldTerminate still prompts
+        let visibleWorkspace = CloseSpyWindow()
+        delegate.registerWorkspaceWindow(visibleWorkspace)
+        XCTAssertEqual(delegate.applicationShouldTerminate(NSApplication.shared), .terminateCancel)
+        XCTAssertEqual(dialogs.unsavedConfirmationCount, 1)
 
         let randomWin = NSWindow()
         randomWin.title = "通用"
