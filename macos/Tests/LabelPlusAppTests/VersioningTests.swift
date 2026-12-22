@@ -24,8 +24,22 @@ final class VersioningTests: XCTestCase {
         // Rust engine crate version matches VERSION
         XCTAssertEqual(engineVersion(), versionRaw)
 
+        // engine/Cargo.lock labelplus-engine version matches VERSION
+        let cargoLockText = try String(
+            contentsOf: repoRootURL.appendingPathComponent("engine/Cargo.lock"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(
+            cargoLockText.contains("[[package]]\nname = \"labelplus-engine\"\nversion = \"\(versionRaw)\""),
+            "engine/Cargo.lock must record labelplus-engine version \(versionRaw)"
+        )
+
         // Swift UpdateChecker fallback constant matches VERSION
         XCTAssertEqual(UpdateCheckerService.currentAppVersionString, versionRaw)
+
+        // Test runner bundle (xctest) must NOT pollute UpdateCheckerService.currentVersion / currentBuildNumber
+        XCTAssertEqual(UpdateCheckerService.currentVersion.description, versionRaw)
+        XCTAssertNil(UpdateCheckerService.currentBuildNumber)
 
         // Info.plist CFBundleShortVersionString matches VERSION & CFBundleVersion is a positive integer
         let plistURL = repoRootURL
@@ -190,5 +204,170 @@ final class VersioningTests: XCTestCase {
         )
         XCTAssertFalse(draftOnlyResult.hasUpdate)
         XCTAssertEqual(draftOnlyResult.latestVersion, beta1)
+    }
+
+    func testSemVerStrictWeakOrderingBigNumbersLeadingZerosAndBuildMetadata() throws {
+        // Leading zeros rejected in core and purely-numeric prerelease identifiers (SemVer 2.0.0 §2/§9)
+        XCTAssertNil(AppSemanticVersion(parsing: "01.0.0"))
+        XCTAssertNil(AppSemanticVersion(parsing: "1.02.0"))
+        XCTAssertNil(AppSemanticVersion(parsing: "1.2.03"))
+        XCTAssertNil(AppSemanticVersion(parsing: "2.0.0-01"))
+        XCTAssertNil(AppSemanticVersion(parsing: "2.0.0-beta.01"))
+        // Alphanumeric prerelease starting with 0 and numeric 0 are valid per SemVer §9
+        XCTAssertNotNil(AppSemanticVersion(parsing: "2.0.0-0"))
+        XCTAssertNotNil(AppSemanticVersion(parsing: "2.0.0-01a"))
+
+        // Build metadata validation (SemVer 2.0.0 §10)
+        XCTAssertNotNil(AppSemanticVersion(parsing: "2.0.0+001"))
+        XCTAssertNotNil(AppSemanticVersion(parsing: "2.0.0-beta.1+exp.sha.5114f85"))
+        XCTAssertNil(AppSemanticVersion(parsing: "2.0.0+bad..meta"))
+        XCTAssertNil(AppSemanticVersion(parsing: "2.0.0+bad_char"))
+        XCTAssertNil(AppSemanticVersion(parsing: "2.0.0+a+b"))
+        XCTAssertNil(AppSemanticVersion(parsing: "2.0.0+meta."))
+
+        // Arbitrary-length numeric prerelease identifiers beyond UInt64.max compare numerically without overflow
+        let bigA = try XCTUnwrap(AppSemanticVersion(parsing: "2.0.0-9999999999999999999999999"))
+        let bigB = try XCTUnwrap(AppSemanticVersion(parsing: "2.0.0-10000000000000000000000000"))
+        XCTAssertLessThan(bigA, bigB)
+        XCTAssertFalse(bigB < bigA)
+
+        // Manual leading-zero numeric prerelease preserves strict weak ordering and continues to next identifier
+        let manualA = AppSemanticVersion(major: 2, minor: 0, patch: 0, prerelease: ["01", "a"])
+        let manualB = AppSemanticVersion(major: 2, minor: 0, patch: 0, prerelease: ["1", "b"])
+        XCTAssertLessThan(manualA, manualB)
+        XCTAssertFalse(manualB < manualA)
+        let manualEq1 = AppSemanticVersion(major: 2, minor: 0, patch: 0, prerelease: ["01"])
+        let manualEq2 = AppSemanticVersion(major: 2, minor: 0, patch: 0, prerelease: ["1"])
+        XCTAssertFalse(manualEq1 < manualEq2)
+        XCTAssertFalse(manualEq2 < manualEq1)
+    }
+
+    func testSingleObjectReleaseFilteringHTTPSValidationAndHTTPErrors() throws {
+        let stable1 = try XCTUnwrap(AppSemanticVersion(parsing: "1.0.0"))
+        let beta1 = try XCTUnwrap(AppSemanticVersion(parsing: "2.0.0-beta.1"))
+
+        // Single-object draft is ignored for all channels
+        let draftObject = """
+        {
+          "tag_name": "v2.0.0",
+          "html_url": "https://github.com/Ya-yadesu/labelplus-app/releases/tag/v2.0.0",
+          "body": "Draft",
+          "draft": true,
+          "prerelease": false
+        }
+        """
+        let draftRes = try UpdateCheckerService.parseReleaseResponse(
+            data: Data(draftObject.utf8),
+            currentVersion: stable1
+        )
+        XCTAssertFalse(draftRes.hasUpdate)
+        XCTAssertEqual(draftRes.latestVersion, stable1)
+
+        // Single-object prerelease (flag or SemVer tag) is filtered out for stable clients
+        let prereleaseObject = """
+        {
+          "tag_name": "v2.0.0-beta.2",
+          "html_url": "https://github.com/Ya-yadesu/labelplus-app/releases/tag/v2.0.0-beta.2",
+          "body": "Beta 2",
+          "draft": false,
+          "prerelease": false
+        }
+        """
+        let stableFiltered = try UpdateCheckerService.parseReleaseResponse(
+            data: Data(prereleaseObject.utf8),
+            currentVersion: stable1
+        )
+        XCTAssertFalse(stableFiltered.hasUpdate)
+        XCTAssertEqual(stableFiltered.latestVersion, stable1)
+
+        let betaAllowed = try UpdateCheckerService.parseReleaseResponse(
+            data: Data(prereleaseObject.utf8),
+            currentVersion: beta1
+        )
+        XCTAssertTrue(betaAllowed.hasUpdate)
+        XCTAssertEqual(betaAllowed.latestVersion.description, "2.0.0-beta.2")
+
+        // Non-HTTPS html_url falls back to defaultReleasesWebURL
+        let insecureURLObject = """
+        {
+          "tag_name": "v2.0.0",
+          "html_url": "javascript:alert(1)",
+          "body": "Notes",
+          "draft": false,
+          "prerelease": false
+        }
+        """
+        let sanitized = try UpdateCheckerService.parseReleaseResponse(
+            data: Data(insecureURLObject.utf8),
+            currentVersion: stable1
+        )
+        XCTAssertTrue(sanitized.hasUpdate)
+        XCTAssertEqual(sanitized.releaseURL, UpdateCheckerService.defaultReleasesWebURL)
+
+        // HTTP 404 reports no update; 403/429 report rate limit; 500 throws error
+        let notFound = try UpdateCheckerService.handleHTTPResponse(
+            statusCode: 404,
+            data: Data(),
+            currentVersion: stable1
+        )
+        XCTAssertFalse(notFound.hasUpdate)
+
+        for rateStatus in [403, 429] {
+            XCTAssertThrowsError(
+                try UpdateCheckerService.handleHTTPResponse(
+                    statusCode: rateStatus,
+                    data: Data(),
+                    currentVersion: stable1
+                )
+            ) { error in
+                XCTAssertTrue(error.localizedDescription.contains("频率超限"))
+            }
+        }
+
+        XCTAssertThrowsError(
+            try UpdateCheckerService.handleHTTPResponse(
+                statusCode: 500,
+                data: Data(),
+                currentVersion: stable1
+            )
+        )
+    }
+
+    func testSyncVersionScriptValidationContracts() throws {
+        let scriptPath = repoRootURL.appendingPathComponent("scripts/sync-version.sh").path
+
+        func runScript(_ args: [String]) throws -> (status: Int32, stdout: String, stderr: String) {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/bash")
+            process.arguments = [scriptPath] + args
+            let outPipe = Pipe()
+            let errPipe = Pipe()
+            process.standardOutput = outPipe
+            process.standardError = errPipe
+            try process.run()
+            process.waitUntilExit()
+            let stdout = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            let stderr = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            return (process.terminationStatus, stdout, stderr)
+        }
+
+        let checkRes = try runScript(["--check"])
+        XCTAssertEqual(checkRes.status, 0, "sync-version.sh --check failed: \(checkRes.stderr)")
+
+        // Reject --check combined with NEW_VERSION
+        let checkWithVersion = try runScript(["--check", "2.0.0"])
+        XCTAssertNotEqual(checkWithVersion.status, 0)
+
+        // Reject conflicting mode flags
+        let conflictingModes = try runScript(["--check", "--print-version"])
+        XCTAssertNotEqual(conflictingModes.status, 0)
+
+        // Reject --build-number with --check
+        let checkWithBuild = try runScript(["--check", "--build-number", "42"])
+        XCTAssertNotEqual(checkWithBuild.status, 0)
+
+        // Reject double vV prefix as invalid SemVer
+        let doublePrefix = try runScript(["--print-build", "--build-number", "0"])
+        XCTAssertNotEqual(doublePrefix.status, 0)
     }
 }

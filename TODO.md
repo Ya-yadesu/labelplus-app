@@ -22,12 +22,12 @@
 
 #### 1B. 单源版本管理与 SemVer 更新检查（`[R3]`）
 
-- [ ] **`[High][R3]` 修复 `UpdateCheckerService` 单对象 Release 响应未过滤 `draft`/`prerelease`**（`UpdateCheckerService.swift`）：单对象 JSON 分支补齐 `isDraft || (!allowPrereleases && isPrerelease)` 拦截（或稳定版统一查 `/releases?per_page=100` 客户端过滤），防止误标预发布泄漏给稳定版用户。
-- [ ] **`[High][R3]` 修复 `AppSemanticVersion` 违反严格弱序、大数溢出与宽松解析**（`UpdateCheckerService.swift`）：拒绝数字预发布号与核心段前导零（SemVer 2.0.0 §2/§9）、校验 build metadata 合法字符（§10）；纯数字段改用“先比长度再比字典序”消除 `UInt64` 溢出并确保相等时 `continue`。
-- [ ] **`[Medium][R3]` 修复测试环境下 `currentVersion`/`currentBuildNumber` 误读 `xctest` `Info.plist`**（`UpdateCheckerService.swift`）：校验 `Bundle.main.bundleIdentifier == "com.labelplus.app"`（或支持注入 `Bundle`），移除 L150 未被脚本同步的硬编码兜底版本。
-- [ ] **`[Medium][R3]` 加固 `UpdateCheckerService` 网络响应与安全校验**（`UpdateCheckerService.swift`）：将 `per_page=20` 提升至 `100`、`html_url` 限制为 `https` scheme、非 `HTTPURLResponse` 抛错而非默认 `200`、对 `403`/`429` 限流给出明确提示。
-- [ ] **`[Medium][R3]` 加固 `scripts/sync-version.sh` 浅克隆检测、参数校验与原子写入**（`scripts/sync-version.sh`）：检测 `git rev-parse --is-shallow-repository` 防止 CI 将 `CFBundleVersion` 静默降为 `1`；校验全部参数并拒绝 `--check NEW_VERSION` / 多模式冲突；改用 `${raw#[vV]}` 与首尾 trim；Python 先在内存中完成全部替换再原子落盘，正则补 `(?m)^` 锚定。
-- [ ] **`[Medium][R3]` 同步校验 `engine/Cargo.lock` 与 `--skip-engine` 预编译 Framework 版本**（`scripts/sync-version.sh`、`scripts/build-macos-app.sh`、`VersioningTests.swift`）：将 `Cargo.lock` 中 `labelplus-engine` 版本纳入同步检查；`build-macos-app.sh --skip-engine` 校验已有 `labelplus_engineFFI.framework` 版本与 `VERSION` 一致；补齐 SemVer/单对象过滤/HTTP 错误与脚本级回归测试。
+- [x] **`[High][R3]` 修复 `UpdateCheckerService` 单对象 Release 响应未过滤 `draft`/`prerelease`**（`UpdateCheckerService.swift`）：单对象 JSON 分支补齐 `isDraft || (!allowPrereleases && isPrerelease)` 拦截（或稳定版统一查 `/releases?per_page=100` 客户端过滤），防止误标预发布泄漏给稳定版用户。
+- [x] **`[High][R3]` 修复 `AppSemanticVersion` 违反严格弱序、大数溢出与宽松解析**（`UpdateCheckerService.swift`）：拒绝数字预发布号与核心段前导零（SemVer 2.0.0 §2/§9）、校验 build metadata 合法字符（§10）；纯数字段改用“先比长度再比字典序”消除 `UInt64` 溢出并确保相等时 `continue`。
+- [x] **`[Medium][R3]` 修复测试环境下 `currentVersion`/`currentBuildNumber` 误读 `xctest` `Info.plist`**（`UpdateCheckerService.swift`）：校验 `Bundle.main.bundleIdentifier == "com.labelplus.app"`（或支持注入 `Bundle`），移除 L150 未被脚本同步的硬编码兜底版本。
+- [x] **`[Medium][R3]` 加固 `UpdateCheckerService` 网络响应与安全校验**（`UpdateCheckerService.swift`）：将 `per_page=20` 提升至 `100`、`html_url` 限制为 `https` scheme、非 `HTTPURLResponse` 抛错而非默认 `200`、对 `403`/`429` 限流给出明确提示。
+- [x] **`[Medium][R3]` 加固 `scripts/sync-version.sh` 浅克隆检测、参数校验与原子写入**（`scripts/sync-version.sh`）：检测 `git rev-parse --is-shallow-repository` 防止 CI 将 `CFBundleVersion` 静默降为 `1`；校验全部参数并拒绝 `--check NEW_VERSION` / 多模式冲突；改用 `${raw#[vV]}` 与首尾 trim；Python 先在内存中完成全部替换再原子落盘，正则补 `(?m)^` 锚定。
+- [x] **`[Medium][R3]` 同步校验 `engine/Cargo.lock` 与 `--skip-engine` 预编译 Framework 版本**（`scripts/sync-version.sh`、`scripts/build-macos-app.sh`、`VersioningTests.swift`）：将 `Cargo.lock` 中 `labelplus-engine` 版本纳入同步检查；`build-macos-app.sh --skip-engine` 校验已有 `labelplus_engineFFI.framework` 版本与 `VERSION` 一致；补齐 SemVer/单对象过滤/HTTP 错误与脚本级回归测试。
 
 > **阶段 1 验收门禁**：`1A` 新增 `unicode-segmentation` 依赖（当前不在 `engine/Cargo.lock` 中）后执行 `./scripts/build-macos-engine.sh` 重建 `labelplus_engineFFI.framework`，并确认 `cargo test`、`swift test` 与 `./scripts/sync-version.sh --check` 全量通过后再进入阶段 2。
 
