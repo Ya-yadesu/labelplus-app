@@ -1,6 +1,16 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use crate::model::{CategorySnapshot, LabelSnapshot, PageSnapshot, ProjectSnapshot};
+
+fn normalize_line_endings(text: &str) -> Cow<'_, str> {
+    if !text.contains('\r') {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+}
 
 /// Spatial distance threshold (normalized `[0, 1]` coordinates) beyond which a matched label
 /// is flagged as `position_changed = true`.
@@ -307,19 +317,21 @@ pub(crate) fn diff_v2_proofread_page_in_snapshot(
         } else if let Some(origin_idx) = label.origin_index {
             let ref_text = label.origin_text.as_deref().unwrap_or("");
             let cand_text = label.effective_text.as_str();
+            let norm_ref_text = normalize_line_endings(ref_text);
+            let norm_cand_text = normalize_line_endings(cand_text);
             let ref_x = label.origin_x.unwrap_or(label.x);
             let ref_y = label.origin_y.unwrap_or(label.y);
             let ref_cat_index = label.origin_category_index.unwrap_or(label.category_index);
             let ref_cat_name = cat_names.get(&ref_cat_index).map(|s| (*s).to_string());
 
-            let text_changed = ref_text != cand_text;
+            let text_changed = norm_ref_text != norm_cand_text;
             let position_changed = (ref_x - label.x).hypot(ref_y - label.y) > POSITION_CHANGED_EPSILON;
             let category_changed = ref_cat_index != label.category_index;
 
             let (status, text_diff) = if text_changed || position_changed || category_changed {
                 modified_count += 1;
                 let diff = if text_changed {
-                    compute_text_diff(ref_text, cand_text)
+                    compute_text_diff(&norm_ref_text, &norm_cand_text)
                 } else {
                     Vec::new()
                 };
@@ -621,7 +633,11 @@ fn normalized_text_similarity(a: &str, b: &str) -> f64 {
     }
 
     // Use two-row LCS length when within reasonable size; fallback to character bag overlap for giant texts.
-    if a_chars.len() * b_chars.len() <= 200_000 {
+    if a_chars
+        .len()
+        .checked_mul(b_chars.len())
+        .is_some_and(|cells| cells <= 200_000)
+    {
         let mut prev = vec![0usize; b_chars.len() + 1];
         let mut curr = vec![0usize; b_chars.len() + 1];
         for &ac in &a_chars {
@@ -746,7 +762,7 @@ fn hungarian_min_cost_assignment(matrix: &[Vec<f64>]) -> Vec<(usize, usize)> {
     result
 }
 
-/// Computes character-level inline diff segments (`Equal` / `Delete` / `Insert`) with merged runs.
+/// Computes grapheme-level inline diff segments (`Equal` / `Delete` / `Insert`) with merged runs.
 pub fn compute_text_diff(old_text: &str, new_text: &str) -> Vec<DiffSegment> {
     if old_text == new_text {
         return if old_text.is_empty() {
@@ -759,8 +775,8 @@ pub fn compute_text_diff(old_text: &str, new_text: &str) -> Vec<DiffSegment> {
         };
     }
 
-    let a: Vec<char> = old_text.chars().collect();
-    let b: Vec<char> = new_text.chars().collect();
+    let a: Vec<&str> = old_text.graphemes(true).collect();
+    let b: Vec<&str> = new_text.graphemes(true).collect();
     let n = a.len();
     let m = b.len();
 
@@ -776,7 +792,7 @@ pub fn compute_text_diff(old_text: &str, new_text: &str) -> Vec<DiffSegment> {
 
     let mut out: Vec<DiffSegment> = Vec::new();
     if prefix > 0 {
-        push_segment(&mut out, DiffSegmentKind::Equal, a[..prefix].iter().collect());
+        push_segment(&mut out, DiffSegmentKind::Equal, a[..prefix].concat());
     }
 
     let a_mid = &a[prefix..n - suffix];
@@ -785,17 +801,20 @@ pub fn compute_text_diff(old_text: &str, new_text: &str) -> Vec<DiffSegment> {
     let nb = b_mid.len();
 
     if na == 0 && nb > 0 {
-        push_segment(&mut out, DiffSegmentKind::Insert, b_mid.iter().collect());
+        push_segment(&mut out, DiffSegmentKind::Insert, b_mid.concat());
     } else if nb == 0 && na > 0 {
-        push_segment(&mut out, DiffSegmentKind::Delete, a_mid.iter().collect());
-    } else if na * nb <= 250_000 {
-        let mut dp = vec![vec![0u32; nb + 1]; na + 1];
+        push_segment(&mut out, DiffSegmentKind::Delete, a_mid.concat());
+    } else if na.checked_mul(nb).is_some_and(|cells| cells <= 250_000) {
+        let stride = nb + 1;
+        let mut dp = vec![0u32; (na + 1) * stride];
         for i in (0..na).rev() {
+            let row = i * stride;
+            let next_row = (i + 1) * stride;
             for j in (0..nb).rev() {
-                dp[i][j] = if a_mid[i] == b_mid[j] {
-                    dp[i + 1][j + 1] + 1
+                dp[row + j] = if a_mid[i] == b_mid[j] {
+                    dp[next_row + j + 1] + 1
                 } else {
-                    dp[i + 1][j].max(dp[i][j + 1])
+                    dp[next_row + j].max(dp[row + j + 1])
                 };
             }
         }
@@ -804,35 +823,35 @@ pub fn compute_text_diff(old_text: &str, new_text: &str) -> Vec<DiffSegment> {
         let mut j = 0;
         while i < na && j < nb {
             if a_mid[i] == b_mid[j] {
-                push_char(&mut out, DiffSegmentKind::Equal, a_mid[i]);
+                push_str(&mut out, DiffSegmentKind::Equal, a_mid[i]);
                 i += 1;
                 j += 1;
-            } else if dp[i + 1][j] >= dp[i][j + 1] {
-                push_char(&mut out, DiffSegmentKind::Delete, a_mid[i]);
+            } else if dp[(i + 1) * stride + j] >= dp[i * stride + j + 1] {
+                push_str(&mut out, DiffSegmentKind::Delete, a_mid[i]);
                 i += 1;
             } else {
-                push_char(&mut out, DiffSegmentKind::Insert, b_mid[j]);
+                push_str(&mut out, DiffSegmentKind::Insert, b_mid[j]);
                 j += 1;
             }
         }
         while i < na {
-            push_char(&mut out, DiffSegmentKind::Delete, a_mid[i]);
+            push_str(&mut out, DiffSegmentKind::Delete, a_mid[i]);
             i += 1;
         }
         while j < nb {
-            push_char(&mut out, DiffSegmentKind::Insert, b_mid[j]);
+            push_str(&mut out, DiffSegmentKind::Insert, b_mid[j]);
             j += 1;
         }
     } else {
-        push_segment(&mut out, DiffSegmentKind::Delete, a_mid.iter().collect());
-        push_segment(&mut out, DiffSegmentKind::Insert, b_mid.iter().collect());
+        push_segment(&mut out, DiffSegmentKind::Delete, a_mid.concat());
+        push_segment(&mut out, DiffSegmentKind::Insert, b_mid.concat());
     }
 
     if suffix > 0 {
         push_segment(
             &mut out,
             DiffSegmentKind::Equal,
-            a[n - suffix..].iter().collect(),
+            a[n - suffix..].concat(),
         );
     }
     out
@@ -851,16 +870,20 @@ fn push_segment(out: &mut Vec<DiffSegment>, kind: DiffSegmentKind, text: String)
     out.push(DiffSegment { kind, text });
 }
 
-fn push_char(out: &mut Vec<DiffSegment>, kind: DiffSegmentKind, ch: char) {
+fn push_str(out: &mut Vec<DiffSegment>, kind: DiffSegmentKind, slice: &str) {
+    if slice.is_empty() {
+        return;
+    }
     if let Some(last) = out.last_mut()
         && last.kind == kind
     {
-        last.text.push(ch);
+        last.text.push_str(slice);
         return;
     }
-    let mut text = String::with_capacity(4);
-    text.push(ch);
-    out.push(DiffSegment { kind, text });
+    out.push(DiffSegment {
+        kind,
+        text: slice.to_string(),
+    });
 }
 
 #[cfg(test)]
@@ -907,7 +930,7 @@ mod tests {
             .add_label(0, 0.1, 0.9, 1, "校对新增".into())
             .unwrap();
 
-        let proj_diff = session.proofread_project_diff();
+        let proj_diff = session.proofread_project_diff().unwrap();
         assert_eq!(proj_diff.pages.len(), 1);
         assert_eq!(proj_diff.total_unchanged, 1);
         assert_eq!(proj_diff.total_modified, 1);
@@ -934,7 +957,20 @@ mod tests {
         assert_eq!(modified.candidate_category_name.as_deref(), Some("框外"));
         assert_eq!(
             modified.text_diff,
-            compute_inline_text_diff("第一句原文".into(), "第一句校对".into())
+            vec![
+                DiffSegment {
+                    kind: DiffSegmentKind::Equal,
+                    text: "第一句".into(),
+                },
+                DiffSegment {
+                    kind: DiffSegmentKind::Delete,
+                    text: "原文".into(),
+                },
+                DiffSegment {
+                    kind: DiffSegmentKind::Insert,
+                    text: "校对".into(),
+                },
+            ]
         );
 
         let deleted = &page_diff.entries[1];
@@ -961,5 +997,210 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn standard_session_rejects_proofread_diff_calls() {
+        let session = DocumentSession::from_lp_text(SAMPLE_LP.to_string()).unwrap();
+        assert!(matches!(
+            session.proofread_project_diff(),
+            Err(crate::error::EngineError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            session.proofread_page_diff(0),
+            Err(crate::error::EngineError::InvalidArgument { .. })
+        ));
+    }
+
+    #[test]
+    fn compute_text_diff_handles_empty_equal_graphemes_and_threshold_fallback() {
+        // Empty and identical strings
+        assert!(compute_text_diff("", "").is_empty());
+        assert_eq!(
+            compute_text_diff("相同文本", "相同文本"),
+            vec![DiffSegment {
+                kind: DiffSegmentKind::Equal,
+                text: "相同文本".into(),
+            }]
+        );
+        assert_eq!(
+            compute_text_diff("", "新增"),
+            vec![DiffSegment {
+                kind: DiffSegmentKind::Insert,
+                text: "新增".into(),
+            }]
+        );
+        assert_eq!(
+            compute_text_diff("删除", ""),
+            vec![DiffSegment {
+                kind: DiffSegmentKind::Delete,
+                text: "删除".into(),
+            }]
+        );
+
+        // Emoji ZWJ family and skin-tone modifiers must never be split mid-cluster
+        let family_1 = "Hi 👨‍👩‍👧‍👦!";
+        let family_2 = "Hi 👨‍👩‍👦‍👦!";
+        assert_eq!(
+            compute_text_diff(family_1, family_2),
+            vec![
+                DiffSegment {
+                    kind: DiffSegmentKind::Equal,
+                    text: "Hi ".into(),
+                },
+                DiffSegment {
+                    kind: DiffSegmentKind::Delete,
+                    text: "👨‍👩‍👧‍👦".into(),
+                },
+                DiffSegment {
+                    kind: DiffSegmentKind::Insert,
+                    text: "👨‍👩‍👦‍👦".into(),
+                },
+                DiffSegment {
+                    kind: DiffSegmentKind::Equal,
+                    text: "!".into(),
+                },
+            ]
+        );
+
+        let wave_light = "👋🏻";
+        let wave_dark = "👋🏿";
+        assert_eq!(
+            compute_text_diff(wave_light, wave_dark),
+            vec![
+                DiffSegment {
+                    kind: DiffSegmentKind::Delete,
+                    text: "👋🏻".into(),
+                },
+                DiffSegment {
+                    kind: DiffSegmentKind::Insert,
+                    text: "👋🏿".into(),
+                },
+            ]
+        );
+
+        // Japanese NFD combining dakuten (か + \u{3099} vs か) stays intact as a single grapheme
+        let nfd_ga = "か\u{3099}です";
+        let nfd_ka = "かです";
+        assert_eq!(
+            compute_text_diff(nfd_ga, nfd_ka),
+            vec![
+                DiffSegment {
+                    kind: DiffSegmentKind::Delete,
+                    text: "か\u{3099}".into(),
+                },
+                DiffSegment {
+                    kind: DiffSegmentKind::Insert,
+                    text: "か".into(),
+                },
+                DiffSegment {
+                    kind: DiffSegmentKind::Equal,
+                    text: "です".into(),
+                },
+            ]
+        );
+
+        // Above DP cell threshold (501 * 501 = 251_001 > 250_000) falls back cleanly to coarse Delete+Insert
+        let big_a = format!("HEAD{}TAIL", "a".repeat(501));
+        let big_b = format!("HEAD{}TAIL", "b".repeat(501));
+        assert_eq!(
+            compute_text_diff(&big_a, &big_b),
+            vec![
+                DiffSegment {
+                    kind: DiffSegmentKind::Equal,
+                    text: "HEAD".into(),
+                },
+                DiffSegment {
+                    kind: DiffSegmentKind::Delete,
+                    text: "a".repeat(501),
+                },
+                DiffSegment {
+                    kind: DiffSegmentKind::Insert,
+                    text: "b".repeat(501),
+                },
+                DiffSegment {
+                    kind: DiffSegmentKind::Equal,
+                    text: "TAIL".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn v2_page_diff_normalizes_crlf_and_cr_line_endings() {
+        let categories = vec![CategorySnapshot {
+            index: 0,
+            name: "框内".into(),
+            color_hex: "#000000".into(),
+        }];
+        let page = PageSnapshot {
+            index: 0,
+            name: "001.jpg".into(),
+            labels: vec![
+                LabelSnapshot {
+                    index: 0,
+                    runtime_id: 1,
+                    x: 0.2,
+                    y: 0.3,
+                    category_index: 0,
+                    translation: "第一行\n第二行\n第三行".into(),
+                    proofread_text: "第一行\n第二行\n第三行".into(),
+                    effective_text: "第一行\n第二行\n第三行".into(),
+                    layer: crate::model::LabelLayer::Proofread,
+                    is_deleted: false,
+                    proofread_confirmed: false,
+                    origin_index: Some(0),
+                    origin_text: Some("第一行\r\n第二行\r第三行".into()),
+                    origin_x: Some(0.2),
+                    origin_y: Some(0.3),
+                    origin_category_index: Some(0),
+                },
+                LabelSnapshot {
+                    index: 1,
+                    runtime_id: 2,
+                    x: 0.5,
+                    y: 0.5,
+                    category_index: 0,
+                    translation: "甲\n丙".into(),
+                    proofread_text: "甲\n丙".into(),
+                    effective_text: "甲\n丙".into(),
+                    layer: crate::model::LabelLayer::Proofread,
+                    is_deleted: false,
+                    proofread_confirmed: false,
+                    origin_index: Some(1),
+                    origin_text: Some("甲\r\n乙".into()),
+                    origin_x: Some(0.5),
+                    origin_y: Some(0.5),
+                    origin_category_index: Some(0),
+                },
+            ],
+        };
+
+        let diff = diff_v2_proofread_page_in_snapshot(&page, &categories);
+        assert_eq!(diff.unchanged_count, 1);
+        assert_eq!(diff.modified_count, 1);
+        assert_eq!(diff.entries[0].status, LabelDiffStatus::Unchanged);
+        assert!(!diff.entries[0].text_changed);
+        assert!(diff.entries[0].text_diff.is_empty());
+
+        assert_eq!(diff.entries[1].status, LabelDiffStatus::Modified);
+        assert!(diff.entries[1].text_changed);
+        assert_eq!(
+            diff.entries[1].text_diff,
+            vec![
+                DiffSegment {
+                    kind: DiffSegmentKind::Equal,
+                    text: "甲\n".into(),
+                },
+                DiffSegment {
+                    kind: DiffSegmentKind::Delete,
+                    text: "乙".into(),
+                },
+                DiffSegment {
+                    kind: DiffSegmentKind::Insert,
+                    text: "丙".into(),
+                },
+            ]
+        );
     }
 }

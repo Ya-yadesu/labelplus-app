@@ -14,11 +14,11 @@
 
 #### 1A. Rust 引擎 Diff 与校对撤销（`[R1]`）
 
-- [ ] **`[High][R1]` Rust `compute_text_diff` 字素簇切分、换行归一化与 DP 安全加固**（`engine/src/diff.rs`）：内联 Diff 改用 `unicode-segmentation` `graphemes(true)` 避免拆裂 Emoji ZWJ / 肤色 / NFD 浊音组合字符；`diff_v2_proofread_page_in_snapshot` 比较前统一 `\r\n`/`\r` → `\n`；将 `na * nb`（含 `normalized_text_similarity`）改为 `checked_mul` 并将 `Vec<Vec<u32>>` 扁平化为一维 `Vec<u32>`。
-- [ ] **`[Medium][R1]` 限制 `proofread_project_diff` / `proofread_page_diff` 仅用于校对后端**（`engine/src/session.rs`）：对 `Backend::Standard` 返回 `EngineError::InvalidArgument`，消除翻译会话静默产出 100% `Added` 的行为。
-- [ ] **`[Medium][R1]` 消除 `recomputeProjectDiff` 重复 COM 快照与异常吞没**（`WorkspaceViewModel+Proofread.swift`、`ProofreadTableRow.swift`）：直接基于已有 `snapshot`/`currPage` 调用 `diffV2Proofread*`（去掉对账后多余的 `recomputeProjectDiff(forceFull: true)`），改用 `UInt32(exactly:)` 并避免静默 `try?` 吞错。
-- [ ] **`[Medium][R1]` 修复 `undo()` 单条确认启发式误判与 `redo()` 在 `.unreviewed` 下的选区停滞**（`WorkspaceViewModel+Editing.swift`）：区分单条确认与仅剩 1 条时的批量 `confirmAll`/`confirmAllPages` 撤销；`redo()` 重新确认当前标号时在 `.unreviewed` 筛选下自动推进至下一条未完成。
-- [ ] **`[Low][R1]` 补齐 Rust Diff 与撤销/重做边界单测**（`engine/src/diff.rs`、`RecentInteractionRegressionTests.swift`）：覆盖精确 `DiffSegment` 序列、空串/同串/CRLF/ZWJ/NFD、超阈值回退、`Standard` 会话报错、仅剩 1 条批量确认撤销与 `redo()` 推进。
+- [x] **`[High][R1]` Rust `compute_text_diff` 字素簇切分、换行归一化与 DP 安全加固**（`engine/src/diff.rs`）：内联 Diff 改用 `unicode-segmentation` `graphemes(true)` 避免拆裂 Emoji ZWJ / 肤色 / NFD 浊音组合字符；`diff_v2_proofread_page_in_snapshot` 比较前统一 `\r\n`/`\r` → `\n`；将 `na * nb`（含 `normalized_text_similarity`）改为 `checked_mul` 并将 `Vec<Vec<u32>>` 扁平化为一维 `Vec<u32>`。
+- [x] **`[Medium][R1]` 限制 `proofread_project_diff` / `proofread_page_diff` 仅用于校对后端**（`engine/src/session.rs`）：对 `Backend::Standard` 返回 `EngineError::InvalidArgument`，消除翻译会话静默产出 100% `Added` 的行为。
+- [x] **`[Medium][R1]` 消除 `recomputeProjectDiff` 重复 COM 快照与异常吞没**（`WorkspaceViewModel+Proofread.swift`、`ProofreadTableRow.swift`）：直接基于已有 `snapshot`/`currPage` 调用 `diffV2Proofread*`（去掉对账后多余的 `recomputeProjectDiff(forceFull: true)`），改用 `UInt32(exactly:)` 并避免静默 `try?` 吞错。
+- [x] **`[Medium][R1]` 修复 `undo()` 单条确认启发式误判与 `redo()` 在 `.unreviewed` 下的选区停滞**（`WorkspaceViewModel+Editing.swift`）：区分单条确认与仅剩 1 条时的批量 `confirmAll`/`confirmAllPages` 撤销；`redo()` 重新确认当前标号时在 `.unreviewed` 筛选下自动推进至下一条未完成。
+- [x] **`[Low][R1]` 补齐 Rust Diff 与撤销/重做边界单测**（`engine/src/diff.rs`、`RecentInteractionRegressionTests.swift`）：覆盖精确 `DiffSegment` 序列、空串/同串/CRLF/ZWJ/NFD、超阈值回退、`Standard` 会话报错、仅剩 1 条批量确认撤销与 `redo()` 推进。
 
 #### 1B. 单源版本管理与 SemVer 更新检查（`[R3]`）
 
@@ -49,7 +49,7 @@
 
 #### 2C. 缝隙 ③：高频交互隔离与原生光标统一
 
-- [ ] **`[High][R4]` 拆离浮卡拖拽独立子视图、改 `@GestureState` 并修复起拖跳变与 `onAppear` 竞态**（`FocusProofreadWorkspace.swift`、`FocusProofreadCard.swift`）：将浮卡及其拖拽 `@State` 抽入独立子视图并用 `@GestureState` 承载 `liveDragTranslation`（彻底修复拖拽中断卡死、消除 60Hz 拖拽拖累整窗重绘，并缓存 `estimateSectionHeights`/`attributedDiff`/`reviewCompletionStats`）；底栏停靠起拖期间抑制 `syncEffectiveAnchor(..., recenterIfChanged: true)`（`onDragEnded` 再同步）防画布在鼠标下自动平移；修复 `onAppear` 异步写入 `focusEffectiveAnchor` 竞态导致首帧标号被底栏浮卡遮挡。
+- [ ] **`[High][R4]` 拆离浮卡拖拽独立子视图、改 `@GestureState` 并修复起拖跳变与 `onAppear` 竞态**（`FocusProofreadWorkspace.swift`、`FocusProofreadCard.swift`、`WorkspaceViewModel+Proofread.swift`）：将浮卡及其拖拽 `@State` 抽入独立子视图并用 `@GestureState` 承载 `liveDragTranslation`（彻底修复拖拽中断卡死、消除 60Hz 拖拽拖累整窗重绘，并缓存 `estimateSectionHeights` / `attributedDiff` 且为 `reviewCompletionStats` 建立按页/修订号增量缓存）；底栏停靠起拖期间抑制 `syncEffectiveAnchor(..., recenterIfChanged: true)`（`onDragEnded` 再同步）防画布在鼠标下自动平移；修复 `onAppear` 异步写入 `focusEffectiveAnchor` 竞态导致首帧标号被底栏浮卡遮挡。
 - [ ] **`[Medium][R4]` 列表/搜索悬停状态行级下沉与原生光标统一**（`LabelTreePanelView*.swift`、`CanvasLeftGrabberHandle.swift`、`FocusProofreadCard.swift`）：将列表与搜索结果悬停 `@State` 下沉至行级视图、预分组减少 body 内遍历、`proofreadDualTable` 改 `@ViewBuilder` 替代 `AnyView`；边缘拉手 `dragOffset` 改 `@GestureState`；拉手与浮卡拖拽手柄统一使用原生 `resetCursorRects()`，消除 `NSCursor.push/pop` 与 `CanvasDocumentNSView` `set()` 混用串栈。
 
 > **阶段 2 验收门禁（macOS 真机 5 项手测）**：`swift test` 通过外，必须在原生 macOS 窗口真机验证：① 原生全屏进出与退出后标题栏恢复（含未保存圆点联动）；② 全屏下经典↔沉浸切换与窄窗右栏展开时胶囊不撞车；③ 按住 `⌥` 原图预览时点开右键菜单或滚轮缩放不卡死；④ 拖拽浮卡中途 `⌘Tab` 切应用不卡死；⑤ 全屏下触发自定义锚点点选不穿透 HUD/拉手。
@@ -91,4 +91,4 @@
 - [ ] **编辑/拖拽热路径单页增量快照 patch**：将 `DocumentSession::page_snapshot(page_index)` 扩展支持 `Proofread` 后端并附带轻量元状态，使 `WorkspaceViewModel.perform()` 在打字/60fps 拖拽时仅局部 patch 当前页，将 FFI 流量从 O(全工程) 降至 O(单页)（待 Release 大工程实测采样后按数据落地）。
 - [ ] **拆分 `engine/src/session.rs` 标准后端**：将 `StandardBackend` 抽离至独立 `engine/src/standard_state.rs`（与 `proofread_state.rs` 对称），让 `session.rs` 收敛为纯锁控、双后端路由与 UniFFI 门面。
 - [ ] **跨平台小边界收口（Windows 迁移前置）**：为 `DocumentSession` 补齐 `find_newer_different*Backup` 免整份 `ProjectSnapshot` 回传接口；将 `safeImageURL` 中的纯路径规整与越界校验规则抽入 Engine，确保 macOS / Windows 行为一致。
-- [ ] **macOS 热点文件与统计缓存精简**：将 `WorkspaceViewModel+FileIO.swift`（938 行）按普通文档与校对工程拆分；为 `reviewCompletionStats` 增加按页增量统计缓存，减少大工程高频重算。
+- [ ] **macOS 热点文件拆分**：将 `WorkspaceViewModel+FileIO.swift`（944 行）按普通文档与校对工程拆分。

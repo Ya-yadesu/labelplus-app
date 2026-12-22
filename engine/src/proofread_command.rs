@@ -89,6 +89,7 @@ impl ProofreadCommand {
     pub(crate) fn description(&self) -> Option<String> {
         match self {
             Self::BatchReconcile { description, .. } => Some(description.clone()),
+            Self::BatchConfirmed { .. } => Some("本页全部标记为校对完成".to_string()),
             Self::BatchConfirmedPages { .. } => Some("全部标记为校对完成".to_string()),
             _ => None,
         }

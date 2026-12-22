@@ -334,7 +334,7 @@ extension WorkspaceViewModel {
         }()
 
         if !canUseIncrementalV2 {
-            let full = ProofreadTableBuilder.buildV2ProjectDiff(session: session)
+            let full = ProofreadTableBuilder.buildV2ProjectDiff(snapshot: snapshot)
             projectDiff = full
             diffCacheCandidateSnapshot = snapshot
             diffCacheByPageName = Dictionary(
@@ -352,9 +352,6 @@ extension WorkspaceViewModel {
             if currPage != prev.pages[i] {
                 anyPageUpdated = true
                 diffCacheByPageName[currPage.name] = ProofreadTableBuilder.buildV2PageDiff(
-                    session: session,
-                    pageIndex: i
-                ) ?? ProofreadTableBuilder.buildV2PageDiff(
                     page: currPage,
                     categories: snapshot.categories
                 )
@@ -749,8 +746,6 @@ extension WorkspaceViewModel {
                 )
                 if applied > 0 {
                     fetchAndApplySnapshot(force: true)
-                    syncCompletedIDsFromV2Snapshot()
-                    recomputeProjectDiff(forceFull: true)
                     statusMessage = "已自动回流外部 LP 改动（\(applied) 处，支持 ⌘Z 单步撤销，按 ⌘S 保存）"
                 }
             } catch {
@@ -779,8 +774,6 @@ extension WorkspaceViewModel {
                 changes: accepted
             )
             fetchAndApplySnapshot(force: true)
-            syncCompletedIDsFromV2Snapshot()
-            recomputeProjectDiff(forceFull: true)
             statusMessage = "已同步外部 LP 改动（\(applied) 处，支持 ⌘Z 单步撤销，按 ⌘S 保存）"
             return applied
         } catch {

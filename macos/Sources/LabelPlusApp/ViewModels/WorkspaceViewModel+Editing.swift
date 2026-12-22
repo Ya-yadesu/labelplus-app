@@ -211,36 +211,94 @@ extension WorkspaceViewModel {
     func redo() {
         guard snapshot.canRedo else { return }
         isFocusQueueCompleted = false
+        let beforeSnapshot = snapshot
         let previousSelectedRuntimeID = currentLabel?.runtimeId
         perform {
             try session.redo()
         }
         restoreLabelSelection(runtimeID: previousSelectedRuntimeID)
+        if isProofreadSession,
+           reviewFilter == .unreviewed,
+           let confirmed = Self.singleConfirmedTarget(before: beforeSnapshot, after: snapshot),
+           confirmed.runtimeID == previousSelectedRuntimeID {
+            let unreviewedQueue = LabelNavigationQueue.filteredProofreadPositions(
+                in: snapshot,
+                diffByPageName: diffCacheByPageName,
+                filter: .unreviewed
+            )
+            if case .target(let dest) = LabelNavigationQueue.step(
+                in: unreviewedQueue,
+                from: confirmed.pageIndex,
+                currentLabelIndex: confirmed.labelIndex,
+                direction: .forward,
+                wrapAround: true
+            ) {
+                isFocusQueueCompleted = false
+                if selectedPageIndex != dest.pageIndex {
+                    selectPage(dest.pageIndex, selectingLabel: dest.labelIndex)
+                    if isFocusProofreadActive {
+                        focusEditorTrigger &+= 1
+                    }
+                } else {
+                    selectLabel(dest.labelIndex, focusEditor: isFocusProofreadActive, centerCanvas: true)
+                }
+            } else if isFocusProofreadActive {
+                isFocusQueueCompleted = true
+            }
+        }
     }
 
     /// Finds the unique active label whose `proofreadConfirmed` transitioned `true -> false`
-    /// across an undo step (single-label confirmation undo). Returns `nil` when zero or
-    /// multiple labels changed (e.g. `confirmAll` / `confirmAllPages`), preserving normal anchoring.
+    /// across a single-label confirmation undo (`undoDescription == nil`, excluding batch
+    /// `confirmAll` / `confirmAllPages` / reconcile commands even when only 1 label remained).
     private static func singleUnconfirmedTarget(
         before: ProjectSnapshot,
         after: ProjectSnapshot
     ) -> (pageIndex: Int, labelIndex: Int, runtimeID: UInt64)? {
-        var beforeConfirmedIDs: Set<UInt64> = []
-        for page in before.pages {
-            for label in page.labels where !label.isDeleted && label.proofreadConfirmed {
-                beforeConfirmedIDs.insert(label.runtimeId)
-            }
-        }
-        guard !beforeConfirmedIDs.isEmpty else { return nil }
+        guard before.undoDescription == nil else { return nil }
+        return singleConfirmationToggleTarget(before: before, after: after, expectedNewValue: false)
+    }
 
+    /// Finds the unique active label whose `proofreadConfirmed` transitioned `false -> true`
+    /// across a single-label confirmation redo (`redoDescription == nil`).
+    private static func singleConfirmedTarget(
+        before: ProjectSnapshot,
+        after: ProjectSnapshot
+    ) -> (pageIndex: Int, labelIndex: Int, runtimeID: UInt64)? {
+        guard before.redoDescription == nil else { return nil }
+        return singleConfirmationToggleTarget(before: before, after: after, expectedNewValue: true)
+    }
+
+    /// Detects a pure single-label confirmation toggle without structural, text, position, or
+    /// category changes so multi-effect commands are never mistaken for a simple confirm toggle.
+    private static func singleConfirmationToggleTarget(
+        before: ProjectSnapshot,
+        after: ProjectSnapshot,
+        expectedNewValue: Bool
+    ) -> (pageIndex: Int, labelIndex: Int, runtimeID: UInt64)? {
+        guard before.pages.count == after.pages.count else { return nil }
         var match: (pageIndex: Int, labelIndex: Int, runtimeID: UInt64)?
-        for (pIdx, page) in after.pages.enumerated() {
-            for (lIdx, label) in page.labels.enumerated()
-            where !label.isDeleted && !label.proofreadConfirmed && beforeConfirmedIDs.contains(label.runtimeId) {
-                if match != nil {
+        for pIdx in before.pages.indices {
+            let beforeLabels = before.pages[pIdx].labels
+            let afterLabels = after.pages[pIdx].labels
+            guard beforeLabels.count == afterLabels.count else { return nil }
+            for lIdx in beforeLabels.indices {
+                let lhs = beforeLabels[lIdx]
+                let rhs = afterLabels[lIdx]
+                guard lhs.runtimeId == rhs.runtimeId,
+                      lhs.isDeleted == rhs.isDeleted,
+                      lhs.effectiveText == rhs.effectiveText,
+                      lhs.categoryIndex == rhs.categoryIndex,
+                      lhs.x == rhs.x,
+                      lhs.y == rhs.y else {
                     return nil
                 }
-                match = (pIdx, lIdx, label.runtimeId)
+                if lhs.proofreadConfirmed != rhs.proofreadConfirmed {
+                    guard !rhs.isDeleted, rhs.proofreadConfirmed == expectedNewValue, match == nil else {
+                        return nil
+                    }
+                    match = (pIdx, lIdx, rhs.runtimeId)
+                }
             }
         }
         return match
