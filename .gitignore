@@ -1,6 +1,7 @@
 # Build outputs
 /dist/
 /.tmp/
+/.vscode/
 /engine/target/
 /macos/.build/
 /macos/.swiftpm/
