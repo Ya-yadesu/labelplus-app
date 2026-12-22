@@ -3,7 +3,7 @@ name = "labelplus-engine"
 version = "2.0.0"
 edition = "2024"
 description = "Cross-platform editing engine for LabelPlus (document session, undo/redo, change events, category colors, format adapters)"
-license = "AGPL-3.0-or-later"
+license = "MPL-2.0"
 
 [lib]
 name = "labelplus_engine"

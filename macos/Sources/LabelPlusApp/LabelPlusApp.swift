@@ -6,6 +6,7 @@ struct LabelPlusApp: App {
     @StateObject private var settingsStore: AppSettingsStore
     @StateObject private var viewModel: WorkspaceViewModel
     @StateObject private var layoutState = WorkspaceLayoutState()
+    @StateObject private var auxWindowState = AuxiliaryWindowState()
     @ObservedObject private var searchState: SearchReplaceState
     @State private var isEditingComment = false
 
@@ -52,9 +53,50 @@ struct LabelPlusApp: App {
                 viewModel: viewModel,
                 layoutState: layoutState,
                 searchState: searchState,
+                auxWindowState: auxWindowState,
                 isEditingComment: $isEditingComment
             )
         }
+
+        // macOS 原生「关于 LabelPlus」窗口（含版本、开源许可与第三方致谢）
+        Window(settingsStore.t("about.window_title"), id: "about-labelplus") {
+            AboutLabelPlusView(
+                settingsStore: settingsStore,
+                updateState: viewModel.updateState,
+                auxWindowState: auxWindowState,
+                checkForUpdates: {
+                    await viewModel.checkForUpdates(userInitiated: true)
+                },
+                onWindowAttached: { window in
+                    appDelegate.registerAuxiliaryWindow(window)
+                }
+            )
+            .dsAppearanceProvider(
+                appearancePreference: settingsStore.appAppearancePreference,
+                stageStyle: settingsStore.canvasStageStyle,
+                warmPaperEditorEnabled: settingsStore.warmPaperEditorEnabled,
+                listDensity: settingsStore.listDensity
+            )
+        }
+        .defaultSize(width: 560, height: 560)
+
+        // macOS 原生「帮助 (Help)」使用指南窗口
+        Window(settingsStore.t("help.window_title"), id: "help-guide") {
+            HelpGuideWindowView(
+                settingsStore: settingsStore,
+                auxWindowState: auxWindowState,
+                onWindowAttached: { window in
+                    appDelegate.registerAuxiliaryWindow(window)
+                }
+            )
+            .dsAppearanceProvider(
+                appearancePreference: settingsStore.appAppearancePreference,
+                stageStyle: settingsStore.canvasStageStyle,
+                warmPaperEditorEnabled: settingsStore.warmPaperEditorEnabled,
+                listDensity: settingsStore.listDensity
+            )
+        }
+        .defaultSize(width: 840, height: 620)
 
         // macOS 原生应用菜单「LabelPlus -> 设置… (⌘,)」
         Settings {

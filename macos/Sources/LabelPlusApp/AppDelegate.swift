@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     )
     private let workspaceWindows = NSHashTable<NSWindow>.weakObjects()
     private let settingsWindows = NSHashTable<NSWindow>.weakObjects()
+    private let auxiliaryWindows = NSHashTable<NSWindow>.weakObjects()
     private var hiddenSettingsDuringAnchorPick: [NSWindow] = []
     private var anchorPickResignObserver: NSObjectProtocol?
     weak var viewModel: WorkspaceViewModel?
@@ -116,9 +117,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func registerAuxiliaryWindow(_ window: NSWindow) {
+        if !auxiliaryWindows.contains(window) {
+            auxiliaryWindows.add(window)
+        }
+    }
+
     func isWorkspaceWindow(_ window: NSWindow) -> Bool {
         guard !Self.isSettingsWindowIdentifier(window),
-              !settingsWindows.contains(window) else {
+              !settingsWindows.contains(window),
+              !auxiliaryWindows.contains(window) else {
             return false
         }
         return workspaceWindows.contains(window)
@@ -200,7 +208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         viewModel?.persistCurrentFileProgress()
         viewModel?.settingsStore.flushPendingPersistence()
 
-        var toClose: [NSWindow] = settingsWindows.allObjects
+        var toClose: [NSWindow] = settingsWindows.allObjects + auxiliaryWindows.allObjects
         for win in NSApp.windows where Self.isSettingsWindowIdentifier(win) {
             if !toClose.contains(where: { $0 === win }) {
                 toClose.append(win)

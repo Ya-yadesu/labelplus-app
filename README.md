@@ -21,8 +21,10 @@ engine/（Rust crate：labelplus-engine）
 
 - `engine/`：跨平台 Rust 编辑引擎（`labelplus-engine`），以 `cdylib` / `rlib` 构建，内置 `uniffi-bindgen` 自动生成跨语言绑定。
 - `macos/`：macOS 原生客户端与本地 Swift Package（`Packages/LabelPlusEngine/`），通过动态框架接入 Rust 引擎。
+- `docs/`：用户使用指南（[`docs/USER_GUIDE.md`](docs/USER_GUIDE.md)）、版本规范（[`docs/VERSIONING.md`](docs/VERSIONING.md)）与历史完成归档（[`docs/DONE.md`](docs/DONE.md)）。
 - `scripts/`：开发、版本同步与打包构建脚本（`sync-version.sh`、`build-macos-engine.sh`、`build-macos-app.sh`）。
 - `VERSION`：项目唯一版本真源（详见 [`docs/VERSIONING.md`](docs/VERSIONING.md)）。
+- `LICENSE` / `THIRD_PARTY_LICENSES.md`：MPL-2.0 开源许可协议与第三方开源组件完整声明。
 
 ## 快速开始（macOS）
 
@@ -87,3 +89,9 @@ engine/（Rust crate：labelplus-engine）
   LABELPLUS_BUILD_NUMBER=200 ./scripts/build-macos-app.sh --release
   ```
 - **GitHub Releases 预发布通道**：发布带 `-beta.x` / `-rc.x` 后缀的测试版（如 `v2.0.0-beta.1`）时，在 GitHub Releases 页面勾选 **"Set as a pre-release"**。应用内更新检测会自动分流：测试版客户端可收到后续测试版及最终正式版更新，正式版客户端仅接收正式版更新。
+
+## 开源协议与致谢
+
+- 本项目基于 **Mozilla Public License Version 2.0 (MPL-2.0)** 开源，详见根目录 [`LICENSE`](LICENSE)。
+- 完整的第三方开源依赖清单、版权声明与许可文本详见 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)（在 macOS 应用内亦可通过 **LabelPlus → 关于 LabelPlus** 或 **帮助 → 开源许可与致谢** 随时查阅）。
+- 本项目的功能设计与工作流致敬 [LabelPlus](https://noodlefighter.com/label_plus/)、[LabelPlusFX](https://github.com/Meodinger/LabelPlusFX) 与 [LabelPlusFX_New](https://github.com/Lost-Swords/LabelPlusFX_New)，并基于 [labelplus-sdk](https://github.com/syriku/labelplus-sdk)（BSD-2-Clause）与 [UniFFI](https://github.com/mozilla/uniffi-rs)（MPL-2.0）构建。
