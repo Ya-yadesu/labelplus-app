@@ -4,6 +4,12 @@
 
 ---
 
+## 审查修复 3 阶段收口、UI 壳层重构与 2.0.0 正式版就绪（`fix/review-fixes-and-ui-polish`）
+
+- [x] **阶段 1｜非 UI 底座与发布工具加固（1A–1B）**：Rust `engine/src/diff.rs` 改用 `unicode-segmentation` 字素簇切分、换行归一化、一维 DP 与 `checked_mul` 安全加固，限制 `proofread_*_diff` 仅作用于校对后端；消除 `recomputeProjectDiff` 重复快照与异常吞没，修复单条/批量确认撤销启发式与 `redo()` 在 `.unreviewed` 下的推进逻辑；加固 `UpdateCheckerService`（单对象 `draft`/`prerelease` 拦截、严格 SemVer 2.0.0 弱序与大数安全比较、App Bundle 身份校验、`per_page=100`、HTTPS 与限流提示）与 `scripts/sync-version.sh`（浅克隆检查、参数互斥、原子写入与 `Cargo.lock` 同步）及 `build-macos-app.sh --skip-engine` 预编译版本校验。
+- [x] **阶段 2｜UI 壳层微收口、全屏悬浮胶囊与高频交互隔离（2A–2C）**：抽象画布唯一互斥交互状态 `CanvasInteractionOverlayMode`，全面加固长按 `⌥` 原图预览（菜单/滚轮/点击自动复位、230ms 实时资格复检、悬停短路）、自定义锚点点选隔离与 `.focus` 预览联动，收敛 `⌘1–8` 切组与 Focus 模式下 `Tab`/`⇧⌘M` 快捷键边界；抽出经典/沉浸共用画布阶段 Z 序外框并补齐经典模式对称右拉手；瘦身工具栏为翻译态 1 颗 / 校对态 3 颗（纯单体 `Menu` + 写入目标子菜单 + Focus 单栏筛选可见 + 导航队列记忆化），新增原生全屏自动隐藏标题栏与右上角 B4 悬浮工具胶囊（含未保存状态圆点）；拆离浮卡拖拽独立子视图并改用 `@GestureState`、记忆化布局/Diff/页级统计、行级悬停状态与全项目统一原生 `resetCursorRects()` 光标。
+- [x] **阶段 3｜画布几何、浮卡/IME、搜索导航与设置页精修（3A–3D）**：修复 Overscroll 首帧定位、`NaN`/非有限值防护、`handleViewportResize` 锚点漂移、在途动画取消与经典双栏右键删除矩阵；严格约束 `FocusProofreadLayout` 高度不裁切与 `260pt` 窄画布不溢出，修复 `MacTextEditor` 首次挂载焦点与中文 IME 组合态撤销覆盖、3 态完成提示及 `⌘⌥L` 真实宽度镜像；修复 `⌘F` 抽屉折叠重开、`Esc` 退出、Focus 搜索结果 Tab 与 `(selectedPageIndex, selectedLabelIndex)` 滚动同步；修复设置窗口首次同步注册与宽高/屏幕边界夹紧、默认 `\star` 一次性迁移、快捷键录制切窗防拦截、合法两键互换自愈、`560pt` 窄窗排布与三语本地化收口（Rust `78/78`、Swift `159/159` 全量通过）。
+
 ## 快捷键说明书升级、校对/视图自定义拓展与动态 Tooltip 同步（`9e99f81`）
 
 - [x] **交互式快捷键说明书（`ShortcutGuideCatalog` + `ShortcutSettingsTab`）**：新增 `ShortcutCategory`（6 大工作流分类）、`ShortcutContextBadge` 与 21 项内置/鼠标/系统快捷键目录，将「设置 → 快捷键」升级为带实时搜索、分类胶囊筛选、自定义计数与冲突横幅的完整说明书，并补齐三语冲突提示与 `LocalizationAndContractTests` 契约单测。
