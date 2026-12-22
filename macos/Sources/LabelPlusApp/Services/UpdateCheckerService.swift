@@ -162,7 +162,7 @@ struct UpdateCheckResult: Equatable {
 
 enum UpdateCheckerService {
     // Synchronized automatically by scripts/sync-version.sh from repo root VERSION.
-    static let currentAppVersionString = "2.0.1"
+    static let currentAppVersionString = "2.0.2"
     static let expectedAppBundleIdentifier = "com.labelplus.app"
     static let defaultReleasesAPIURL = URL(string: "https://api.github.com/repos/Ya-yadesu/labelplus-app/releases/latest")!
     static let defaultAllReleasesAPIURL = URL(string: "https://api.github.com/repos/Ya-yadesu/labelplus-app/releases?per_page=100")!
