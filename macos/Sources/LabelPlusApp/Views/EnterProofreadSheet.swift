@@ -47,8 +47,12 @@ struct EnterProofreadSheet: View {
                                 selection: Binding(
                                     get: { model.currentFileRole },
                                     set: { next in
-                                        withAnimation(crossfadeAnimation) {
-                                            model.setCurrentFileRole(next)
+                                        guard next != model.currentFileRole else { return }
+                                        let animation = crossfadeAnimation
+                                        Task { @MainActor in
+                                            withAnimation(animation) {
+                                                model.setCurrentFileRole(next)
+                                            }
                                         }
                                     }
                                 )

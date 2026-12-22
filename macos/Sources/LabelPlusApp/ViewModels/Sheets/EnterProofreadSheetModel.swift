@@ -176,6 +176,7 @@ final class EnterProofreadSheetModel: ObservableObject {
     // MARK: - Selection & Role Intents
 
     func setCurrentFileRole(_ role: CurrentFileRole) {
+        guard role != currentFileRole else { return }
         currentFileRole = role
         inlineErrorMessage = nil
 
