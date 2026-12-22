@@ -17,88 +17,82 @@ extension LabelTreePanelView {
                         DSSeparator(.horizontal, weight: .subtle)
                     }
 
-                    if !isStacked || isStackedPageExpanded {
+                    if !isStacked || isStackedPageExpanded(for: page) {
                         ForEach(Array(page.labels.enumerated()), id: \.element.runtimeId) { idx, label in
                             let isSelected = viewModel.selectedLabelIndex == idx
-                            let isHovered = hoveredLabelIndex == idx
                             let isSearchMatch = !label.isDeleted && searchState.containsMatch(runtimeId: label.runtimeId)
                             let isActiveSearchMatch = !label.isDeleted && searchState.isCurrentMatch(runtimeId: label.runtimeId)
                             let displayNum = displayMap[idx]
 
-                            if isStacked {
-                                VStack(spacing: 0) {
-                                    stackedLabelRow(
-                                        index: idx,
-                                        displayNumber: displayNum,
-                                        label: label,
-                                        isSelected: isSelected
-                                    )
-                                    .padding(.vertical, ds.rowVerticalInset)
-                                    .padding(.leading, DS.Spacing.lg)
-                                    .padding(.trailing, DS.Spacing.sm + 2)
-                                    .frame(maxWidth: .infinity, minHeight: ds.rowMinHeight, alignment: .leading)
-                                    .background(
-                                        stackedRowBackground(
-                                            rowIndex: idx,
-                                            isSelected: isSelected,
-                                            isHovered: isHovered,
-                                            isSearchMatch: isSearchMatch,
-                                            isActiveSearchMatch: isActiveSearchMatch
+                            HoverableRowContainer { isHovered in
+                                if isStacked {
+                                    VStack(spacing: 0) {
+                                        stackedLabelRow(
+                                            index: idx,
+                                            displayNumber: displayNum,
+                                            label: label,
+                                            isSelected: isSelected
                                         )
-                                    )
-                                    .overlay {
-                                        stackedRowBorder(
-                                            isSelected: isSelected,
-                                            isSearchMatch: isSearchMatch,
-                                            isActiveSearchMatch: isActiveSearchMatch
+                                        .padding(.vertical, ds.rowVerticalInset)
+                                        .padding(.leading, DS.Spacing.lg)
+                                        .padding(.trailing, DS.Spacing.sm + 2)
+                                        .frame(maxWidth: .infinity, minHeight: ds.rowMinHeight, alignment: .leading)
+                                        .background(
+                                            stackedRowBackground(
+                                                rowIndex: idx,
+                                                isSelected: isSelected,
+                                                isHovered: isHovered,
+                                                isSearchMatch: isSearchMatch,
+                                                isActiveSearchMatch: isActiveSearchMatch
+                                            )
                                         )
-                                    }
-                                    .contentShape(Rectangle())
-                                    .onHover { hovering in
-                                        hoveredLabelIndex = hovering ? idx : (hoveredLabelIndex == idx ? nil : hoveredLabelIndex)
-                                    }
-                                    .onTapGesture {
-                                        viewModel.selectLabel(idx, focusEditor: viewModel.workMode == .input)
-                                    }
-                                    .contextMenu {
-                                        standardLabelContextMenu(index: idx, displayNumber: displayNum, label: label)
-                                    }
+                                        .overlay {
+                                            stackedRowBorder(
+                                                isSelected: isSelected,
+                                                isSearchMatch: isSearchMatch,
+                                                isActiveSearchMatch: isActiveSearchMatch
+                                            )
+                                        }
+                                        .contentShape(Rectangle())
+                                        .onTapGesture {
+                                            viewModel.selectLabel(idx, focusEditor: shouldFocusEditorOnRowTap)
+                                        }
+                                        .contextMenu {
+                                            standardLabelContextMenu(index: idx, displayNumber: displayNum, label: label)
+                                        }
 
-                                    DSSeparator(.horizontal, weight: .subtle)
+                                        DSSeparator(.horizontal, weight: .subtle)
+                                    }
+                                } else {
+                                    labelRow(index: idx, displayNumber: displayNum, label: label, isSelected: isSelected)
+                                        .padding(.vertical, ds.rowVerticalInset)
+                                        .padding(.horizontal, DS.Spacing.sm)
+                                        .frame(maxWidth: .infinity, minHeight: ds.rowMinHeight, alignment: .leading)
+                                        .background(
+                                            standardRowBackground(
+                                                isSelected: isSelected,
+                                                isHovered: isHovered,
+                                                isSearchMatch: isSearchMatch,
+                                                isActiveSearchMatch: isActiveSearchMatch
+                                            )
+                                        )
+                                        .overlay {
+                                            standardRowBorder(
+                                                isSelected: isSelected,
+                                                isSearchMatch: isSearchMatch,
+                                                isActiveSearchMatch: isActiveSearchMatch
+                                            )
+                                        }
+                                        .contentShape(Rectangle())
+                                        .onTapGesture {
+                                            viewModel.selectLabel(idx, focusEditor: shouldFocusEditorOnRowTap)
+                                        }
+                                        .contextMenu {
+                                            standardLabelContextMenu(index: idx, displayNumber: displayNum, label: label)
+                                        }
                                 }
-                                .id(label.runtimeId)
-                            } else {
-                                labelRow(index: idx, displayNumber: displayNum, label: label, isSelected: isSelected)
-                                    .padding(.vertical, ds.rowVerticalInset)
-                                    .padding(.horizontal, DS.Spacing.sm)
-                                    .frame(maxWidth: .infinity, minHeight: ds.rowMinHeight, alignment: .leading)
-                                    .background(
-                                        standardRowBackground(
-                                            isSelected: isSelected,
-                                            isHovered: isHovered,
-                                            isSearchMatch: isSearchMatch,
-                                            isActiveSearchMatch: isActiveSearchMatch
-                                        )
-                                    )
-                                    .overlay {
-                                        standardRowBorder(
-                                            isSelected: isSelected,
-                                            isSearchMatch: isSearchMatch,
-                                            isActiveSearchMatch: isActiveSearchMatch
-                                        )
-                                    }
-                                    .contentShape(Rectangle())
-                                    .onHover { hovering in
-                                        hoveredLabelIndex = hovering ? idx : (hoveredLabelIndex == idx ? nil : hoveredLabelIndex)
-                                    }
-                                    .onTapGesture {
-                                        viewModel.selectLabel(idx, focusEditor: viewModel.workMode == .input)
-                                    }
-                                    .contextMenu {
-                                        standardLabelContextMenu(index: idx, displayNumber: displayNum, label: label)
-                                    }
-                                    .id(label.runtimeId)
                             }
+                            .id(label.runtimeId)
                         }
                     }
                 }
@@ -106,10 +100,12 @@ extension LabelTreePanelView {
                 .padding(.vertical, isStacked ? 0 : DS.Spacing.xs + 2)
             }
             .background(ds.panelBackground)
-            .onChange(of: viewModel.selectedLabelIndex) { newIdx in
-                if let newIdx, page.labels.indices.contains(newIdx) {
+            .onChange(of: labelScrollSelectionKey) { key in
+                if let newIdx = key.labelIndex,
+                   let current = viewModel.currentPage,
+                   current.labels.indices.contains(newIdx) {
                     withAnimation(ds.fastAnimation) {
-                        proxy.scrollTo(page.labels[newIdx].runtimeId, anchor: .center)
+                        proxy.scrollTo(current.labels[newIdx].runtimeId, anchor: .center)
                     }
                 }
             }
@@ -119,10 +115,15 @@ extension LabelTreePanelView {
     func groupModeTree(page: PageSnapshot) -> some View {
         let displayMap = ProofreadTableBuilder.displayNumberMap(for: page)
         let isStacked = settingsStore.labelListStyle == .stacked
-        return ScrollView {
+        let groupedByCategory = Dictionary(
+            grouping: Array(page.labels.enumerated()),
+            by: { $0.element.categoryIndex }
+        )
+        return ScrollViewReader { proxy in
+            ScrollView {
             LazyVStack(alignment: .leading, spacing: isStacked ? 0 : DS.Spacing.sm) {
                 ForEach(viewModel.snapshot.categories, id: \.index) { cat in
-                    let matching = Array(page.labels.enumerated()).filter { $0.element.categoryIndex == cat.index }
+                    let matching = groupedByCategory[cat.index] ?? []
                     let isExpanded = expandedGroups.contains(cat.index)
                     let catColor = Color(hex: cat.colorHex)
 
@@ -175,7 +176,7 @@ extension LabelTreePanelView {
 
                         if isExpanded {
                             if matching.isEmpty {
-                                Text("（无标号）")
+                                Text(settingsStore.t("proofread.table.group_empty"))
                                     .font(DS.Typography.caption)
                                     .foregroundStyle(DS.Colors.textTertiary)
                                     .padding(.leading, DS.Spacing.xxl)
@@ -188,84 +189,80 @@ extension LabelTreePanelView {
                                     let idx = pair.offset
                                     let label = pair.element
                                     let isSelected = viewModel.selectedLabelIndex == idx
-                                    let isHovered = hoveredLabelIndex == idx
                                     let isSearchMatch = !label.isDeleted && searchState.containsMatch(runtimeId: label.runtimeId)
                                     let isActiveSearchMatch = !label.isDeleted && searchState.isCurrentMatch(runtimeId: label.runtimeId)
                                     let displayNum = displayMap[idx]
 
-                                    if isStacked {
-                                        VStack(spacing: 0) {
-                                            stackedLabelRow(
-                                                index: idx,
-                                                displayNumber: displayNum,
-                                                label: label,
-                                                isSelected: isSelected
-                                            )
-                                            .padding(.vertical, ds.rowVerticalInset)
-                                            .padding(.leading, DS.Spacing.lg)
-                                            .padding(.trailing, DS.Spacing.sm + 2)
-                                            .frame(maxWidth: .infinity, minHeight: ds.rowMinHeight, alignment: .leading)
-                                            .background(
-                                                stackedRowBackground(
-                                                    rowIndex: pos,
-                                                    isSelected: isSelected,
-                                                    isHovered: isHovered,
-                                                    isSearchMatch: isSearchMatch,
-                                                    isActiveSearchMatch: isActiveSearchMatch
+                                    HoverableRowContainer { isHovered in
+                                        if isStacked {
+                                            VStack(spacing: 0) {
+                                                stackedLabelRow(
+                                                    index: idx,
+                                                    displayNumber: displayNum,
+                                                    label: label,
+                                                    isSelected: isSelected
                                                 )
-                                            )
-                                            .overlay {
-                                                stackedRowBorder(
-                                                    isSelected: isSelected,
-                                                    isSearchMatch: isSearchMatch,
-                                                    isActiveSearchMatch: isActiveSearchMatch
+                                                .padding(.vertical, ds.rowVerticalInset)
+                                                .padding(.leading, DS.Spacing.lg)
+                                                .padding(.trailing, DS.Spacing.sm + 2)
+                                                .frame(maxWidth: .infinity, minHeight: ds.rowMinHeight, alignment: .leading)
+                                                .background(
+                                                    stackedRowBackground(
+                                                        rowIndex: pos,
+                                                        isSelected: isSelected,
+                                                        isHovered: isHovered,
+                                                        isSearchMatch: isSearchMatch,
+                                                        isActiveSearchMatch: isActiveSearchMatch
+                                                    )
                                                 )
-                                            }
-                                            .contentShape(Rectangle())
-                                            .onHover { hovering in
-                                                hoveredLabelIndex = hovering ? idx : (hoveredLabelIndex == idx ? nil : hoveredLabelIndex)
-                                            }
-                                            .onTapGesture {
-                                                viewModel.selectLabel(idx, focusEditor: viewModel.workMode == .input)
-                                            }
-                                            .contextMenu {
-                                                standardLabelContextMenu(index: idx, displayNumber: displayNum, label: label)
-                                            }
+                                                .overlay {
+                                                    stackedRowBorder(
+                                                        isSelected: isSelected,
+                                                        isSearchMatch: isSearchMatch,
+                                                        isActiveSearchMatch: isActiveSearchMatch
+                                                    )
+                                                }
+                                                .contentShape(Rectangle())
+                                                .onTapGesture {
+                                                    viewModel.selectLabel(idx, focusEditor: shouldFocusEditorOnRowTap)
+                                                }
+                                                .contextMenu {
+                                                    standardLabelContextMenu(index: idx, displayNumber: displayNum, label: label)
+                                                }
 
-                                            DSSeparator(.horizontal, weight: .subtle)
+                                                DSSeparator(.horizontal, weight: .subtle)
+                                            }
+                                        } else {
+                                            labelRow(index: idx, displayNumber: displayNum, label: label, isSelected: isSelected)
+                                                .padding(.vertical, ds.rowVerticalInset)
+                                                .padding(.horizontal, DS.Spacing.sm)
+                                                .padding(.leading, DS.Spacing.sm)
+                                                .frame(maxWidth: .infinity, minHeight: ds.rowMinHeight, alignment: .leading)
+                                                .background(
+                                                    standardRowBackground(
+                                                        isSelected: isSelected,
+                                                        isHovered: isHovered,
+                                                        isSearchMatch: isSearchMatch,
+                                                        isActiveSearchMatch: isActiveSearchMatch
+                                                    )
+                                                )
+                                                .overlay {
+                                                    standardRowBorder(
+                                                        isSelected: isSelected,
+                                                        isSearchMatch: isSearchMatch,
+                                                        isActiveSearchMatch: isActiveSearchMatch
+                                                    )
+                                                }
+                                                .contentShape(Rectangle())
+                                                .onTapGesture {
+                                                    viewModel.selectLabel(idx, focusEditor: shouldFocusEditorOnRowTap)
+                                                }
+                                                .contextMenu {
+                                                    standardLabelContextMenu(index: idx, displayNumber: displayNum, label: label)
+                                                }
                                         }
-                                    } else {
-                                        labelRow(index: idx, displayNumber: displayNum, label: label, isSelected: isSelected)
-                                            .padding(.vertical, ds.rowVerticalInset)
-                                            .padding(.horizontal, DS.Spacing.sm)
-                                            .padding(.leading, DS.Spacing.sm)
-                                            .frame(maxWidth: .infinity, minHeight: ds.rowMinHeight, alignment: .leading)
-                                            .background(
-                                                standardRowBackground(
-                                                    isSelected: isSelected,
-                                                    isHovered: isHovered,
-                                                    isSearchMatch: isSearchMatch,
-                                                    isActiveSearchMatch: isActiveSearchMatch
-                                                )
-                                            )
-                                            .overlay {
-                                                standardRowBorder(
-                                                    isSelected: isSelected,
-                                                    isSearchMatch: isSearchMatch,
-                                                    isActiveSearchMatch: isActiveSearchMatch
-                                                )
-                                            }
-                                            .contentShape(Rectangle())
-                                            .onHover { hovering in
-                                                hoveredLabelIndex = hovering ? idx : (hoveredLabelIndex == idx ? nil : hoveredLabelIndex)
-                                            }
-                                            .onTapGesture {
-                                                viewModel.selectLabel(idx, focusEditor: viewModel.workMode == .input)
-                                            }
-                                            .contextMenu {
-                                                standardLabelContextMenu(index: idx, displayNumber: displayNum, label: label)
-                                            }
                                     }
+                                    .id(label.runtimeId)
                                 }
                             }
                         }
@@ -274,8 +271,18 @@ extension LabelTreePanelView {
             }
             .padding(.horizontal, isStacked ? 0 : DS.Spacing.sm)
             .padding(.vertical, isStacked ? 0 : DS.Spacing.xs + 2)
+            }
+            .background(ds.panelBackground)
+            .onChange(of: labelScrollSelectionKey) { key in
+                if let newIdx = key.labelIndex,
+                   let current = viewModel.currentPage,
+                   current.labels.indices.contains(newIdx) {
+                    withAnimation(ds.fastAnimation) {
+                        proxy.scrollTo(current.labels[newIdx].runtimeId, anchor: .center)
+                    }
+                }
+            }
         }
-        .background(ds.panelBackground)
     }
 
     private func labelRow(
@@ -288,7 +295,7 @@ extension LabelTreePanelView {
         let categoryHex = categoryHexString(forIndex: label.categoryIndex)
         let badgeText: String = {
             if let displayNumber { return "\(displayNumber)" }
-            if let origin = label.originIndex { return "原\(Int(origin) + 1)" }
+            if let origin = label.originIndex { return settingsStore.f("proofread.origin_short_fmt", Int(origin) + 1) }
             return "—"
         }()
 
@@ -305,10 +312,10 @@ extension LabelTreePanelView {
                     .font(.system(size: 10))
                     .foregroundStyle(DS.Colors.bookmark)
                     .padding(.top, 3)
-                    .help("已标记标号")
+                    .help(settingsStore.t("proofread.table.marked_help"))
             }
 
-            Text(label.effectiveText.isEmpty ? "（空文本）" : Self.singleLinePreview(label.effectiveText))
+            Text(label.effectiveText.isEmpty ? settingsStore.t("proofread.table.empty_text") : Self.singleLinePreview(label.effectiveText))
                 .strikethrough(label.isDeleted)
                 .font(label.effectiveText.isEmpty ? ds.rowItalicFont : ds.rowFont)
                 .lineLimit(nil)
@@ -336,7 +343,7 @@ extension LabelTreePanelView {
         let categoryHex = categoryHexString(forIndex: label.categoryIndex)
         let numberPrefix: String = {
             if let displayNumber { return Self.stackedNumberPrefix(displayNumber) }
-            if let origin = label.originIndex { return "原\(Self.stackedNumberPrefix(Int(origin) + 1))" }
+            if let origin = label.originIndex { return settingsStore.f("proofread.origin_stacked_fmt", Self.stackedNumberPrefix(Int(origin) + 1)) }
             return "--:"
         }()
 
@@ -359,7 +366,7 @@ extension LabelTreePanelView {
                 .foregroundStyle(label.isDeleted ? DS.Colors.destructive : DS.Colors.textSecondary)
                 .fixedSize()
 
-            Text(label.effectiveText.isEmpty ? "（空文本）" : Self.singleLinePreview(label.effectiveText))
+            Text(label.effectiveText.isEmpty ? settingsStore.t("proofread.table.empty_text") : Self.singleLinePreview(label.effectiveText))
                 .strikethrough(label.isDeleted)
                 .font(label.effectiveText.isEmpty ? ds.rowItalicFont : ds.rowFont)
                 .lineLimit(nil)
@@ -378,7 +385,7 @@ extension LabelTreePanelView {
                     .font(.system(size: 10))
                     .foregroundStyle(DS.Colors.bookmark)
                     .padding(.top, 3)
-                    .help("已标记标号")
+                    .help(settingsStore.t("proofread.table.marked_help"))
             }
         }
     }

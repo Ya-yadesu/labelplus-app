@@ -244,7 +244,7 @@ final class LocalizationAndContractTests: XCTestCase {
         let navItems = normalSections[0].items
         XCTAssertEqual(navItems.first(where: { $0.id == "mode_toggle" })?.keys, "⇧⌘M")
         XCTAssertTrue(navItems.first(where: { $0.id == "switch_page" })?.keys.hasPrefix("A / D") == true)
-        XCTAssertEqual(navItems.first(where: { $0.id == "cmd_digit_group" })?.keys, "⌘1–9")
+        XCTAssertEqual(navItems.first(where: { $0.id == "cmd_digit_group" })?.keys, "⌘1–8")
 
         let canvasItems = normalSections[1].items
         XCTAssertTrue(canvasItems.first(where: { $0.id == "canvas_panels" })?.keys.contains("⌃⌘B") == true)

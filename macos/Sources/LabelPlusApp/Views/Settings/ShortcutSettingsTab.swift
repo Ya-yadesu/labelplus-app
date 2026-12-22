@@ -10,6 +10,8 @@ struct ShortcutSettingsTab: View {
     @State private var recordingAction: ShortcutActionID?
     @State private var conflictMessages: [String] = []
     @State private var keyMonitor: Any?
+    @State private var resignKeyObserver: NSObjectProtocol?
+    @State private var recordingWindow: NSWindow?
 
     private var lang: AppLanguage {
         settingsStore.appLanguage
@@ -449,10 +451,40 @@ struct ShortcutSettingsTab: View {
             NSEvent.removeMonitor(existing)
             keyMonitor = nil
         }
+        if let observer = resignKeyObserver {
+            NotificationCenter.default.removeObserver(observer)
+            resignKeyObserver = nil
+        }
+        recordingWindow = nil
         guard active else { return }
+
+        let targetWindow = NSApp?.keyWindow
+        recordingWindow = targetWindow
+
+        if let targetWindow {
+            resignKeyObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResignKeyNotification,
+                object: targetWindow,
+                queue: .main
+            ) { _ in
+                MainActor.assumeIsolated {
+                    if recordingAction != nil {
+                        recordingAction = nil
+                    }
+                }
+            }
+        }
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             guard let targetAction = recordingAction else {
+                return event
+            }
+            // Only capture keystrokes destined for the Settings window while it is key;
+            // switching back to the main workspace window immediately cancels recording.
+            guard let hostWin = recordingWindow,
+                  event.window === hostWin,
+                  NSApp?.keyWindow === hostWin else {
+                recordingAction = nil
                 return event
             }
             // Escape cancels recording; Delete/Backspace resets to default

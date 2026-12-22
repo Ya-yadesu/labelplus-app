@@ -2,22 +2,15 @@ import AppKit
 import LabelPlusEngine
 import SwiftUI
 
-/// Native macOS Unified Toolbar with strict right-to-left positional stability:
-/// From right to left:
-///   1 (rightmost): Right workspace panel toggle (`sidebar.right`) — never shifts
-///   2: Proofread mode entry / session menu — never shifts
-///   3 (proofread dual only): Filter menu (`全部 / 仅看差异 / 未完成 / 已完成`)
-///   4 (v2 proofread project only): Output targets popover (`doc.badge.gearshape`)
-/// Adding/removing proofread-only controls to the LEFT guarantees existing right-anchored
-/// controls never shift position or trigger unnecessary layout jumps when toggling modes.
+/// Native macOS Unified Toolbar (slimmed to 1 button in translation mode, 3 in proofread mode):
+/// - Translation mode: `[Enter Proofread]`
+/// - Proofread mode (left to right): `[Filter]` `[Classic/Focus Presentation]` `[Proofread Menu]`
+/// Right-panel toggling is unified onto the symmetric canvas right-edge grabber + shortcut (`⌥⌘S`),
+/// and write-target inspection/retargeting is consolidated inside the Proofread `Menu`.
 struct WorkspaceToolbarContent: ToolbarContent {
     @ObservedObject var viewModel: WorkspaceViewModel
     @ObservedObject var layoutState: WorkspaceLayoutState
     @Binding var isShowingProofreadTargetsPopover: Bool
-
-    private var settingsStore: AppSettingsStore {
-        viewModel.settingsStore
-    }
 
     var body: some ToolbarContent {
         // Flexible spacer anchors every toolbar control flush to the right edge.
@@ -25,153 +18,52 @@ struct WorkspaceToolbarContent: ToolbarContent {
             Spacer()
         }
 
-        // Right-to-left #5 (only for v2 proofread projects): Inspectable JSON + companion .txt targets
+        // Leftmost in proofread mode: Filter (kept visible in Focus + Single-Column mode too!)
         ToolbarItem(placement: .primaryAction) {
-            if viewModel.reviewMode.isInProofreadSession && viewModel.isProofreadSession {
-                Button {
-                    isShowingProofreadTargetsPopover.toggle()
-                } label: {
-                    Image(systemName: "doc.badge.gearshape")
-                        .foregroundStyle(DS.Colors.proofread)
-                }
-                .help(settingsStore.t("toolbar.targets.help"))
-                .popover(isPresented: $isShowingProofreadTargetsPopover, arrowEdge: .bottom) {
-                    ProofreadTargetsPopoverView(viewModel: viewModel)
-                }
+            if WorkspaceToolbarVisibility.showsFilterMenu(for: viewModel) {
+                ProofreadFilterMenuControl(viewModel: viewModel)
             }
         }
 
-        // Right-to-left #4 (only in proofread session): Classic <-> Focus Proofreading presentation toggle
+        // Middle in proofread mode: Classic <-> Focus Proofreading presentation toggle
         ToolbarItem(placement: .primaryAction) {
             if viewModel.reviewMode.isInProofreadSession {
-                let isFocus = viewModel.isFocusProofreadActive
-                Button {
-                    viewModel.toggleProofreadPresentation()
-                } label: {
-                    Image(systemName: isFocus ? "viewfinder.circle.fill" : "viewfinder")
-                        .foregroundStyle(isFocus ? DS.Colors.proofread : DS.Colors.textPrimary)
-                }
-                .accessibilityLabel(
-                    Text(
-                        isFocus
-                            ? settingsStore.t("focus.toolbar.switch_classic")
-                            : settingsStore.t("focus.toolbar.switch_focus")
-                    )
-                )
-                .help(
-                    isFocus
-                        ? settingsStore.f(
-                            "focus.toolbar.switch_classic_help_fmt",
-                            settingsStore.binding(for: .proofreadTogglePresentation).displayString
-                        )
-                        : settingsStore.f(
-                            "focus.toolbar.switch_focus_help_fmt",
-                            settingsStore.binding(for: .proofreadTogglePresentation).displayString
-                        )
-                )
+                ProofreadPresentationToggleButton(viewModel: viewModel)
             }
         }
 
-        // Right-to-left #3 (only in dual proofread mode): Filter (All / Changed / Unreviewed / Completed)
+        // Rightmost (stable anchor): Proofread entry button (translation) or pure single Menu (proofread)
         ToolbarItem(placement: .primaryAction) {
-            if viewModel.reviewMode == .proofreadDual {
-                proofreadFilterMenu
-            }
-        }
-
-        // Right-to-left #2: Proofread entry / session toggle & menu (stable position)
-        ToolbarItem(placement: .primaryAction) {
-            proofreadToolbarControl
-        }
-
-        // Right-to-left #1 (rightmost): Toggle right workspace panel / Focus right drawer (stable position)
-        ToolbarItem(placement: .primaryAction) {
-            Button {
-                layoutState.toggleRightPanel(isFocusMode: viewModel.isFocusProofreadActive)
-            } label: {
-                Image(systemName: "sidebar.right")
-            }
-            .help(
-                settingsStore.f(
-                    "toolbar.inspector_help_fmt",
-                    settingsStore.binding(for: .toggleRightPanel).displayString
-                )
+            ProofreadModeMenuControl(
+                viewModel: viewModel,
+                isShowingTargetsPopover: $isShowingProofreadTargetsPopover
             )
         }
     }
+}
 
-    @ViewBuilder
-    private var proofreadToolbarControl: some View {
-        switch viewModel.reviewMode {
-        case .translation:
-            Button {
-                viewModel.handlePrimaryReviewModeButtonTap()
-            } label: {
-                Image(systemName: "doc.on.doc")
-            }
-            .accessibilityLabel(Text(settingsStore.t("panel.review.btn_enter")))
-            .help(settingsStore.t("panel.review.btn_enter_help"))
+/// Shared visibility & layout helpers for both the native Unified Toolbar and the
+/// Full-Screen Floating Toolbar Capsule.
+enum WorkspaceToolbarVisibility {
+    @MainActor
+    static func showsFilterMenu(for viewModel: WorkspaceViewModel) -> Bool {
+        viewModel.reviewMode == .proofreadDual || viewModel.isFocusProofreadActive
+    }
+}
 
-        case .proofreadDual, .proofreadSingleHidden:
-            let isDual = viewModel.reviewMode == .proofreadDual
-            Menu {
-                if isDual {
-                    Button(settingsStore.t("menu.review.hide_ref")) {
-                        viewModel.switchProofreadViewToSingleColumn()
-                    }
-                } else {
-                    Button(settingsStore.t("menu.review.resume_dual")) {
-                        viewModel.resumeDualProofreadMode()
-                    }
-                }
+// MARK: - Shared Toolbar Controls (Reused by Unified Toolbar & Full-Screen Floating Capsule)
 
-                Button(
-                    viewModel.isFocusProofreadActive
-                        ? settingsStore.t("focus.toolbar.switch_classic")
-                        : settingsStore.t("focus.toolbar.switch_focus")
-                ) {
-                    viewModel.toggleProofreadPresentation()
-                }
+struct ProofreadFilterMenuControl: View {
+    @ObservedObject var viewModel: WorkspaceViewModel
+    var isCompactCapsuleStyle: Bool = false
 
-                Divider()
-
-                Button(settingsStore.t("panel.review.mark_page_done")) {
-                    viewModel.markCurrentPageReviewCompleted()
-                }
-                Button(settingsStore.t("panel.review.mark_project_done")) {
-                    viewModel.markAllProjectReviewCompleted()
-                }
-
-                if viewModel.isProofreadSession {
-                    Divider()
-                    Button(settingsStore.t("toolbar.targets.retarget_companion")) {
-                        viewModel.presentRetargetProofreadCompanionLPPanel()
-                    }
-                }
-            } label: {
-                Image(systemName: isDual ? "checkmark.shield.fill" : "eye.slash.fill")
-                    .foregroundStyle(isDual ? DS.Colors.proofread : DS.Colors.warning)
-            } primaryAction: {
-                viewModel.handlePrimaryReviewModeButtonTap()
-            }
-            .accessibilityLabel(
-                Text(
-                    isDual
-                        ? settingsStore.t("panel.review.btn_dual")
-                        : settingsStore.t("panel.review.btn_single")
-                )
-            )
-            .help(
-                isDual
-                    ? settingsStore.t("panel.review.btn_dual_help")
-                    : settingsStore.t("panel.review.btn_single_help")
-            )
-        }
+    private var settingsStore: AppSettingsStore {
+        viewModel.settingsStore
     }
 
-    private var proofreadFilterMenu: some View {
+    var body: some View {
         let isFiltered = viewModel.reviewFilter != .all
-        return Menu {
+        Menu {
             ForEach(ReviewFilterMode.allCases) { mode in
                 Button {
                     viewModel.reviewFilter = mode
@@ -192,10 +84,193 @@ struct WorkspaceToolbarContent: ToolbarContent {
                     ? "line.3.horizontal.decrease.circle.fill"
                     : "line.3.horizontal.decrease.circle"
             )
+            .font(isCompactCapsuleStyle ? .system(size: 12.5, weight: .medium) : .body)
             .foregroundStyle(isFiltered ? DS.Colors.diffModified : DS.Colors.textPrimary)
+            .frame(width: isCompactCapsuleStyle ? 24 : nil, height: isCompactCapsuleStyle ? 22 : nil)
+            .contentShape(Rectangle())
         }
+        .modifier(CompactMenuModifier(enabled: isCompactCapsuleStyle))
         .accessibilityLabel(Text(viewModel.reviewFilter.localizedName(for: settingsStore.appLanguage)))
-        .help("\(viewModel.reviewFilter.localizedName(for: settingsStore.appLanguage)) — 筛选校对列表（全部 / 仅看差异 / 未完成 / 已完成）")
+        .help("\(viewModel.reviewFilter.localizedName(for: settingsStore.appLanguage)) — \(settingsStore.t("panel.review.filter.help"))")
+    }
+}
+
+struct ProofreadPresentationToggleButton: View {
+    @ObservedObject var viewModel: WorkspaceViewModel
+    var isCompactCapsuleStyle: Bool = false
+
+    private var settingsStore: AppSettingsStore {
+        viewModel.settingsStore
+    }
+
+    var body: some View {
+        let isFocus = viewModel.isFocusProofreadActive
+        Button {
+            viewModel.toggleProofreadPresentation()
+        } label: {
+            Image(systemName: isFocus ? "viewfinder.circle.fill" : "viewfinder")
+                .font(isCompactCapsuleStyle ? .system(size: 12.5, weight: .medium) : .body)
+                .foregroundStyle(isFocus ? DS.Colors.proofread : DS.Colors.textPrimary)
+                .frame(width: isCompactCapsuleStyle ? 24 : nil, height: isCompactCapsuleStyle ? 22 : nil)
+                .contentShape(Rectangle())
+        }
+        .modifier(CompactButtonStyleModifier(enabled: isCompactCapsuleStyle))
+        .accessibilityLabel(
+            Text(
+                isFocus
+                    ? settingsStore.t("focus.toolbar.switch_classic")
+                    : settingsStore.t("focus.toolbar.switch_focus")
+            )
+        )
+        .help(
+            isFocus
+                ? settingsStore.f(
+                    "focus.toolbar.switch_classic_help_fmt",
+                    settingsStore.binding(for: .proofreadTogglePresentation).displayString
+                )
+                : settingsStore.f(
+                    "focus.toolbar.switch_focus_help_fmt",
+                    settingsStore.binding(for: .proofreadTogglePresentation).displayString
+                )
+        )
+    }
+}
+
+/// Pure single-button `Menu` in proofread sessions (no split primaryAction divider) and single
+/// entry `Button` in translation mode. Consolidates write targets into a bottom submenu.
+struct ProofreadModeMenuControl: View {
+    @ObservedObject var viewModel: WorkspaceViewModel
+    @Binding var isShowingTargetsPopover: Bool
+    var isCompactCapsuleStyle: Bool = false
+
+    private var settingsStore: AppSettingsStore {
+        viewModel.settingsStore
+    }
+
+    var body: some View {
+        switch viewModel.reviewMode {
+        case .translation:
+            Button {
+                viewModel.handlePrimaryReviewModeButtonTap()
+            } label: {
+                Image(systemName: "doc.on.doc")
+                    .font(isCompactCapsuleStyle ? .system(size: 12, weight: .medium) : .body)
+                    .foregroundStyle(DS.Colors.textPrimary)
+                    .frame(width: isCompactCapsuleStyle ? 24 : nil, height: isCompactCapsuleStyle ? 22 : nil)
+                    .contentShape(Rectangle())
+            }
+            .modifier(CompactButtonStyleModifier(enabled: isCompactCapsuleStyle))
+            .accessibilityLabel(Text(settingsStore.t("panel.review.btn_enter")))
+            .help(settingsStore.t("panel.review.btn_enter_help"))
+
+        case .proofreadDual, .proofreadSingleHidden:
+            let isDual = viewModel.reviewMode == .proofreadDual
+            Menu {
+                if isDual {
+                    Button(settingsStore.t("menu.review.hide_ref")) {
+                        viewModel.switchProofreadViewToSingleColumn()
+                    }
+                } else {
+                    Button(settingsStore.t("menu.review.resume_dual")) {
+                        viewModel.resumeDualProofreadMode()
+                    }
+                }
+
+                Divider()
+
+                Button(settingsStore.t("panel.review.mark_page_done")) {
+                    viewModel.markCurrentPageReviewCompleted()
+                }
+                Button(settingsStore.t("panel.review.mark_project_done")) {
+                    viewModel.markAllProjectReviewCompleted()
+                }
+
+                if viewModel.isProofreadSession {
+                    Divider()
+
+                    Menu(settingsStore.t("toolbar.targets.submenu")) {
+                        Button(settingsStore.t("toolbar.targets.inspect_popover")) {
+                            isShowingTargetsPopover = true
+                        }
+
+                        Divider()
+
+                        if let projectURL = viewModel.currentFileURL {
+                            Button("\(settingsStore.t("toolbar.targets.project_label")): \(projectURL.lastPathComponent)") {
+                                NSWorkspace.shared.activateFileViewerSelecting([projectURL])
+                            }
+                        }
+
+                        if let companionURL = viewModel.currentProofreadCompanionLPURL {
+                            Button("\(settingsStore.t("toolbar.targets.companion_label")): \(companionURL.lastPathComponent)") {
+                                NSWorkspace.shared.activateFileViewerSelecting([companionURL])
+                            }
+                        }
+
+                        if let refURL = viewModel.referenceTranslationURL {
+                            Button("\(settingsStore.t("toolbar.targets.reference_label")): \(refURL.lastPathComponent)") {
+                                NSWorkspace.shared.activateFileViewerSelecting([refURL])
+                            }
+                        }
+
+                        Divider()
+
+                        Button(settingsStore.t("toolbar.targets.retarget_companion")) {
+                            viewModel.presentRetargetProofreadCompanionLPPanel()
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: isDual ? "checkmark.shield.fill" : "eye.slash.fill")
+                    .font(isCompactCapsuleStyle ? .system(size: 12.5, weight: .medium) : .body)
+                    .foregroundStyle(isDual ? DS.Colors.proofread : DS.Colors.warning)
+                    .frame(width: isCompactCapsuleStyle ? 24 : nil, height: isCompactCapsuleStyle ? 22 : nil)
+                    .contentShape(Rectangle())
+            }
+            .modifier(CompactMenuModifier(enabled: isCompactCapsuleStyle))
+            .popover(isPresented: $isShowingTargetsPopover, arrowEdge: .bottom) {
+                ProofreadTargetsPopoverView(viewModel: viewModel)
+            }
+            .accessibilityLabel(
+                Text(
+                    isDual
+                        ? settingsStore.t("panel.review.btn_dual")
+                        : settingsStore.t("panel.review.btn_single")
+                )
+            )
+            .help(
+                isDual
+                    ? settingsStore.t("panel.review.btn_dual_help")
+                    : settingsStore.t("panel.review.btn_single_help")
+            )
+        }
+    }
+}
+
+private struct CompactMenuModifier: ViewModifier {
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+        } else {
+            content
+        }
+    }
+}
+
+private struct CompactButtonStyleModifier: ViewModifier {
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.buttonStyle(.plain)
+        } else {
+            content
+        }
     }
 }
 

@@ -13,8 +13,8 @@ extension WorkspaceViewModel {
         refreshSearchMatches(autoJumpToFirst: false)
     }
 
-    func toggleSearchReplaceBar() {
-        if isShowingSearchReplace {
+    func toggleSearchReplaceBar(isHostVisible: Bool = true) {
+        if isShowingSearchReplace && isHostVisible {
             closeSearchReplaceBar()
         } else {
             openSearchReplaceBar()

@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Isolated host that only observes `CanvasViewportState.isPickingAnchor` so normal canvas
+/// Isolated host that only observes `CanvasViewportState.interactionMode` so normal canvas
 /// interactions incur zero SwiftUI invalidations when anchor picking is inactive.
 struct CanvasAnchorPickerHost: View {
     @ObservedObject var viewportState: CanvasViewportState
@@ -10,9 +10,12 @@ struct CanvasAnchorPickerHost: View {
     let onCancel: @MainActor () -> Void
 
     var body: some View {
-        if viewportState.isPickingAnchor {
+        if case .pickingAnchor(let target) = viewportState.interactionMode {
+            let initialAnchor = (target == .focus)
+                ? settingsStore.focusCanvasAnchor
+                : settingsStore.classicCanvasAnchor
             CanvasAnchorPickerOverlay(
-                initialAnchor: settingsStore.classicCanvasAnchor,
+                initialAnchor: initialAnchor,
                 settingsStore: settingsStore,
                 onCommit: onCommit,
                 onCancel: onCancel
@@ -185,6 +188,14 @@ struct CanvasAnchorPickerOverlay: View {
                     }
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                guard size.width > 1, size.height > 1 else { return }
+                                let loc = value.location
+                                hoverAnchor = CanvasViewportAnchor(
+                                    x: Double(loc.x / size.width),
+                                    y: Double(loc.y / size.height)
+                                ).clamped
+                            }
                             .onEnded { value in
                                 guard size.width > 1, size.height > 1 else { return }
                                 let loc = value.location
@@ -196,7 +207,7 @@ struct CanvasAnchorPickerOverlay: View {
                             }
                     )
 
-                // Top instruction banner with explicit Cancel button
+                // Top instruction banner with explicit Cancel button (absorbs clicks so tapping banner never commits)
                 HStack(spacing: DS.Spacing.sm) {
                     Image(systemName: "scope")
                         .font(.system(size: 12, weight: .semibold))
@@ -221,6 +232,8 @@ struct CanvasAnchorPickerOverlay: View {
                         .strokeBorder(DS.Colors.accent.opacity(0.45), lineWidth: 1)
                 )
                 .shadow(color: Color.black.opacity(0.22), radius: 10, y: 4)
+                .contentShape(Capsule())
+                .gesture(DragGesture(minimumDistance: 0).onEnded { _ in })
                 .frame(maxWidth: .infinity, alignment: .top)
                 .padding(.top, DS.Spacing.md)
             }

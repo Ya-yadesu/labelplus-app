@@ -20,7 +20,7 @@ extension LabelTreePanelView {
                             Image(systemName: "trash.slash")
                                 .font(.system(size: 11))
                                 .foregroundStyle(DS.Colors.destructive)
-                            Text("原 #\(Int(label.originIndex ?? UInt32(idx)) + 1)（已删除）")
+                            Text(settingsStore.f("proofread.origin_deleted_badge_fmt", Int(label.originIndex ?? UInt32(idx)) + 1))
                                 .font(DS.Typography.sectionTitle)
                                 .foregroundStyle(DS.Colors.destructive)
                         } else {
@@ -32,7 +32,7 @@ extension LabelTreePanelView {
                             if viewModel.reviewMode == .proofreadDual,
                                let origIdx = label.originIndex,
                                Int(origIdx) + 1 != displayNum {
-                                Text("原 #\(Int(origIdx) + 1)")
+                                Text(settingsStore.f("proofread.origin_badge_fmt", Int(origIdx) + 1))
                                     .font(DS.Typography.microDigits)
                                     .foregroundStyle(DS.Colors.textSecondary)
                                     .padding(.horizontal, DS.Metrics.badgeHorizontalInset)
@@ -112,9 +112,9 @@ extension LabelTreePanelView {
                     let origX = label.originX ?? label.x
                     let origY = label.originY ?? label.y
                     deletedEntryRecoveryPane(
-                        title: "原翻译稿中被删除的标号（原 #\(origNum)）",
+                        title: settingsStore.f("proofread.deleted_banner_fmt", origNum),
                         buttonTitle: settingsStore.t("proofread.restore_label"),
-                        metadata: "原分组：\(origCat)  ·  原坐标：\(String(format: "%.3f, %.3f", origX, origY))",
+                        metadata: settingsStore.f("proofread.deleted_meta_fmt", origCat, origX, origY),
                         text: origText,
                         strikethroughText: true
                     ) {
@@ -138,6 +138,7 @@ extension LabelTreePanelView {
                         targetID: editorTargetID,
                         isEditable: true,
                         focusTrigger: viewModel.focusEditorTrigger,
+                        forceSyncTrigger: viewModel.editorForceSyncTrigger,
                         selectionRequest: viewModel.editorSelectionRequest,
                         searchHighlightRanges: searchState.matchRanges(for: currentLabel.runtimeId),
                         activeSearchHighlightRange: searchState.activeMatchRange(for: currentLabel.runtimeId),
@@ -298,7 +299,7 @@ extension LabelTreePanelView {
                     .foregroundStyle(DS.Colors.textSecondary)
             }
             ScrollView {
-                Text(text.isEmpty ? "（空文本）" : text)
+                Text(text.isEmpty ? settingsStore.t("proofread.table.empty_text") : text)
                     .font(.system(size: CGFloat(settingsStore.editorFontSize)))
                     .strikethrough(strikethroughText)
                     .foregroundStyle(strikethroughText ? DS.Colors.textSecondary : DS.Colors.textPrimary)

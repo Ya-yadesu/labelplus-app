@@ -366,6 +366,7 @@ struct MacTextEditor: NSViewRepresentable {
     var targetID: String = ""
     var isEditable: Bool = true
     var focusTrigger: Int = 0
+    var forceSyncTrigger: Int = 0
     var selectionRequest: EditorSelectionRequest? = nil
     var searchHighlightRanges: [NSRange] = []
     var activeSearchHighlightRange: NSRange? = nil
@@ -448,6 +449,16 @@ struct MacTextEditor: NSViewRepresentable {
         }
 
         scrollView.documentView = textView
+
+        // Honor a pending focus request on initial mount (e.g. entering Focus mode or returning
+        // from a completion/deleted ghost card when `focusTrigger` was already incremented before mount).
+        if isEditable && focusTrigger > 0 {
+            DispatchQueue.main.async {
+                if textView.window?.firstResponder !== textView {
+                    textView.window?.makeFirstResponder(textView)
+                }
+            }
+        }
         return scrollView
     }
 
@@ -515,6 +526,11 @@ struct MacTextEditor: NSViewRepresentable {
             }
         }
 
+        let forceSync = context.coordinator.lastForceSyncTrigger != forceSyncTrigger
+        if forceSync {
+            context.coordinator.lastForceSyncTrigger = forceSyncTrigger
+        }
+
         if targetChanged {
             context.coordinator.isProgrammaticUpdate = true
             defer { context.coordinator.isProgrammaticUpdate = false }
@@ -543,6 +559,15 @@ struct MacTextEditor: NSViewRepresentable {
                 textView.setSelectedRange(NSRange(location: endLoc, length: 0))
             }
             return
+        }
+
+        // Discard active IME marked text when an explicit model override (Undo/Redo/Revert) fires,
+        // preventing stale IME composition buffers from overwriting restored model text.
+        if forceSync && textView.hasMarkedText() {
+            context.coordinator.isProgrammaticUpdate = true
+            textView.inputContext?.discardMarkedText()
+            textView.unmarkText()
+            context.coordinator.isProgrammaticUpdate = false
         }
 
         // Never overwrite while an active IME marked-text composition is in progress for the same target.
@@ -590,6 +615,7 @@ struct MacTextEditor: NSViewRepresentable {
         var parent: MacTextEditor
         var lastTargetID: String
         var lastFocusTrigger: Int
+        var lastForceSyncTrigger: Int
         var lastSelectionToken: Int?
         var lastObservedLength: Int = 0
         var isProgrammaticUpdate: Bool = false
@@ -598,6 +624,7 @@ struct MacTextEditor: NSViewRepresentable {
             self.parent = parent
             self.lastTargetID = parent.targetID
             self.lastFocusTrigger = parent.focusTrigger
+            self.lastForceSyncTrigger = parent.forceSyncTrigger
             self.lastSelectionToken = nil
             self.lastObservedLength = (parent.text as NSString).length
         }

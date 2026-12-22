@@ -19,11 +19,24 @@ struct LabelTreePanelView: View {
         case searchMatches
     }
 
+    struct LabelScrollSelectionKey: Equatable {
+        let pageIndex: Int?
+        let labelIndex: Int?
+    }
+
+    var labelScrollSelectionKey: LabelScrollSelectionKey {
+        LabelScrollSelectionKey(
+            pageIndex: viewModel.selectedPageIndex,
+            labelIndex: viewModel.selectedLabelIndex
+        )
+    }
+
+    var shouldFocusEditorOnRowTap: Bool {
+        viewModel.isFocusProofreadActive || viewModel.workMode == .input
+    }
+
     @State var expandedGroups: Set<UInt32> = Set(0..<32)
-    @State var isStackedPageExpanded: Bool = true
-    @State var hoveredLabelIndex: Int?
-    @State var hoveredProofreadRowID: String?
-    @State var hoveredFocusSearchMatchIdx: Int?
+    @State var collapsedStackedPages: Set<String> = []
     @State var focusRightPanelTab: FocusRightPanelTab = .labels
     @AppStorage("LabelPlus.proofreadTableSplitRatio") var proofreadSplitRatio: Double = 0.45
     @State var liveProofreadSplitRatio: Double?
@@ -94,7 +107,9 @@ struct LabelTreePanelView: View {
                     }
                 }
                 .onChange(of: searchState.isShowing) { isShowing in
-                    if !isShowing {
+                    if isShowing {
+                        focusRightPanelTab = searchState.searchQuery.isEmpty ? .labels : .searchMatches
+                    } else {
                         focusRightPanelTab = .labels
                     }
                 }
@@ -302,7 +317,6 @@ struct LabelTreePanelView: View {
                         LazyVStack(spacing: 0) {
                             ForEach(Array(searchState.matches.enumerated()), id: \.element.id) { idx, match in
                                 let isCurrent = searchState.currentMatchIndex == idx
-                                let isHovered = hoveredFocusSearchMatchIdx == idx
                                 let displayNum: Int = {
                                     let pIdx = Int(match.pageIndex)
                                     let lIdx = Int(match.labelIndex)
@@ -315,60 +329,60 @@ struct LabelTreePanelView: View {
                                     return lIdx + 1
                                 }()
 
-                                VStack(spacing: 0) {
-                                    VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-                                        HStack(spacing: DS.Spacing.xs) {
-                                            Text(match.pageName)
-                                                .font(DS.Typography.microDigits)
-                                                .foregroundStyle(isCurrent ? DS.Colors.textPrimary : DS.Colors.textSecondary)
-                                                .lineLimit(1)
-                                                .truncationMode(.middle)
-                                            Text("· #\(displayNum)")
-                                                .font(DS.Typography.microDigits)
-                                                .foregroundStyle(isCurrent ? DS.Colors.accent : DS.Colors.textSecondary)
-                                                .fixedSize()
-                                            Spacer(minLength: 0)
+                                HoverableRowContainer { isHovered in
+                                    VStack(spacing: 0) {
+                                        VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+                                            HStack(spacing: DS.Spacing.xs) {
+                                                Text(match.pageName)
+                                                    .font(DS.Typography.microDigits)
+                                                    .foregroundStyle(isCurrent ? DS.Colors.textPrimary : DS.Colors.textSecondary)
+                                                    .lineLimit(1)
+                                                    .truncationMode(.middle)
+                                                Text("· #\(displayNum)")
+                                                    .font(DS.Typography.microDigits)
+                                                    .foregroundStyle(isCurrent ? DS.Colors.accent : DS.Colors.textSecondary)
+                                                    .fixedSize()
+                                                Spacer(minLength: 0)
+                                            }
+
+                                            Text(highlightedMatchSnippet(for: match))
+                                                .font(ds.rowFont)
+                                                .lineLimit(nil)
+                                                .lineSpacing(2)
+                                                .multilineTextAlignment(.leading)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                        }
+                                        .padding(.horizontal, DS.Spacing.md)
+                                        .padding(.vertical, ds.rowVerticalInset + 1)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(
+                                            isCurrent
+                                                ? ds.searchActiveMatchRowOverlay
+                                                : (isHovered ? ds.hoverFill : (idx % 2 == 1 ? ds.subHeaderFill : Color.clear))
+                                        )
+                                        .overlay {
+                                            if isCurrent {
+                                                Rectangle().strokeBorder(ds.searchMatchRowBorder, lineWidth: 1)
+                                            }
+                                        }
+                                        .contentShape(Rectangle())
+                                        .onTapGesture {
+                                            viewModel.jumpToSearchMatch(at: idx)
                                         }
 
-                                        Text(highlightedMatchSnippet(for: match))
-                                            .font(ds.rowFont)
-                                            .lineLimit(nil)
-                                            .lineSpacing(2)
-                                            .multilineTextAlignment(.leading)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        DSSeparator(.horizontal, weight: .subtle)
                                     }
-                                    .padding(.horizontal, DS.Spacing.md)
-                                    .padding(.vertical, ds.rowVerticalInset + 1)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(
-                                        isCurrent
-                                            ? ds.searchActiveMatchRowOverlay
-                                            : (isHovered ? ds.hoverFill : (idx % 2 == 1 ? ds.subHeaderFill : Color.clear))
-                                    )
-                                    .overlay {
-                                        if isCurrent {
-                                            Rectangle().strokeBorder(ds.searchMatchRowBorder, lineWidth: 1)
-                                        }
-                                    }
-                                    .contentShape(Rectangle())
-                                    .onHover { hovering in
-                                        hoveredFocusSearchMatchIdx = hovering ? idx : (hoveredFocusSearchMatchIdx == idx ? nil : hoveredFocusSearchMatchIdx)
-                                    }
-                                    .onTapGesture {
-                                        viewModel.jumpToSearchMatch(at: idx)
-                                    }
-
-                                    DSSeparator(.horizontal, weight: .subtle)
                                 }
-                                .id(idx)
+                                .id(match.id)
                             }
                         }
                     }
                     .onChange(of: searchState.currentMatchIndex) { newIdx in
-                        if let newIdx {
+                        if let newIdx, searchState.matches.indices.contains(newIdx) {
+                            let targetID = searchState.matches[newIdx].id
                             withAnimation(ds.fastAnimation) {
-                                proxy.scrollTo(newIdx, anchor: .center)
+                                proxy.scrollTo(targetID, anchor: .center)
                             }
                         }
                     }
@@ -409,15 +423,24 @@ struct LabelTreePanelView: View {
         return result
     }
 
-    /// Collapsible page header row (`▾ 01.jpg`) used in `.stacked` index view mode.
+    func isStackedPageExpanded(for page: PageSnapshot) -> Bool {
+        !collapsedStackedPages.contains(page.name)
+    }
+
+    /// Collapsible page header row (`▾ 01.jpg`) used in `.stacked` index view mode (per-page state).
     func stackedPageHeader(page: PageSnapshot, count: Int) -> some View {
-        Button {
+        let isExpanded = isStackedPageExpanded(for: page)
+        return Button {
             withAnimation(ds.standardAnimation) {
-                isStackedPageExpanded.toggle()
+                if collapsedStackedPages.contains(page.name) {
+                    collapsedStackedPages.remove(page.name)
+                } else {
+                    collapsedStackedPages.insert(page.name)
+                }
             }
         } label: {
             HStack(spacing: DS.Spacing.xs + 2) {
-                Image(systemName: isStackedPageExpanded ? "chevron.down" : "chevron.right")
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(DS.Colors.textSecondary)
                     .frame(width: 12)
@@ -440,5 +463,21 @@ struct LabelTreePanelView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Row-local hover wrapper keeping `@State isHovered` scoped to a single row so pointer movement
+/// across large label/proofread/search lists never triggers parent-level list invalidations.
+struct HoverableRowContainer<Content: View>: View {
+    @State private var isHovered: Bool = false
+    @ViewBuilder let content: (Bool) -> Content
+
+    var body: some View {
+        content(isHovered)
+            .onHover { hovering in
+                if isHovered != hovering {
+                    isHovered = hovering
+                }
+            }
     }
 }

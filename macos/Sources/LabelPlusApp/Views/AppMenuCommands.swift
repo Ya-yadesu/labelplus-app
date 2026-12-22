@@ -185,10 +185,13 @@ struct AppMenuCommands: Commands {
             .disabled(!caps.canRemovePage)
         }
 
-        // 替换系统默认查找子菜单，使 ⌘F 直接唤起或收起全项目查找与替换栏
+        // 替换系统默认查找子菜单，使 ⌘F 直接唤起或收起全项目查找与替换栏（若宿主面板折叠则优先展开聚焦）
         CommandGroup(replacing: .textEditing) {
             Button(settingsStore.t("menu.edit.find_replace")) {
-                viewModel.toggleSearchReplaceBar()
+                let isHostVisible = viewModel.isFocusProofreadActive
+                    ? layoutState.isFocusRightDrawerVisible
+                    : (layoutState.isRightPanelVisible && viewModel.isEditorExpanded)
+                viewModel.toggleSearchReplaceBar(isHostVisible: isHostVisible)
             }
             .keyboardShortcut("f", modifiers: .command)
 
@@ -316,11 +319,13 @@ struct AppMenuCommands: Commands {
                     viewModel.toggleWorkMode()
                 }
                 .configuredShortcut(settingsStore.binding(for: .modeToggle))
+                .disabled(viewModel.isFocusProofreadActive)
             } else {
                 Button(workModeTitle) {
                     viewModel.toggleWorkMode()
                 }
                 .configuredShortcut(ShortcutActionID.modeToggleFallbackBinding)
+                .disabled(viewModel.isFocusProofreadActive)
             }
 
             Button(viewModeTitle) {
@@ -376,7 +381,10 @@ struct AppMenuCommands: Commands {
                 .configuredShortcut(settingsStore.binding(for: .proofreadTogglePresentation))
 
                 Button(settingsStore.t("shortcut.action.focus_mirror_card")) {
-                    layoutState.toggleFocusCardSide()
+                    layoutState.toggleFocusCardSide(
+                        viewportSize: viewModel.canvasViewportSize,
+                        anchor: settingsStore.focusCanvasAnchor
+                    )
                 }
                 .configuredShortcut(settingsStore.binding(for: .focusMirrorCard))
                 .disabled(!viewModel.isFocusProofreadActive)

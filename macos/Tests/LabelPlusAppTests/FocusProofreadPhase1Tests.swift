@@ -378,15 +378,23 @@ final class FocusProofreadPhase1Tests: XCTestCase {
             CanvasHoverPreviewModel.labelID(vm.snapshot.pages[0].labels[1].runtimeId)
         )
 
-        // In Classic Proofread + Label mode, plain right-click on a pin directly soft-deletes it
-        // (matching Translation + Label mode behavior).
+        // In Classic Dual Proofread + Label mode, plain right-click opens the proofread context menu
+        // (never silently deletes), while ⌘ + Right Click directly soft-deletes the pin.
         vm.setProofreadPresentation(.classic)
         vm.workMode = .label
-        let rightClickEvent = try XCTUnwrap(
+        XCTAssertFalse(
+            InteractiveCanvasRepresentable.Coordinator.shouldDirectDeleteOnSecondaryClick(
+                cmdPressed: false,
+                workMode: vm.workMode,
+                reviewMode: vm.reviewMode,
+                isFocusProofreadActive: vm.isFocusProofreadActive
+            )
+        )
+        let cmdRightClickEvent = try XCTUnwrap(
             NSEvent.mouseEvent(
                 with: .rightMouseDown,
                 location: .zero,
-                modifierFlags: [],
+                modifierFlags: [.command],
                 timestamp: 0,
                 windowNumber: 0,
                 context: nil,
@@ -397,7 +405,7 @@ final class FocusProofreadPhase1Tests: XCTestCase {
         )
         coordinator.handleSecondaryClick(
             atDocumentPoint: CGPoint(x: 300, y: 300),
-            event: rightClickEvent,
+            event: cmdRightClickEvent,
             in: NSView()
         )
         XCTAssertTrue(vm.snapshot.pages[0].labels[0].isDeleted)
@@ -594,6 +602,24 @@ final class FocusProofreadPhase1Tests: XCTestCase {
         // 5. Window resign / app switch reset unconditionally restores visibility
         controller.reset()
         XCTAssertFalse(controller.isPreviewActive)
+
+        // 6. Scroll wheel with Option held cancels and suppresses until Option release; non-Option keyDown does NOT stick suppression
+        controller.handleFlagsChanged(modifierFlags: [.option], isEligible: true, hasActiveMarkedText: false)
+        XCTAssertTrue(controller.isPreviewActive)
+        controller.handlePointerOrScrollInterruption(modifierFlags: [.option])
+        XCTAssertFalse(controller.isPreviewActive)
+        controller.handleFlagsChanged(modifierFlags: [.option], isEligible: true, hasActiveMarkedText: false)
+        XCTAssertFalse(controller.isPreviewActive)
+        controller.handleFlagsChanged(modifierFlags: [], isEligible: true, hasActiveMarkedText: false)
+
+        controller.handleFlagsChanged(modifierFlags: [.option], isEligible: true, hasActiveMarkedText: false)
+        XCTAssertTrue(controller.isPreviewActive)
+        controller.handleKeyDown(modifierFlags: [])
+        XCTAssertFalse(controller.isPreviewActive)
+        // Because keyDown had no .option flag, next Option hold activates immediately without requiring release
+        controller.handleFlagsChanged(modifierFlags: [.option], isEligible: true, hasActiveMarkedText: false)
+        XCTAssertTrue(controller.isPreviewActive)
+        controller.reset()
     }
 
     @MainActor
@@ -662,21 +688,272 @@ final class FocusProofreadPhase1Tests: XCTestCase {
         XCTAssertEqual(vm.selectedLabelIndex, 0)
 
         // 3. Targeted anchor picking writes independently to classic vs focus anchor slots
+        //    and committing a .focus anchor must NOT flip classic `autoCenterLabel` on.
+        store.autoCenterLabel = false
+        vm.beginCanvasAnchorPicking(target: .focus)
+        XCTAssertEqual(vm.viewportState.interactionMode, .pickingAnchor(.focus))
+        // Mutual exclusion: raw preview cannot override active anchor picking
+        vm.viewportState.setRawImagePreviewActive(true)
+        XCTAssertEqual(vm.viewportState.interactionMode, .pickingAnchor(.focus))
+        vm.commitPickedCanvasAnchor(CanvasViewportAnchor(x: 0.42, y: 0.36))
+        XCTAssertEqual(vm.viewportState.interactionMode, .idle)
+        XCTAssertEqual(store.focusCanvasAnchor, CanvasViewportAnchor(x: 0.42, y: 0.36))
+        XCTAssertEqual(store.classicCanvasAnchor, .center)
+        XCTAssertFalse(store.autoCenterLabel, "Committing .focus anchor must not mutate classic autoCenterLabel")
+
         vm.beginCanvasAnchorPicking(target: .classic)
         vm.commitPickedCanvasAnchor(CanvasViewportAnchor(x: 0.30, y: 0.40))
         XCTAssertEqual(store.classicCanvasAnchor, CanvasViewportAnchor(x: 0.30, y: 0.40))
-        XCTAssertEqual(store.focusCanvasAnchor, .center)
-
-        vm.beginCanvasAnchorPicking(target: .focus)
-        vm.commitPickedCanvasAnchor(CanvasViewportAnchor(x: 0.42, y: 0.36))
         XCTAssertEqual(store.focusCanvasAnchor, CanvasViewportAnchor(x: 0.42, y: 0.36))
-        XCTAssertEqual(store.classicCanvasAnchor, CanvasViewportAnchor(x: 0.30, y: 0.40))
+        XCTAssertTrue(store.autoCenterLabel)
 
-        // 4. ⌘⌥L focusMirrorCard default shortcut has zero conflicts
+        // 4. Focus mode blocks toggleWorkMode() so hidden HUD never mutates workMode
+        let modeBeforeToggle = vm.workMode
+        vm.toggleWorkMode()
+        XCTAssertEqual(vm.workMode, modeBeforeToggle)
+
+        // 4b. Focus + Single-Column keeps filter menu visible (prevents filter deadlock) and memoizes queue
+        vm.switchProofreadViewToSingleColumn()
+        XCTAssertEqual(vm.reviewMode, .proofreadSingleHidden)
+        XCTAssertTrue(WorkspaceToolbarVisibility.showsFilterMenu(for: vm))
+        vm.reviewFilter = .unreviewed
+        let queueA = vm.focusNavigationQueue()
+        let queueB = vm.focusNavigationQueue()
+        XCTAssertEqual(queueA, queueB)
+        XCTAssertEqual(queueA.count, 2)
+        vm.resumeDualProofreadMode()
+
+        // 5. ⌘⌥L focusMirrorCard default shortcut has zero conflicts
         XCTAssertEqual(
             store.binding(for: .focusMirrorCard),
             KeyBinding(key: .character("l"), command: true, option: true)
         )
         XCTAssertTrue(ShortcutConflictDetector.detectConflicts(in: store.shortcuts).isEmpty)
+
+        // 6. Focus card layout invariants (3B): tight 184pt height never clips & 260pt viewport never overflows
+        for maxH in [CGFloat(184), 210, 260, 420] {
+            let dualSections = FocusProofreadLayout.estimateSectionHeights(
+                referenceText: "第一行\n第二行\n第三行",
+                showsReferencePane: true,
+                isAddedLabel: false,
+                proofreadText: "校对文本\n第二行",
+                cardWidth: 320,
+                editorFontSize: 16,
+                maxCardHeight: maxH
+            )
+            XCTAssertLessThanOrEqual(dualSections.totalCardHeight, maxH, "Dual card must never exceed maxCardHeight \(maxH)")
+
+            let singleSections = FocusProofreadLayout.estimateSectionHeights(
+                referenceText: nil,
+                showsReferencePane: false,
+                isAddedLabel: false,
+                proofreadText: "短句",
+                cardWidth: 320,
+                editorFontSize: 16,
+                maxCardHeight: maxH
+            )
+            XCTAssertLessThanOrEqual(singleSections.totalCardHeight, maxH)
+            XCTAssertGreaterThanOrEqual(singleSections.totalCardHeight, FocusProofreadLayout.defaultMinCardHeight)
+        }
+
+        let narrow260 = FocusProofreadLayout.computeLayout(
+            FocusCardLayoutInput(
+                viewportSize: CGSize(width: 260, height: 600),
+                preferredAnchor: .center,
+                preferredSide: .trailing,
+                desiredCardHeight: 240
+            )
+        )
+        XCTAssertGreaterThanOrEqual(narrow260.cardFrame.minX, 0)
+        XCTAssertLessThanOrEqual(narrow260.cardFrame.maxX, 260)
+
+        let narrowCustom = FocusProofreadLayout.computeLayout(
+            FocusCardLayoutInput(
+                viewportSize: CGSize(width: 260, height: 600),
+                preferredAnchor: .center,
+                preferredSide: .trailing,
+                desiredCardHeight: 240,
+                customRelativeOffset: CGSize(width: 80, height: 20)
+            )
+        )
+        XCTAssertGreaterThanOrEqual(narrowCustom.cardFrame.minX, 0)
+        XCTAssertLessThanOrEqual(narrowCustom.cardFrame.maxX, 260)
+
+        // 7. confirmAndJumpToNextUnreviewed distinguishes reached-queue-end vs filter-done vs project-all-done
+        vm.reviewFilter = .all
+        vm.selectPage(1, selectingLabel: 0)
+        store.focusAutoConfirmOnNext = false
+        vm.confirmAndJumpToNextUnreviewed()
+        XCTAssertEqual(vm.statusMessage, store.t("focus.status.reached_queue_end"))
+
+        store.focusAutoConfirmOnNext = true
+        vm.reviewFilter = .changedOnly
+        vm.selectPage(1, selectingLabel: 0)
+        vm.confirmAndJumpToNextUnreviewed()
+        // Label 0 on page 0 is still unconfirmed, so project is NOT all done -> reports filter-done
+        XCTAssertEqual(
+            vm.statusMessage,
+            store.f("focus.status.filter_done_fmt", ReviewFilterMode.changedOnly.localizedName(for: store.appLanguage))
+        )
+
+        // 8. Mirror with asymmetric anchor handles clamping overlap by cleanly flipping side
+        let layoutSuite = "com.labelplus.focus.mirror3b.\(UUID().uuidString)"
+        let layoutDefaults = try XCTUnwrap(UserDefaults(suiteName: layoutSuite))
+        defer { cleanupDefaults(layoutSuite) }
+        let layoutState = WorkspaceLayoutState(userDefaults: layoutDefaults)
+        layoutState.lastFocusCardWidth = 310
+        layoutState.focusCardSide = .leading
+        layoutState.focusCardCustomOffset = CGSize(width: -420, height: -50)
+        let asymAnchor = CanvasViewportAnchor(x: 0.85, y: 0.5)
+        layoutState.toggleFocusCardSide(
+            viewportSize: CGSize(width: 1000, height: 800),
+            anchor: asymAnchor
+        )
+        XCTAssertEqual(layoutState.focusCardSide, .trailing)
+
+        // 9. ⌘F when search is open but host drawer is collapsed re-reveals & focuses instead of closing (3C)
+        vm.openSearchReplaceBar()
+        XCTAssertTrue(vm.isShowingSearchReplace)
+        let focusBeforeCollapsedCmdF = vm.searchFocusTrigger
+        vm.toggleSearchReplaceBar(isHostVisible: false)
+        XCTAssertTrue(vm.isShowingSearchReplace)
+        XCTAssertGreaterThan(vm.searchFocusTrigger, focusBeforeCollapsedCmdF)
+        vm.toggleSearchReplaceBar(isHostVisible: true)
+        XCTAssertFalse(vm.isShowingSearchReplace)
+
+        // 10. Cross-page navigation clears focusPreFilterAnchor & clicking soft-deleted row clears completion state (3C)
+        vm.reviewFilter = .all
+        vm.selectPage(0, selectingLabel: 0)
+        vm.reviewFilter = .changedOnly // jumps to Page 1, remembers Page 0 Label 0
+        XCTAssertEqual(vm.selectedPageIndex, 1)
+        // Cross-page navigation to Page 0 clears pre-filter anchor
+        vm.reviewFilter = .all
+        vm.selectPage(0, selectingLabel: 0)
+        vm.removeSelectedLabel()
+        vm.isFocusQueueCompleted = true
+        let deletedRow = try XCTUnwrap(vm.proofreadTableRows(for: vm.snapshot.pages[0]).first(where: \.isDeleted))
+        vm.selectProofreadRow(deletedRow, focusEditor: true)
+        XCTAssertFalse(vm.isFocusQueueCompleted)
+        XCTAssertTrue(vm.currentLabel?.isDeleted == true)
+    }
+
+    // MARK: - 6. Chained Split + Card Layout Extremes & Async Hold-Delay Option Preview (3D)
+
+    @MainActor
+    func testChainedWorkspaceSplitAndFocusCardLayoutAcrossExtremeWindowSizes() {
+        let windowSizes = [
+            CGSize(width: 760, height: 420),
+            CGSize(width: 900, height: 520),
+            CGSize(width: 1280, height: 800),
+            CGSize(width: 1440, height: 900),
+        ]
+        let drawerConfigs: [(CGFloat, CGFloat)] = [(0, 0), (1, 0), (0, 1), (1, 1)]
+        let anchors: [CanvasViewportAnchor] = [
+            .center,
+            CanvasViewportAnchor(x: 0.15, y: 0.15),
+            CanvasViewportAnchor(x: 0.85, y: 0.85),
+        ]
+
+        for win in windowSizes {
+            for (leftProg, rightProg) in drawerConfigs {
+                let split = WorkspaceSplitMath.computeHorizontalLayout(
+                    totalWidth: win.width,
+                    sidebarProgress: leftProg,
+                    rightPanelProgress: rightProg,
+                    rightRatio: WorkspaceLayoutState.defaultFocusRightRatio
+                )
+                let canvasSize = CGSize(width: split.canvasWidth, height: win.height)
+
+                for anchor in anchors {
+                    for showsRef in [true, false] {
+                        let probe = FocusProofreadLayout.computeLayout(
+                            FocusCardLayoutInput(
+                                viewportSize: canvasSize,
+                                preferredAnchor: anchor,
+                                preferredSide: .trailing,
+                                desiredCardHeight: FocusProofreadLayout.defaultMinCardHeight
+                            )
+                        )
+                        let sections = FocusProofreadLayout.estimateSectionHeights(
+                            referenceText: "这是一段较长的原翻译稿参考文本\n包含多行换行用于测试极限视口压缩",
+                            showsReferencePane: showsRef,
+                            isAddedLabel: false,
+                            proofreadText: "这是一段较长的校对译文\n第二行\n第三行",
+                            cardWidth: probe.cardFrame.width,
+                            editorFontSize: 16,
+                            maxCardHeight: probe.maxCardHeight
+                        )
+                        XCTAssertLessThanOrEqual(
+                            sections.totalCardHeight,
+                            probe.maxCardHeight + 0.5,
+                            "Section heights exceeded maxCardHeight at win=\(win) canvas=\(canvasSize)"
+                        )
+
+                        let finalLayout = FocusProofreadLayout.computeLayout(
+                            FocusCardLayoutInput(
+                                viewportSize: canvasSize,
+                                preferredAnchor: anchor,
+                                preferredSide: .trailing,
+                                desiredCardHeight: sections.totalCardHeight
+                            )
+                        )
+                        XCTAssertGreaterThanOrEqual(finalLayout.cardFrame.minX, 0)
+                        XCTAssertLessThanOrEqual(finalLayout.cardFrame.maxX, canvasSize.width + 0.5)
+                        XCTAssertGreaterThanOrEqual(finalLayout.cardFrame.minY, 0)
+                        XCTAssertLessThanOrEqual(finalLayout.cardFrame.maxY, canvasSize.height + 0.5)
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testAsyncHoldDelayOptionPreviewReChecksLiveEligibilityAndModifiers() {
+        var liveEligible = true
+        var liveMods: NSEvent.ModifierFlags = [.option]
+        var states: [Bool] = []
+
+        let expActivated = expectation(description: "Option preview activates after holdDelay when still eligible")
+        let controller = FocusOptionPreviewController(
+            holdDelay: 0.04,
+            eligibilityProvider: { liveEligible },
+            modifierFlagsProvider: { liveMods },
+            onPreviewStateChanged: { active in
+                states.append(active)
+                if active {
+                    expActivated.fulfill()
+                }
+            }
+        )
+
+        // 1. Arm timer; must not activate synchronously
+        controller.handleFlagsChanged(modifierFlags: [.option], isEligible: true, hasActiveMarkedText: false)
+        XCTAssertTrue(controller.isTimerPending)
+        XCTAssertFalse(controller.isPreviewActive)
+
+        wait(for: [expActivated], timeout: 1.0)
+        XCTAssertTrue(controller.isPreviewActive)
+        XCTAssertEqual(states, [true])
+
+        // Deactivate cleanly
+        liveMods = []
+        controller.handleFlagsChanged(modifierFlags: [], isEligible: true, hasActiveMarkedText: false)
+        XCTAssertFalse(controller.isPreviewActive)
+        XCTAssertEqual(states, [true, false])
+
+        // 2. Arm timer, then flip eligibility false before timer fires -> callback must NOT activate
+        liveMods = [.option]
+        liveEligible = true
+        controller.handleFlagsChanged(modifierFlags: [.option], isEligible: true, hasActiveMarkedText: false)
+        XCTAssertTrue(controller.isTimerPending)
+        liveEligible = false
+
+        let expGuarded = expectation(description: "Timer elapses without activating when ineligible")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            expGuarded.fulfill()
+        }
+        wait(for: [expGuarded], timeout: 1.0)
+        XCTAssertFalse(controller.isPreviewActive)
+        XCTAssertEqual(states, [true, false])
     }
 }

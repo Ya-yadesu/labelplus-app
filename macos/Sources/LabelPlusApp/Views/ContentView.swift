@@ -115,7 +115,12 @@ struct ContentView: View {
         .background(
             WindowCloseGuard(
                 isDirty: viewModel.snapshot.isDirty,
-                onWindowAttached: onWorkspaceWindowAttached
+                onWindowAttached: onWorkspaceWindowAttached,
+                onFullScreenChanged: { isFullScreen in
+                    if viewModel.viewportState.isWindowFullScreen != isFullScreen {
+                        viewModel.viewportState.isWindowFullScreen = isFullScreen
+                    }
+                }
             ) {
                 guard viewModel.confirmDiscardUnsavedChanges(actionDescription: "关闭窗口") else {
                     return false
@@ -407,15 +412,20 @@ private struct CommentEditorSheet: View {
     }
 }
 
-/// Bridges SwiftUI's hosting `NSWindow` to sync `isDocumentEdited` and intercept
-/// window closing when there are unsaved changes without breaking SwiftUI's own delegate.
+/// Bridges SwiftUI's hosting `NSWindow` to sync `isDocumentEdited`, auto-hide toolbar in native
+/// full-screen mode, track full-screen transitions, and intercept window closing when there are
+/// unsaved changes without breaking SwiftUI's own delegate.
 private struct WindowCloseGuard: NSViewRepresentable {
     var isDirty: Bool
     var onWindowAttached: (@MainActor (NSWindow) -> Void)?
+    var onFullScreenChanged: (@MainActor (Bool) -> Void)?
     var onShouldClose: @MainActor () -> Bool
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onShouldClose: onShouldClose)
+        Coordinator(
+            onFullScreenChanged: onFullScreenChanged,
+            onShouldClose: onShouldClose
+        )
     }
 
     func makeNSView(context: Context) -> NSView {
@@ -427,6 +437,7 @@ private struct WindowCloseGuard: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.onFullScreenChanged = onFullScreenChanged
         context.coordinator.onShouldClose = onShouldClose
         DispatchQueue.main.async {
             attach(to: nsView.window, coordinator: context.coordinator)
@@ -444,6 +455,7 @@ private struct WindowCloseGuard: NSViewRepresentable {
         }
         window.titlebarSeparatorStyle = .automatic
         onWindowAttached?(window)
+        onFullScreenChanged?(window.styleMask.contains(.fullScreen))
         window.isDocumentEdited = isDirty
         if window.delegate !== coordinator {
             coordinator.originalDelegate = window.delegate
@@ -453,10 +465,55 @@ private struct WindowCloseGuard: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSWindowDelegate {
         weak var originalDelegate: NSWindowDelegate?
+        var onFullScreenChanged: (@MainActor (Bool) -> Void)?
         var onShouldClose: @MainActor () -> Bool
 
-        init(onShouldClose: @escaping @MainActor () -> Bool) {
+        init(
+            onFullScreenChanged: (@MainActor (Bool) -> Void)?,
+            onShouldClose: @escaping @MainActor () -> Bool
+        ) {
+            self.onFullScreenChanged = onFullScreenChanged
             self.onShouldClose = onShouldClose
+        }
+
+        func window(
+            _ window: NSWindow,
+            willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions
+        ) -> NSApplication.PresentationOptions {
+            var options = originalDelegate?.window?(window, willUseFullScreenPresentationOptions: proposedOptions)
+                ?? proposedOptions
+            options.insert(.fullScreen)
+            options.insert(.autoHideMenuBar)
+            options.insert(.autoHideToolbar)
+            return options
+        }
+
+        func windowWillEnterFullScreen(_ notification: Notification) {
+            MainActor.assumeIsolated {
+                onFullScreenChanged?(true)
+            }
+            originalDelegate?.windowWillEnterFullScreen?(notification)
+        }
+
+        func windowDidEnterFullScreen(_ notification: Notification) {
+            MainActor.assumeIsolated {
+                onFullScreenChanged?(true)
+            }
+            originalDelegate?.windowDidEnterFullScreen?(notification)
+        }
+
+        func windowWillExitFullScreen(_ notification: Notification) {
+            MainActor.assumeIsolated {
+                onFullScreenChanged?(false)
+            }
+            originalDelegate?.windowWillExitFullScreen?(notification)
+        }
+
+        func windowDidExitFullScreen(_ notification: Notification) {
+            MainActor.assumeIsolated {
+                onFullScreenChanged?(false)
+            }
+            originalDelegate?.windowDidExitFullScreen?(notification)
         }
 
         func windowShouldClose(_ sender: NSWindow) -> Bool {

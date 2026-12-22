@@ -31,10 +31,14 @@ struct AppSemanticVersion: Comparable, Equatable, CustomStringConvertible {
             cleaned.removeFirst()
         }
 
-        // Strip SemVer 2.0.0 build metadata (+...) which does not affect precedence.
+        // Strip & validate SemVer 2.0.0 §10 build metadata (+...) which does not affect precedence.
         if let plusIdx = cleaned.firstIndex(of: "+") {
-            let buildMeta = cleaned[cleaned.index(after: plusIdx)...]
-            guard !buildMeta.isEmpty else { return nil }
+            let rawBuildMeta = String(cleaned[cleaned.index(after: plusIdx)...])
+            let buildParts = rawBuildMeta.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+            guard !buildParts.isEmpty,
+                  buildParts.allSatisfy({ Self.isValidBuildIdentifier($0) }) else {
+                return nil
+            }
             cleaned = String(cleaned[..<plusIdx])
         }
 
@@ -59,7 +63,7 @@ struct AppSemanticVersion: Comparable, Equatable, CustomStringConvertible {
         var numericCore: [Int] = []
         numericCore.reserveCapacity(rawCoreParts.count)
         for part in rawCoreParts {
-            guard Self.isASCIIUnsignedInteger(part), let value = Int(part) else {
+            guard Self.isValidCoreNumericIdentifier(part), let value = Int(part) else {
                 return nil
             }
             numericCore.append(value)
@@ -76,7 +80,15 @@ struct AppSemanticVersion: Comparable, Equatable, CustomStringConvertible {
         return text.unicodeScalars.allSatisfy { $0.value >= 48 && $0.value <= 57 }
     }
 
-    private static func isValidPrereleaseIdentifier(_ text: String) -> Bool {
+    private static func hasNoLeadingZero(_ numericText: String) -> Bool {
+        numericText.count == 1 || numericText.first != "0"
+    }
+
+    private static func isValidCoreNumericIdentifier(_ text: String) -> Bool {
+        isASCIIUnsignedInteger(text) && hasNoLeadingZero(text)
+    }
+
+    private static func isValidBuildIdentifier(_ text: String) -> Bool {
         guard !text.isEmpty else { return false }
         return text.unicodeScalars.allSatisfy { scalar in
             let v = scalar.value
@@ -85,6 +97,14 @@ struct AppSemanticVersion: Comparable, Equatable, CustomStringConvertible {
                 || (v >= 97 && v <= 122)    // a-z
                 || v == 45                  // -
         }
+    }
+
+    private static func isValidPrereleaseIdentifier(_ text: String) -> Bool {
+        guard isValidBuildIdentifier(text) else { return false }
+        if isASCIIUnsignedInteger(text) {
+            return hasNoLeadingZero(text)
+        }
+        return true
     }
 
     static func < (lhs: AppSemanticVersion, rhs: AppSemanticVersion) -> Bool {
@@ -108,10 +128,15 @@ struct AppSemanticVersion: Comparable, Equatable, CustomStringConvertible {
             let rIsNum = isASCIIUnsignedInteger(r)
             switch (lIsNum, rIsNum) {
             case (true, true):
-                if let ln = UInt64(l), let rn = UInt64(r) {
-                    return ln < rn
+                let lNorm = l.drop(while: { $0 == "0" })
+                let rNorm = r.drop(while: { $0 == "0" })
+                if lNorm.count != rNorm.count {
+                    return lNorm.count < rNorm.count
                 }
-                return l < r
+                if lNorm != rNorm {
+                    return lNorm < rNorm
+                }
+                continue
             case (true, false):
                 return true
             case (false, true):
@@ -138,23 +163,38 @@ struct UpdateCheckResult: Equatable {
 enum UpdateCheckerService {
     // Synchronized automatically by scripts/sync-version.sh from repo root VERSION.
     static let currentAppVersionString = "2.0.0-beta.1"
+    static let expectedAppBundleIdentifier = "com.labelplus.app"
     static let defaultReleasesAPIURL = URL(string: "https://api.github.com/repos/Ya-yadesu/labelplus-app/releases/latest")!
-    static let defaultAllReleasesAPIURL = URL(string: "https://api.github.com/repos/Ya-yadesu/labelplus-app/releases?per_page=20")!
+    static let defaultAllReleasesAPIURL = URL(string: "https://api.github.com/repos/Ya-yadesu/labelplus-app/releases?per_page=100")!
     static let defaultReleasesWebURL = URL(string: "https://github.com/Ya-yadesu/labelplus-app/releases")!
     static let suppressionInterval: TimeInterval = 7 * 24 * 3600
 
-    static var currentVersion: AppSemanticVersion {
-        let bundleVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
-        return bundleVersion.flatMap(AppSemanticVersion.init(parsing:))
-            ?? AppSemanticVersion(parsing: currentAppVersionString)
-            ?? AppSemanticVersion(major: 2, minor: 0, patch: 0, prerelease: ["beta", "1"])
+    static func currentVersion(in bundle: Bundle = .main) -> AppSemanticVersion {
+        if bundle.bundleIdentifier == expectedAppBundleIdentifier,
+           let bundleVersion = bundle.infoDictionary?["CFBundleShortVersionString"] as? String,
+           let parsed = AppSemanticVersion(parsing: bundleVersion) {
+            return parsed
+        }
+        guard let fallback = AppSemanticVersion(parsing: currentAppVersionString) else {
+            preconditionFailure("Invalid synchronized currentAppVersionString: \(currentAppVersionString)")
+        }
+        return fallback
     }
 
-    static var currentBuildNumber: String? {
-        let raw = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String)?
+    static var currentVersion: AppSemanticVersion {
+        currentVersion(in: .main)
+    }
+
+    static func currentBuildNumber(in bundle: Bundle = .main) -> String? {
+        guard bundle.bundleIdentifier == expectedAppBundleIdentifier else { return nil }
+        let raw = (bundle.infoDictionary?["CFBundleVersion"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard let raw, !raw.isEmpty else { return nil }
         return raw
+    }
+
+    static var currentBuildNumber: String? {
+        currentBuildNumber(in: .main)
     }
 
     static var displayVersionString: String {
@@ -184,9 +224,15 @@ enum UpdateCheckerService {
         request.setValue("LabelPlus-macOS/\(current)", forHTTPHeaderField: "User-Agent")
 
         let (data, response) = try await URLSession.shared.data(for: request)
-        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 200
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw NSError(
+                domain: "UpdateCheckerService",
+                code: -2,
+                userInfo: [NSLocalizedDescriptionKey: "检查更新失败（无效的网络响应）"]
+            )
+        }
         return try handleHTTPResponse(
-            statusCode: statusCode,
+            statusCode: httpResponse.statusCode,
             data: data,
             currentVersion: current,
             includePrereleases: current.isPrerelease
@@ -206,6 +252,13 @@ enum UpdateCheckerService {
                 latestVersion: currentVersion,
                 releaseURL: defaultReleasesWebURL,
                 releaseNotes: ""
+            )
+        }
+        if statusCode == 403 || statusCode == 429 {
+            throw NSError(
+                domain: "UpdateCheckerService",
+                code: statusCode,
+                userInfo: [NSLocalizedDescriptionKey: "检查更新受限（GitHub API 请求频率超限，HTTP \(statusCode)，请稍后再试）"]
             )
         }
         guard (200...299).contains(statusCode) else {
@@ -236,6 +289,14 @@ enum UpdateCheckerService {
                     domain: "UpdateCheckerService",
                     code: -1,
                     userInfo: [NSLocalizedDescriptionKey: "无法解析最新版本号"]
+                )
+            }
+            if candidate.isDraft || (!allowPrereleases && candidate.isPrerelease) {
+                return UpdateCheckResult(
+                    currentVersion: currentVersion,
+                    latestVersion: currentVersion,
+                    releaseURL: defaultReleasesWebURL,
+                    releaseNotes: ""
                 )
             }
             return UpdateCheckResult(
@@ -283,12 +344,23 @@ enum UpdateCheckerService {
         let isPrerelease: Bool
     }
 
+    private static func validatedHTTPSURL(from raw: String?) -> URL {
+        guard let raw,
+              let url = URL(string: raw),
+              url.scheme?.lowercased() == "https",
+              let host = url.host,
+              !host.isEmpty else {
+            return defaultReleasesWebURL
+        }
+        return url
+    }
+
     private static func parseReleaseDictionary(_ dict: [String: Any]) -> ParsedRelease? {
         guard let tagName = dict["tag_name"] as? String,
               let version = AppSemanticVersion(parsing: tagName) else {
             return nil
         }
-        let htmlURL = (dict["html_url"] as? String).flatMap(URL.init(string:)) ?? defaultReleasesWebURL
+        let htmlURL = validatedHTTPSURL(from: dict["html_url"] as? String)
         let notes = (dict["body"] as? String) ?? ""
         let isDraft = (dict["draft"] as? Bool) ?? false
         let isPrereleaseFlag = (dict["prerelease"] as? Bool) ?? false

@@ -169,21 +169,30 @@ struct SettingsView: View {
 private struct SettingsWindowAttachmentAnchor: NSViewRepresentable {
     var onAttached: @MainActor (NSWindow) -> Void
 
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async {
-            if let window = view.window {
-                onAttached(window)
-            }
-        }
+    func makeNSView(context: Context) -> SettingsWindowObserverNSView {
+        let view = SettingsWindowObserverNSView()
+        view.onAttached = onAttached
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
-        DispatchQueue.main.async {
-            if let window = nsView.window {
-                onAttached(window)
-            }
+    func updateNSView(_ nsView: SettingsWindowObserverNSView, context: Context) {
+        nsView.onAttached = onAttached
+        nsView.notifyIfNeeded()
+    }
+
+    final class SettingsWindowObserverNSView: NSView {
+        var onAttached: (@MainActor (NSWindow) -> Void)?
+        private weak var lastAttachedWindow: NSWindow?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            notifyIfNeeded()
+        }
+
+        func notifyIfNeeded() {
+            guard let window, window !== lastAttachedWindow else { return }
+            lastAttachedWindow = window
+            onAttached?(window)
         }
     }
 }

@@ -15,6 +15,7 @@ struct FocusProofreadCard: View {
     let sectionHeights: FocusCardSectionHeights
     let cardWidth: CGFloat
     let dragCoordinateSpace: String
+    let dragTranslationState: GestureState<CGSize?>
     let isDraggingCard: Bool
     let onDragChanged: (CGSize) -> Void
     let onDragEnded: (CGSize) -> Void
@@ -28,6 +29,7 @@ struct FocusProofreadCard: View {
         sectionHeights: FocusCardSectionHeights,
         cardWidth: CGFloat,
         dragCoordinateSpace: String,
+        dragTranslationState: GestureState<CGSize?>,
         isDraggingCard: Bool,
         onDragChanged: @escaping (CGSize) -> Void,
         onDragEnded: @escaping (CGSize) -> Void,
@@ -40,6 +42,7 @@ struct FocusProofreadCard: View {
         self.sectionHeights = sectionHeights
         self.cardWidth = cardWidth
         self.dragCoordinateSpace = dragCoordinateSpace
+        self.dragTranslationState = dragTranslationState
         self.isDraggingCard = isDraggingCard
         self.onDragChanged = onDragChanged
         self.onDragEnded = onDragEnded
@@ -63,6 +66,7 @@ struct FocusProofreadCard: View {
             FocusCardTopDragHandle(
                 helpText: settingsStore.t("focus.card.drag_handle_help"),
                 coordinateSpaceName: dragCoordinateSpace,
+                dragTranslationState: dragTranslationState,
                 isDraggingExternal: isDraggingCard,
                 onDragChanged: onDragChanged,
                 onDragEnded: onDragEnded,
@@ -150,7 +154,7 @@ struct FocusProofreadCard: View {
                 if showsReferencePane,
                    let origIdx = label.originIndex,
                    Int(origIdx) + 1 != displayNum {
-                    Text("原 #\(Int(origIdx) + 1)")
+                    Text(settingsStore.f("proofread.origin_badge_fmt", Int(origIdx) + 1))
                         .font(DS.Typography.microDigits)
                         .foregroundStyle(DS.Colors.textSecondary)
                         .padding(.horizontal, DS.Metrics.badgeHorizontalInset)
@@ -209,7 +213,11 @@ struct FocusProofreadCard: View {
                     iconSize: 10.5
                 ) {
                     withAnimation(ds.fastAnimation) {
-                        layoutState.toggleFocusCardSide(cardWidth: cardWidth)
+                        layoutState.toggleFocusCardSide(
+                            cardWidth: cardWidth,
+                            viewportSize: viewModel.canvasViewportSize,
+                            anchor: settingsStore.focusCanvasAnchor
+                        )
                     }
                 }
 
@@ -247,7 +255,7 @@ struct FocusProofreadCard: View {
                 DSSeparator(.horizontal, weight: .subtle)
             }
 
-            // Proofread Text Editor (sole active MacTextEditor in Focus Mode)
+            // Proofread Text Editor (sole active MacTextEditor in Focus Mode; elastically fills body)
             MacTextEditor(
                 text: Binding(
                     get: { viewModel.currentLabel?.effectiveText ?? "" },
@@ -256,6 +264,7 @@ struct FocusProofreadCard: View {
                 targetID: editorTargetID,
                 isEditable: true,
                 focusTrigger: viewModel.focusEditorTrigger,
+                forceSyncTrigger: viewModel.editorForceSyncTrigger,
                 selectionRequest: viewModel.editorSelectionRequest,
                 searchHighlightRanges: searchState.matchRanges(for: label.runtimeId),
                 activeSearchHighlightRange: searchState.activeMatchRange(for: label.runtimeId),
@@ -272,8 +281,7 @@ struct FocusProofreadCard: View {
                     settingsStore.adjustEditorFontSize(delta: delta)
                 }
             )
-            .frame(maxWidth: .infinity)
-            .frame(height: sectionHeights.editorHeight)
+            .frame(maxWidth: .infinity, minHeight: 24, maxHeight: .infinity)
 
             DSSeparator(.horizontal, weight: .subtle)
 
@@ -444,7 +452,11 @@ struct FocusProofreadCard: View {
             .buttonStyle(.borderedProminent)
             .tint(settingsStore.focusAutoConfirmOnNext ? DS.Colors.confirmed : DS.Colors.accent)
             .controlSize(.small)
-            .help(settingsStore.f("panel.editor.confirm_next_help_fmt", nextKey))
+            .help(
+                settingsStore.focusAutoConfirmOnNext
+                    ? settingsStore.f("panel.editor.confirm_next_help_fmt", nextKey)
+                    : settingsStore.f("focus.card.next_only_help_fmt", nextKey)
+            )
         }
         .padding(.horizontal, DS.Spacing.md)
         .frame(height: FocusProofreadLayout.footerBarHeight)
@@ -621,9 +633,12 @@ struct FocusProofreadCard: View {
 /// Top grabber handle bar integrated along the upper edge of `FocusProofreadCard`, echoing
 /// the frosted-capsule visual language of `CanvasLeftGrabberHandle` to signal drag-to-reposition.
 /// Double-clicking resets the card back to its default anchor-coupled dock position.
+/// Uses `@GestureState` (via `dragTranslationState`) and native `resetCursorRects()` so interrupted
+/// drags (`⌘Tab`) and cursor transitions never leak state or corrupt `NSCursor`'s stack.
 private struct FocusCardTopDragHandle: View {
     let helpText: String
     let coordinateSpaceName: String
+    let dragTranslationState: GestureState<CGSize?>
     let isDraggingExternal: Bool
     let onDragChanged: (CGSize) -> Void
     let onDragEnded: (CGSize) -> Void
@@ -631,11 +646,9 @@ private struct FocusCardTopDragHandle: View {
 
     @Environment(\.dsAppearance) private var ds
     @State private var isHovered: Bool = false
-    @State private var isDraggingLocal: Bool = false
-    @State private var cursorPushed: Bool = false
 
     private var isActive: Bool {
-        isHovered || isDraggingLocal || isDraggingExternal
+        isHovered || isDraggingExternal
     }
 
     var body: some View {
@@ -660,31 +673,23 @@ private struct FocusCardTopDragHandle: View {
         .frame(maxWidth: .infinity)
         .frame(height: FocusProofreadLayout.dragHandleStripHeight)
         .background(ds.subHeaderFill)
+        .background(NativeCursorRectView(cursor: isDraggingExternal ? .closedHand : .openHand))
         .contentShape(Rectangle())
         .onHover { hovering in
             isHovered = hovering
-            updateCursor()
-        }
-        .onDisappear {
-            isHovered = false
-            isDraggingLocal = false
-            popCursorIfNeeded()
         }
         .onTapGesture(count: 2) {
             onResetPosition()
         }
         .gesture(
             DragGesture(minimumDistance: 2, coordinateSpace: .named(coordinateSpaceName))
+                .updating(dragTranslationState) { value, state, _ in
+                    state = value.translation
+                }
                 .onChanged { value in
-                    if !isDraggingLocal {
-                        isDraggingLocal = true
-                        updateCursor()
-                    }
                     onDragChanged(value.translation)
                 }
                 .onEnded { value in
-                    isDraggingLocal = false
-                    updateCursor()
                     onDragEnded(value.translation)
                 }
         )
@@ -695,39 +700,12 @@ private struct FocusCardTopDragHandle: View {
     }
 
     private var pillFill: Color {
-        if isDraggingLocal || isDraggingExternal {
+        if isDraggingExternal {
             return DS.Colors.accent.opacity(ds.isDark ? 0.80 : 0.72)
         }
         if ds.isDark {
             return Color.white.opacity(isHovered ? 0.48 : 0.26)
         }
         return Color.black.opacity(isHovered ? 0.34 : 0.18)
-    }
-
-    private func updateCursor() {
-        if isDraggingLocal {
-            if cursorPushed {
-                NSCursor.closedHand.set()
-            } else {
-                NSCursor.closedHand.push()
-                cursorPushed = true
-            }
-        } else if isHovered {
-            if cursorPushed {
-                NSCursor.openHand.set()
-            } else {
-                NSCursor.openHand.push()
-                cursorPushed = true
-            }
-        } else {
-            popCursorIfNeeded()
-        }
-    }
-
-    private func popCursorIfNeeded() {
-        if cursorPushed {
-            NSCursor.pop()
-            cursorPushed = false
-        }
     }
 }

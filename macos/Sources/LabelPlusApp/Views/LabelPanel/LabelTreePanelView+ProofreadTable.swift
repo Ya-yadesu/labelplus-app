@@ -19,12 +19,14 @@ extension LabelTreePanelView {
         return (left, right)
     }
 
+    @ViewBuilder
     func proofreadDualTable(page: PageSnapshot) -> some View {
         let rows = viewModel.proofreadTableRows(for: page)
         if settingsStore.labelListStyle == .stacked {
-            return AnyView(proofreadStackedList(page: page, rows: rows))
+            proofreadStackedList(page: page, rows: rows)
+        } else {
+            proofreadSideBySideTable(page: page, rows: rows)
         }
-        return AnyView(proofreadSideBySideTable(page: page, rows: rows))
     }
 
     private func proofreadSideBySideTable(page: PageSnapshot, rows: [ProofreadTableRow]) -> some View {
@@ -91,9 +93,11 @@ extension LabelTreePanelView {
                             }
                         }
                         .background(ds.panelBackground)
-                        .onChange(of: viewModel.selectedLabelIndex) { newIdx in
-                            guard let newIdx else { return }
-                            let targetRow = rows.first { row in
+                        .onChange(of: labelScrollSelectionKey) { key in
+                            guard let newIdx = key.labelIndex,
+                                  let currentPage = viewModel.currentPage else { return }
+                            let currentRows = viewModel.proofreadTableRows(for: currentPage)
+                            let targetRow = currentRows.first { row in
                                 if row.proofreadRawIndex == newIdx { return true }
                                 if case .v2SoftDeleted(let rawIdx) = row.restoreAction, rawIdx == newIdx {
                                     return true
@@ -130,7 +134,7 @@ extension LabelTreePanelView {
                         )
                         DSSeparator(.horizontal, weight: .subtle)
 
-                        if isStackedPageExpanded {
+                        if isStackedPageExpanded(for: page) {
                             if rows.isEmpty {
                                 Text(settingsStore.t("proofread.table.empty_filtered"))
                                     .font(DS.Typography.caption)
@@ -150,9 +154,11 @@ extension LabelTreePanelView {
                 }
             }
             .background(ds.panelBackground)
-            .onChange(of: viewModel.selectedLabelIndex) { newIdx in
-                guard let newIdx else { return }
-                let targetRow = rows.first { row in
+            .onChange(of: labelScrollSelectionKey) { key in
+                guard let newIdx = key.labelIndex,
+                      let currentPage = viewModel.currentPage else { return }
+                let currentRows = viewModel.proofreadTableRows(for: currentPage)
+                let targetRow = currentRows.first { row in
                     if row.proofreadRawIndex == newIdx { return true }
                     if case .v2SoftDeleted(let rawIdx) = row.restoreAction, rawIdx == newIdx {
                         return true
@@ -170,8 +176,9 @@ extension LabelTreePanelView {
 
     @ViewBuilder
     private func proofreadStackedGroupContent(rows: [ProofreadTableRow]) -> some View {
+        let rowsByCategory = Dictionary(grouping: rows, by: \.groupCategoryIndex)
         ForEach(viewModel.snapshot.categories, id: \.index) { cat in
-            let matching = rows.filter { $0.groupCategoryIndex == cat.index }
+            let matching = rowsByCategory[cat.index] ?? []
             let activeCount = matching.filter { !$0.isDeleted }.count
             let deletedCount = matching.count - activeCount
             let isExpanded = expandedGroups.contains(cat.index)
@@ -246,7 +253,6 @@ extension LabelTreePanelView {
 
     private func proofreadStackedRowView(row: ProofreadTableRow, rowIndex: Int) -> some View {
         let isSelected = viewModel.isProofreadRowSelected(row)
-        let isHovered = hoveredProofreadRowID == row.id
         let isSearchMatch: Bool = {
             guard !row.isDeleted, let rid = row.proofreadRuntimeId else { return false }
             return searchState.containsMatch(runtimeId: rid)
@@ -256,183 +262,180 @@ extension LabelTreePanelView {
             return searchState.isCurrentMatch(runtimeId: rid)
         }()
 
-        let rowBackground: Color = {
-            if isSelected {
-                if row.isDeleted {
-                    return DS.Colors.destructive.opacity(ds.isDark ? 0.22 : 0.14)
-                }
-                return isSearchMatch ? ds.searchActiveMatchRowOverlay : ds.selectionFill
-            }
-            if isSearchMatch {
-                return isActiveSearchMatch ? ds.searchActiveMatchRowOverlay : ds.searchMatchRowOverlay
-            }
-            if isHovered {
-                return row.isDeleted ? DS.Colors.destructive.opacity(0.08) : ds.hoverFill
-            }
-            if row.isDeleted {
-                return DS.Colors.destructive.opacity(0.03)
-            }
-            return rowIndex % 2 == 1 ? ds.subHeaderFill : Color.clear
-        }()
-
         let categoryHex = categoryHexString(forIndex: row.proofreadCategoryIndex ?? row.groupCategoryIndex)
         let isTextModified: Bool = {
             if case .modified(let textChanged, _, _) = row.kind { return textChanged }
             return false
         }()
 
-        return VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-                // Line 1: Group color dot + `01:` + original translation (or added text / deleted original) + trailing actions
-                HStack(alignment: .top, spacing: DS.Spacing.xs + 2) {
-                    Circle()
-                        .fill(row.isDeleted ? DS.Colors.destructive.opacity(0.45) : Color(hex: categoryHex))
-                        .frame(width: 11, height: 11)
-                        .overlay(
-                            Circle()
-                                .strokeBorder(
-                                    ds.isDark ? Color.white.opacity(0.18) : Color.black.opacity(0.14),
-                                    lineWidth: 0.5
-                                )
-                        )
-                        .padding(.top, 3)
-
-                    let prefixText: String = {
-                        if let displayNum = row.proofreadDisplayNumber {
-                            return Self.stackedNumberPrefix(displayNum)
-                        }
-                        if let transNum = row.translationNumber {
-                            return "原\(Self.stackedNumberPrefix(transNum))"
-                        }
-                        return "--:"
-                    }()
-
-                    Text(prefixText)
-                        .font(ds.rowFont.monospacedDigit())
-                        .strikethrough(row.isDeleted, color: DS.Colors.destructive.opacity(0.85))
-                        .foregroundStyle(row.isDeleted ? DS.Colors.destructive : DS.Colors.textSecondary)
-                        .frame(minWidth: 26, alignment: .leading)
-                        .fixedSize()
-
-                    let line1Text: String = {
-                        if row.isAdded {
-                            return row.proofreadText ?? ""
-                        }
-                        return row.translationText ?? ""
-                    }()
-
-                    Text(line1Text.isEmpty ? settingsStore.t("proofread.table.empty_text") : Self.singleLinePreview(line1Text))
-                        .font(line1Text.isEmpty ? ds.rowItalicFont : ds.rowFont)
-                        .strikethrough(row.isDeleted, color: DS.Colors.destructive.opacity(0.85))
-                        .foregroundStyle(
-                            row.isDeleted
-                                ? DS.Colors.textSecondary
-                                : (line1Text.isEmpty
-                                    ? DS.Colors.textTertiary
-                                    : (row.isAdded ? DS.Colors.textPrimary : DS.Colors.textPrimary.opacity(0.76)))
-                        )
-                        .lineLimit(nil)
-                        .lineSpacing(2)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
+        return HoverableRowContainer { isHovered in
+            let rowBackground: Color = {
+                if isSelected {
                     if row.isDeleted {
-                        if isHovered || isSelected {
-                            Button(settingsStore.t("proofread.table.restore_short")) {
-                                viewModel.restoreProofreadRow(row)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
-                        }
-                    } else if let runtimeId = row.proofreadRuntimeId {
-                        HStack(spacing: DS.Spacing.xs) {
-                            if row.isMarked {
-                                Image(systemName: "bookmark.fill")
-                                    .font(.system(size: 9.5))
-                                    .foregroundStyle(DS.Colors.bookmark)
-                                    .help(settingsStore.t("proofread.table.marked_help"))
-                            }
-
-                            proofreadRowMiniBadge(for: row)
-                                .fixedSize()
-
-                            Button {
-                                viewModel.toggleReviewCompleted(runtimeID: runtimeId)
-                            } label: {
-                                Image(systemName: row.isConfirmed ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(row.isConfirmed ? DS.Colors.confirmed : DS.Colors.textTertiary)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(Text(row.isConfirmed ? settingsStore.t("proofread.menu.untoggle_done") : settingsStore.t("proofread.menu.toggle_done")))
-                            .help(row.isConfirmed ? settingsStore.t("proofread.menu.untoggle_done") : settingsStore.t("proofread.menu.toggle_done"))
-                        }
-                        .padding(.top, 1)
+                        return DS.Colors.destructive.opacity(ds.isDark ? 0.22 : 0.14)
                     }
+                    return isSearchMatch ? ds.searchActiveMatchRowOverlay : ds.selectionFill
                 }
+                if isSearchMatch {
+                    return isActiveSearchMatch ? ds.searchActiveMatchRowOverlay : ds.searchMatchRowOverlay
+                }
+                if isHovered {
+                    return row.isDeleted ? DS.Colors.destructive.opacity(0.08) : ds.hoverFill
+                }
+                if row.isDeleted {
+                    return DS.Colors.destructive.opacity(0.03)
+                }
+                return rowIndex % 2 == 1 ? ds.subHeaderFill : Color.clear
+            }()
 
-                // Line 2: Proofread text stacked directly under Line 1's text (for derived active labels)
-                if !row.isDeleted && !row.isAdded {
-                    let proofText = row.proofreadText ?? ""
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+                    // Line 1: Group color dot + `01:` + original translation (or added text / deleted original) + trailing actions
                     HStack(alignment: .top, spacing: DS.Spacing.xs + 2) {
-                        // Align the proofread indicator icon inside the left dot+index gutter
-                        // so the proofread text aligns cleanly with Line 1's text column.
-                        Color.clear
-                            .frame(width: 11, height: 1)
-
-                        Image(systemName: isTextModified ? "pencil.circle.fill" : "arrow.turn.down.right")
-                            .font(.system(size: isTextModified ? 11.5 : 10, weight: .semibold))
-                            .foregroundStyle(isTextModified ? DS.Colors.diffModified : DS.Colors.textTertiary)
-                            .frame(width: 26, alignment: .trailing)
-                            .padding(.top, isTextModified ? 2 : 3)
-
-                        Text(proofText.isEmpty ? settingsStore.t("proofread.table.empty_text") : Self.singleLinePreview(proofText))
-                            .font(
-                                proofText.isEmpty
-                                    ? ds.rowItalicFont
-                                    : (isTextModified ? ds.rowFont.weight(.medium) : ds.rowFont)
+                        Circle()
+                            .fill(row.isDeleted ? DS.Colors.destructive.opacity(0.45) : Color(hex: categoryHex))
+                            .frame(width: 11, height: 11)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(
+                                        ds.isDark ? Color.white.opacity(0.18) : Color.black.opacity(0.14),
+                                        lineWidth: 0.5
+                                    )
                             )
-                            .foregroundStyle(proofText.isEmpty ? DS.Colors.textTertiary : DS.Colors.textPrimary)
+                            .padding(.top, 3)
+
+                        let prefixText: String = {
+                            if let displayNum = row.proofreadDisplayNumber {
+                                return Self.stackedNumberPrefix(displayNum)
+                            }
+                            if let transNum = row.translationNumber {
+                                return settingsStore.f("proofread.origin_stacked_fmt", Self.stackedNumberPrefix(transNum))
+                            }
+                            return "--:"
+                        }()
+
+                        Text(prefixText)
+                            .font(ds.rowFont.monospacedDigit())
+                            .strikethrough(row.isDeleted, color: DS.Colors.destructive.opacity(0.85))
+                            .foregroundStyle(row.isDeleted ? DS.Colors.destructive : DS.Colors.textSecondary)
+                            .frame(minWidth: 26, alignment: .leading)
+                            .fixedSize()
+
+                        let line1Text: String = {
+                            if row.isAdded {
+                                return row.proofreadText ?? ""
+                            }
+                            return row.translationText ?? ""
+                        }()
+
+                        Text(line1Text.isEmpty ? settingsStore.t("proofread.table.empty_text") : Self.singleLinePreview(line1Text))
+                            .font(line1Text.isEmpty ? ds.rowItalicFont : ds.rowFont)
+                            .strikethrough(row.isDeleted, color: DS.Colors.destructive.opacity(0.85))
+                            .foregroundStyle(
+                                row.isDeleted
+                                    ? DS.Colors.textSecondary
+                                    : (line1Text.isEmpty
+                                        ? DS.Colors.textTertiary
+                                        : (row.isAdded ? DS.Colors.textPrimary : DS.Colors.textPrimary.opacity(0.76)))
+                            )
                             .lineLimit(nil)
                             .lineSpacing(2)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-            }
-            .padding(.leading, DS.Spacing.lg)
-            .padding(.trailing, DS.Spacing.sm + 2)
-            .padding(.vertical, ds.rowVerticalInset)
-            .frame(maxWidth: .infinity, minHeight: ds.rowMinHeight, alignment: .leading)
-            .background {
-                ZStack {
-                    if isHovered && isSearchMatch && !isSelected {
-                        ds.hoverFill
-                    }
-                    rowBackground
-                }
-            }
-            .overlay {
-                if isSearchMatch && (isActiveSearchMatch || isSelected) {
-                    Rectangle().strokeBorder(ds.searchMatchRowBorder, lineWidth: 1)
-                } else if isSelected, let border = ds.selectionBorder {
-                    Rectangle().strokeBorder(border, lineWidth: 1)
-                }
-            }
-            .contentShape(Rectangle())
-            .onHover { hovering in
-                hoveredProofreadRowID = hovering ? row.id : (hoveredProofreadRowID == row.id ? nil : hoveredProofreadRowID)
-            }
-            .onTapGesture {
-                viewModel.selectProofreadRow(row, focusEditor: viewModel.workMode == .input)
-            }
-            .contextMenu {
-                proofreadRowContextMenu(for: row)
-            }
 
-            DSSeparator(.horizontal, weight: .subtle)
+                        if row.isDeleted {
+                            if isHovered || isSelected {
+                                Button(settingsStore.t("proofread.table.restore_short")) {
+                                    viewModel.restoreProofreadRow(row)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+                        } else if let runtimeId = row.proofreadRuntimeId {
+                            HStack(spacing: DS.Spacing.xs) {
+                                if row.isMarked {
+                                    Image(systemName: "bookmark.fill")
+                                        .font(.system(size: 9.5))
+                                        .foregroundStyle(DS.Colors.bookmark)
+                                        .help(settingsStore.t("proofread.table.marked_help"))
+                                }
+
+                                proofreadRowMiniBadge(for: row)
+                                    .fixedSize()
+
+                                Button {
+                                    viewModel.toggleReviewCompleted(runtimeID: runtimeId)
+                                } label: {
+                                    Image(systemName: row.isConfirmed ? "checkmark.circle.fill" : "circle")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(row.isConfirmed ? DS.Colors.confirmed : DS.Colors.textTertiary)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(Text(row.isConfirmed ? settingsStore.t("proofread.menu.untoggle_done") : settingsStore.t("proofread.menu.toggle_done")))
+                                .help(row.isConfirmed ? settingsStore.t("proofread.menu.untoggle_done") : settingsStore.t("proofread.menu.toggle_done"))
+                            }
+                            .padding(.top, 1)
+                        }
+                    }
+
+                    // Line 2: Proofread text stacked directly under Line 1's text (for derived active labels)
+                    if !row.isDeleted && !row.isAdded {
+                        let proofText = row.proofreadText ?? ""
+                        HStack(alignment: .top, spacing: DS.Spacing.xs + 2) {
+                            Color.clear
+                                .frame(width: 11, height: 1)
+
+                            Image(systemName: isTextModified ? "pencil.circle.fill" : "arrow.turn.down.right")
+                                .font(.system(size: isTextModified ? 11.5 : 10, weight: .semibold))
+                                .foregroundStyle(isTextModified ? DS.Colors.diffModified : DS.Colors.textTertiary)
+                                .frame(width: 26, alignment: .trailing)
+                                .padding(.top, isTextModified ? 2 : 3)
+
+                            Text(proofText.isEmpty ? settingsStore.t("proofread.table.empty_text") : Self.singleLinePreview(proofText))
+                                .font(
+                                    proofText.isEmpty
+                                        ? ds.rowItalicFont
+                                        : (isTextModified ? ds.rowFont.weight(.medium) : ds.rowFont)
+                                )
+                                .foregroundStyle(proofText.isEmpty ? DS.Colors.textTertiary : DS.Colors.textPrimary)
+                                .lineLimit(nil)
+                                .lineSpacing(2)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+                .padding(.leading, DS.Spacing.lg)
+                .padding(.trailing, DS.Spacing.sm + 2)
+                .padding(.vertical, ds.rowVerticalInset)
+                .frame(maxWidth: .infinity, minHeight: ds.rowMinHeight, alignment: .leading)
+                .background {
+                    ZStack {
+                        if isHovered && isSearchMatch && !isSelected {
+                            ds.hoverFill
+                        }
+                        rowBackground
+                    }
+                }
+                .overlay {
+                    if isSearchMatch && (isActiveSearchMatch || isSelected) {
+                        Rectangle().strokeBorder(ds.searchMatchRowBorder, lineWidth: 1)
+                    } else if isSelected, let border = ds.selectionBorder {
+                        Rectangle().strokeBorder(border, lineWidth: 1)
+                    }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    viewModel.selectProofreadRow(row, focusEditor: shouldFocusEditorOnRowTap)
+                }
+                .contextMenu {
+                    proofreadRowContextMenu(for: row)
+                }
+
+                DSSeparator(.horizontal, weight: .subtle)
+            }
         }
     }
 
@@ -442,8 +445,9 @@ extension LabelTreePanelView {
         leftWidth: CGFloat,
         rightWidth: CGFloat
     ) -> some View {
+        let rowsByCategory = Dictionary(grouping: rows, by: \.groupCategoryIndex)
         ForEach(viewModel.snapshot.categories, id: \.index) { cat in
-            let matching = rows.filter { $0.groupCategoryIndex == cat.index }
+            let matching = rowsByCategory[cat.index] ?? []
             let activeCount = matching.filter { !$0.isDeleted }.count
             let deletedCount = matching.count - activeCount
             let isExpanded = expandedGroups.contains(cat.index)
@@ -585,7 +589,6 @@ extension LabelTreePanelView {
         rightWidth: CGFloat
     ) -> some View {
         let isSelected = viewModel.isProofreadRowSelected(row)
-        let isHovered = hoveredProofreadRowID == row.id
         let isSearchMatch: Bool = {
             guard !row.isDeleted, let rid = row.proofreadRuntimeId else { return false }
             return searchState.containsMatch(runtimeId: rid)
@@ -595,70 +598,69 @@ extension LabelTreePanelView {
             return searchState.isCurrentMatch(runtimeId: rid)
         }()
 
-        // State priority (§6.6): selected > search match overlay > hover > soft-deleted subtle tint
-        let rowBackground: Color = {
-            if isSelected {
-                if row.isDeleted {
-                    return DS.Colors.destructive.opacity(ds.isDark ? 0.22 : 0.14)
-                }
-                return isSearchMatch ? ds.searchActiveMatchRowOverlay : ds.selectionFill
-            }
-            if isSearchMatch {
-                return isActiveSearchMatch ? ds.searchActiveMatchRowOverlay : ds.searchMatchRowOverlay
-            }
-            if isHovered {
-                return row.isDeleted ? DS.Colors.destructive.opacity(0.08) : ds.hoverFill
-            }
-            if row.isDeleted {
-                return DS.Colors.destructive.opacity(0.03)
-            }
-            return Color.clear
-        }()
-
-        return VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 0) {
-                // Left cell: Original read-only translation baseline
-                proofreadTranslationCell(row: row)
-                    .frame(width: leftWidth, alignment: .topLeading)
-                    .frame(maxHeight: .infinity, alignment: .topLeading)
-                    .background((isSelected || isSearchMatch) ? Color.clear : ds.referenceColumnTint)
-
-                staticProofreadColumnHairline()
-
-                // Right cell: Editable proofread layer
-                proofreadCandidateCell(row: row, isSelected: isSelected, isHovered: isHovered)
-                    .frame(width: rightWidth, alignment: .topLeading)
-                    .frame(maxHeight: .infinity, alignment: .topLeading)
-            }
-            .frame(minHeight: ds.rowMinHeight)
-            .fixedSize(horizontal: false, vertical: true)
-            .background {
-                ZStack {
-                    if isHovered && isSearchMatch && !isSelected {
-                        ds.hoverFill
+        return HoverableRowContainer { isHovered in
+            // State priority (§6.6): selected > search match overlay > hover > soft-deleted subtle tint
+            let rowBackground: Color = {
+                if isSelected {
+                    if row.isDeleted {
+                        return DS.Colors.destructive.opacity(ds.isDark ? 0.22 : 0.14)
                     }
-                    rowBackground
+                    return isSearchMatch ? ds.searchActiveMatchRowOverlay : ds.selectionFill
                 }
-            }
-            .overlay {
-                if isSearchMatch && (isActiveSearchMatch || isSelected) {
-                    Rectangle().strokeBorder(ds.searchMatchRowBorder, lineWidth: 1)
-                } else if isSelected, let border = ds.selectionBorder {
-                    Rectangle().strokeBorder(border, lineWidth: 1)
+                if isSearchMatch {
+                    return isActiveSearchMatch ? ds.searchActiveMatchRowOverlay : ds.searchMatchRowOverlay
                 }
-            }
-            .contentShape(Rectangle())
-            .onHover { hovering in
-                hoveredProofreadRowID = hovering ? row.id : (hoveredProofreadRowID == row.id ? nil : hoveredProofreadRowID)
-            }
-            .onTapGesture {
-                viewModel.selectProofreadRow(row, focusEditor: viewModel.workMode == .input)
-            }
-            .contextMenu {
-                proofreadRowContextMenu(for: row)
-            }
+                if isHovered {
+                    return row.isDeleted ? DS.Colors.destructive.opacity(0.08) : ds.hoverFill
+                }
+                if row.isDeleted {
+                    return DS.Colors.destructive.opacity(0.03)
+                }
+                return Color.clear
+            }()
 
-            DSSeparator(.horizontal, weight: .subtle)
+            VStack(spacing: 0) {
+                HStack(alignment: .top, spacing: 0) {
+                    // Left cell: Original read-only translation baseline
+                    proofreadTranslationCell(row: row)
+                        .frame(width: leftWidth, alignment: .topLeading)
+                        .frame(maxHeight: .infinity, alignment: .topLeading)
+                        .background((isSelected || isSearchMatch) ? Color.clear : ds.referenceColumnTint)
+
+                    staticProofreadColumnHairline()
+
+                    // Right cell: Editable proofread layer
+                    proofreadCandidateCell(row: row, isSelected: isSelected, isHovered: isHovered)
+                        .frame(width: rightWidth, alignment: .topLeading)
+                        .frame(maxHeight: .infinity, alignment: .topLeading)
+                }
+                .frame(minHeight: ds.rowMinHeight)
+                .fixedSize(horizontal: false, vertical: true)
+                .background {
+                    ZStack {
+                        if isHovered && isSearchMatch && !isSelected {
+                            ds.hoverFill
+                        }
+                        rowBackground
+                    }
+                }
+                .overlay {
+                    if isSearchMatch && (isActiveSearchMatch || isSelected) {
+                        Rectangle().strokeBorder(ds.searchMatchRowBorder, lineWidth: 1)
+                    } else if isSelected, let border = ds.selectionBorder {
+                        Rectangle().strokeBorder(border, lineWidth: 1)
+                    }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    viewModel.selectProofreadRow(row, focusEditor: shouldFocusEditorOnRowTap)
+                }
+                .contextMenu {
+                    proofreadRowContextMenu(for: row)
+                }
+
+                DSSeparator(.horizontal, weight: .subtle)
+            }
         }
     }
 

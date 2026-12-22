@@ -84,10 +84,11 @@ enum FocusProofreadLayout {
     static let minEditorHeight: CGFloat = 78
 
     static func computeLayout(_ input: FocusCardLayoutInput) -> FocusCardLayoutResult {
-        let vpW = max(input.viewportSize.width, 320)
-        let vpH = max(input.viewportSize.height, 260)
+        let vpW = (input.viewportSize.width.isFinite && input.viewportSize.width > 1) ? input.viewportSize.width : 320
+        let vpH = (input.viewportSize.height.isFinite && input.viewportSize.height > 1) ? input.viewportSize.height : 260
         let clampedAnchor = input.preferredAnchor.clamped
 
+        let effectiveEdgePadding = min(input.edgePadding, max(6, floor(vpW * 0.04)))
         let availableVerticalSpan = max(vpH - input.topSafeInset - input.bottomSafeInset, input.minCardHeight)
         let maxCardHeight = min(
             availableVerticalSpan,
@@ -104,11 +105,11 @@ enum FocusProofreadLayout {
         // labels never causes vertical eye-jump; when parked low on screen, the card caps its height
         // to the remaining vertical room and scrolls internally instead of jumping upward.
         if let customOffset = input.customRelativeOffset {
-            let maxPossibleWidth = max(vpW - input.edgePadding * 2, 220)
+            let maxPossibleWidth = max(vpW - effectiveEdgePadding * 2, 1)
             let cardW = min(max(input.preferredCardWidth, input.minCardWidth), maxPossibleWidth)
             let rawX = anchorX + customOffset.width
-            let maxX = max(input.edgePadding, vpW - input.edgePadding - cardW)
-            let clampedX = min(max(rawX, input.edgePadding), maxX)
+            let maxX = max(effectiveEdgePadding, vpW - effectiveEdgePadding - cardW)
+            let clampedX = min(max(rawX, effectiveEdgePadding), maxX)
 
             let maxCustomTop = max(input.topSafeInset, vpH - input.bottomSafeInset - input.minCardHeight)
             let fixedTopY = min(max(anchorY + customOffset.height, input.topSafeInset), maxCustomTop)
@@ -131,9 +132,9 @@ enum FocusProofreadLayout {
         let availableHorizontal: CGFloat
         switch input.preferredSide {
         case .trailing:
-            availableHorizontal = (vpW - input.edgePadding) - anchorX
+            availableHorizontal = (vpW - effectiveEdgePadding) - anchorX
         case .leading:
-            availableHorizontal = anchorX - input.edgePadding
+            availableHorizontal = anchorX - effectiveEdgePadding
         }
 
         let minNeededForSide = input.minAnchorGap + input.minCardWidth
@@ -182,9 +183,9 @@ enum FocusProofreadLayout {
         }
 
         // Degradation step 3: bottom-center dock with canvas anchor elevated to 32% viewport height.
-        let usableWidth = max(vpW - input.edgePadding * 2, 240)
+        let usableWidth = max(vpW - effectiveEdgePadding * 2, 1)
         let bottomWidth = min(max(input.preferredCardWidth + 56, input.minCardWidth), min(maxBottomDockCardWidth, usableWidth))
-        let bottomX = floor((vpW - bottomWidth) * 0.5)
+        let bottomX = max(0, floor((vpW - bottomWidth) * 0.5))
         let fixedBottomY = vpH - input.bottomSafeInset
         // Bottom dock limits height so the card never climbs above the elevated canvas anchor (~32% height).
         let bottomMaxHeight = min(
@@ -209,6 +210,24 @@ enum FocusProofreadLayout {
         )
     }
 
+    private struct SectionHeightsCacheKey: Equatable {
+        let referenceText: String?
+        let showsReferencePane: Bool
+        let isAddedLabel: Bool
+        let proofreadText: String
+        let roundedCardWidth: Int
+        let editorFontSizeBits: UInt64
+        let roundedMaxCardHeight: Int
+    }
+
+    private final class SectionHeightsMemoCache {
+        let lock = NSLock()
+        var lastKey: SectionHeightsCacheKey?
+        var lastValue: FocusCardSectionHeights?
+    }
+
+    private static let sectionHeightsCache = SectionHeightsMemoCache()
+
     /// Estimates reference + editor + total card heights from wrapped text content so the card
     /// expands smoothly up to `maxCardHeight` and switches each region to internal scrolling beyond its cap.
     static func estimateSectionHeights(
@@ -220,10 +239,52 @@ enum FocusProofreadLayout {
         editorFontSize: Double,
         maxCardHeight: CGFloat
     ) -> FocusCardSectionHeights {
-        let chromeHeight = dragHandleStripHeight + headerBarHeight + footerBarHeight + 2 // +2 for hairline separators
-        let availableBody = max(maxCardHeight - chromeHeight, minEditorHeight)
+        let key = SectionHeightsCacheKey(
+            referenceText: referenceText,
+            showsReferencePane: showsReferencePane,
+            isAddedLabel: isAddedLabel,
+            proofreadText: proofreadText,
+            roundedCardWidth: Int(cardWidth.rounded()),
+            editorFontSizeBits: editorFontSize.bitPattern,
+            roundedMaxCardHeight: Int(maxCardHeight.rounded())
+        )
+        sectionHeightsCache.lock.lock()
+        if sectionHeightsCache.lastKey == key, let cached = sectionHeightsCache.lastValue {
+            sectionHeightsCache.lock.unlock()
+            return cached
+        }
+        sectionHeightsCache.lock.unlock()
 
-        let contentWidth = max(cardWidth - 36, 160)
+        let computed = computeSectionHeightsUncached(
+            referenceText: referenceText,
+            showsReferencePane: showsReferencePane,
+            isAddedLabel: isAddedLabel,
+            proofreadText: proofreadText,
+            cardWidth: cardWidth,
+            editorFontSize: editorFontSize,
+            maxCardHeight: maxCardHeight
+        )
+        sectionHeightsCache.lock.lock()
+        sectionHeightsCache.lastKey = key
+        sectionHeightsCache.lastValue = computed
+        sectionHeightsCache.lock.unlock()
+        return computed
+    }
+
+    private static func computeSectionHeightsUncached(
+        referenceText: String?,
+        showsReferencePane: Bool,
+        isAddedLabel: Bool,
+        proofreadText: String,
+        cardWidth: CGFloat,
+        editorFontSize: Double,
+        maxCardHeight: CGFloat
+    ) -> FocusCardSectionHeights {
+        let chromeHeight = dragHandleStripHeight + headerBarHeight + footerBarHeight + 2 // +2 for hairline separators (96pt)
+        let effectiveMaxHeight = max(maxCardHeight, defaultMinCardHeight)
+        let availableBody = max(effectiveMaxHeight - chromeHeight, 44)
+
+        let contentWidth = max(cardWidth - 36, 120)
         let editorFont = NSFont.systemFont(ofSize: CGFloat(editorFontSize))
         let editorLineSpacing = DS.ContentTypography.editorLineSpacing(for: editorFontSize)
         let measuredEditorText = measureTextHeight(
@@ -235,7 +296,9 @@ enum FocusProofreadLayout {
         let desiredEditorHeight = max(minEditorHeight, ceil(measuredEditorText + 24))
 
         guard showsReferencePane else {
-            let finalEditor = min(desiredEditorHeight, availableBody)
+            // Fill at least up to defaultMinCardHeight so single-column mode leaves zero dead whitespace.
+            let minSingleEditor = max(minEditorHeight, defaultMinCardHeight - chromeHeight)
+            let finalEditor = min(max(desiredEditorHeight, minSingleEditor), availableBody)
             return FocusCardSectionHeights(
                 referenceHeight: 0,
                 editorHeight: finalEditor,
@@ -246,8 +309,9 @@ enum FocusProofreadLayout {
         }
 
         if isAddedLabel {
-            let maxEditor = max(minEditorHeight, availableBody - addedBannerHeight - 1)
-            let finalEditor = min(desiredEditorHeight, maxEditor)
+            let editorBudget = max(availableBody - addedBannerHeight - 1, 24)
+            let minAddedEditor = min(max(minEditorHeight, defaultMinCardHeight - chromeHeight - addedBannerHeight - 1), editorBudget)
+            let finalEditor = min(max(desiredEditorHeight, minAddedEditor), editorBudget)
             return FocusCardSectionHeights(
                 referenceHeight: addedBannerHeight,
                 editorHeight: finalEditor,
@@ -267,11 +331,23 @@ enum FocusProofreadLayout {
             lineSpacing: DS.ContentTypography.referenceLineSpacing
         )
         let desiredRefHeight = referenceHeaderHeight + max(minReferenceTextHeight, ceil(measuredRefText + 16))
-        let maxRefHeight = max(referenceHeaderHeight + minReferenceTextHeight, floor(availableBody * 0.40))
-        let finalRef = min(desiredRefHeight, maxRefHeight)
+        let minRefTotal = referenceHeaderHeight + minReferenceTextHeight
+        let bodyBudget = max(availableBody - 1, 48) // -1 for separator between reference & editor
 
-        let maxEditor = max(minEditorHeight, availableBody - finalRef - 1)
-        let finalEditor = min(desiredEditorHeight, maxEditor)
+        let finalRef: CGFloat
+        let finalEditor: CGFloat
+        if bodyBudget >= minRefTotal + minEditorHeight {
+            let maxRefHeight = max(minRefTotal, floor(bodyBudget * 0.40))
+            finalRef = min(desiredRefHeight, maxRefHeight)
+            let maxEditor = max(minEditorHeight, bodyBudget - finalRef)
+            finalEditor = min(desiredEditorHeight, maxEditor)
+        } else {
+            // Tight height budget (e.g. maxCardHeight == 184pt): compress proportionally so
+            // totalCardHeight <= effectiveMaxHeight strictly holds without clipping footer/editor.
+            let targetRef = min(desiredRefHeight, max(36, floor(bodyBudget * 0.42)))
+            finalRef = min(targetRef, max(36, bodyBudget - 28))
+            finalEditor = max(24, bodyBudget - finalRef)
+        }
 
         return FocusCardSectionHeights(
             referenceHeight: finalRef,
@@ -320,13 +396,5 @@ enum FocusProofreadLayout {
     /// Horizontally mirrors a custom relative offset symmetrically across the label anchor X axis.
     static func mirroredRelativeOffset(_ offset: CGSize, cardWidth: CGFloat) -> CGSize {
         CGSize(width: -(offset.width + cardWidth), height: offset.height)
-    }
-
-    static func leftDrawerWidth(for viewportWidth: CGFloat) -> CGFloat {
-        min(DS.Metrics.sidebarIdealWidth, max(DS.Metrics.sidebarMinWidth, floor(viewportWidth * 0.22)))
-    }
-
-    static func rightDrawerWidth(for viewportWidth: CGFloat) -> CGFloat {
-        min(420, max(300, floor(viewportWidth * 0.34)))
     }
 }

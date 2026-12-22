@@ -6,7 +6,8 @@ extension InteractiveCanvasRepresentable.Coordinator {
     // MARK: - Pointer & Context Menu Actions
 
     func hitTestLabel(atDocumentPoint point: CGPoint) -> Int? {
-        guard let page = delegate.currentPage else { return nil }
+        guard !delegate.isRawImagePreviewActive,
+              let page = delegate.currentPage else { return nil }
         return CanvasViewportMath.hitTestLabelIndex(
             atDocumentPoint: point,
             labels: page.labels,
@@ -16,7 +17,8 @@ extension InteractiveCanvasRepresentable.Coordinator {
     }
 
     func hitTestDeletedGhost(atDocumentPoint point: CGPoint) -> LabelDiffEntry? {
-        guard delegate.reviewMode.showsDualReviewUI,
+        guard !delegate.isRawImagePreviewActive,
+              delegate.reviewMode.showsDualReviewUI,
               let pageDiff = delegate.currentPageDiff else {
             return nil
         }
@@ -102,19 +104,26 @@ extension InteractiveCanvasRepresentable.Coordinator {
         }
     }
 
+    nonisolated static func shouldDirectDeleteOnSecondaryClick(
+        cmdPressed: Bool,
+        workMode: WorkMode,
+        reviewMode: ReviewSessionMode,
+        isFocusProofreadActive: Bool
+    ) -> Bool {
+        cmdPressed || (workMode == .label && !reviewMode.showsDualReviewUI && !isFocusProofreadActive)
+    }
+
     func handleSecondaryClick(atDocumentPoint point: CGPoint, event: NSEvent, in view: NSView) {
         guard let page = delegate.currentPage else { return }
 
         if let idx = hitTestLabel(atDocumentPoint: point), idx < page.labels.count {
             let cmdPressed = event.modifierFlags.contains(.command)
-            let shouldDirectDelete: Bool
-            if delegate.isFocusProofreadActive {
-                shouldDirectDelete = cmdPressed
-            } else if delegate.workMode == .label {
-                shouldDirectDelete = true
-            } else {
-                shouldDirectDelete = cmdPressed
-            }
+            let shouldDirectDelete = Self.shouldDirectDeleteOnSecondaryClick(
+                cmdPressed: cmdPressed,
+                workMode: delegate.workMode,
+                reviewMode: delegate.reviewMode,
+                isFocusProofreadActive: delegate.isFocusProofreadActive
+            )
             if shouldDirectDelete {
                 delegate.removeLabel(at: idx)
                 return
@@ -266,6 +275,7 @@ extension InteractiveCanvasRepresentable.Coordinator {
     func updateHoverPreview(atDocumentPoint point: CGPoint?) {
         guard let point,
               !isSpacePressed,
+              !delegate.isRawImagePreviewActive,
               let page = delegate.currentPage,
               let scrollView else {
             delegate.canvasHoverState.clear()

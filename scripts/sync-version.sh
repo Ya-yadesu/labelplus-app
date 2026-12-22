@@ -6,6 +6,7 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 VERSION_FILE="$ROOT_DIR/VERSION"
 CARGO_TOML="$ROOT_DIR/engine/Cargo.toml"
+CARGO_LOCK="$ROOT_DIR/engine/Cargo.lock"
 INFO_PLIST="$ROOT_DIR/macos/Sources/LabelPlusApp/Info.plist"
 UPDATE_CHECKER="$ROOT_DIR/macos/Sources/LabelPlusApp/Services/UpdateCheckerService.swift"
 
@@ -17,19 +18,26 @@ Usage:
   ./scripts/sync-version.sh [NEW_VERSION] [--build-number N]
   ./scripts/sync-version.sh --check
   ./scripts/sync-version.sh --print-version
-  ./scripts/sync-version.sh --print-build
+  ./scripts/sync-version.sh --print-build [--build-number N]
 
 Options:
   NEW_VERSION       Optional SemVer 2.0.0 string (e.g. 2.0.0-beta.1, 2.0.0).
                     If provided, writes NEW_VERSION into root VERSION first.
   --build-number N  Override CFBundleVersion (defaults to LABELPLUS_BUILD_NUMBER
                     or `git rev-list --count HEAD`).
-  --check           Verify Cargo.toml, Info.plist, and UpdateCheckerService.swift
-                    match root VERSION without modifying files.
+  --check           Verify Cargo.toml, Cargo.lock, Info.plist, and
+                    UpdateCheckerService.swift match root VERSION without modifying files.
   --print-version   Print validated version from root VERSION and exit.
   --print-build     Print resolved integer build number and exit.
   -h, --help        Show this help message.
 EOF
+}
+
+trim_whitespace() {
+    local value="$1"
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value%"${value##*[![:space:]]}"}"
+    printf '%s' "$value"
 }
 
 validate_semver() {
@@ -54,9 +62,9 @@ read_version_file() {
         exit 1
     fi
     local raw
-    raw="$(tr -d '[:space:]' < "$VERSION_FILE")"
-    raw="${raw#v}"
-    raw="${raw#V}"
+    raw="$(cat "$VERSION_FILE")"
+    raw="$(trim_whitespace "$raw")"
+    raw="${raw#[vV]}"
     validate_semver "$raw"
     printf '%s' "$raw"
 }
@@ -74,6 +82,12 @@ resolve_build_number() {
         return
     fi
     if git -C "$ROOT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        local is_shallow
+        is_shallow="$(git -C "$ROOT_DIR" rev-parse --is-shallow-repository 2>/dev/null || echo "false")"
+        if [[ "$is_shallow" == "true" ]]; then
+            echo "Error: shallow git clone detected; cannot compute monotonic CFBundleVersion from git rev-list. Pass --build-number N, set LABELPLUS_BUILD_NUMBER, or fetch full history." >&2
+            exit 1
+        fi
         local count
         count="$(git -C "$ROOT_DIR" rev-list --count HEAD 2>/dev/null || echo "")"
         if [[ "$count" =~ ^[1-9][0-9]*$ ]]; then
@@ -85,21 +99,33 @@ resolve_build_number() {
 }
 
 MODE="apply"
+MODE_EXPLICIT=0
 NEW_VERSION=""
 BUILD_OVERRIDE=""
+
+set_mode() {
+    local next_mode="$1"
+    if [[ "$MODE_EXPLICIT" -eq 1 && "$MODE" != "$next_mode" ]]; then
+        echo "Error: conflicting mode flags (--$MODE and --$next_mode)" >&2
+        usage >&2
+        exit 1
+    fi
+    MODE="$next_mode"
+    MODE_EXPLICIT=1
+}
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --check)
-            MODE="check"
+            set_mode "check"
             shift
             ;;
         --print-version)
-            MODE="print-version"
+            set_mode "print-version"
             shift
             ;;
         --print-build)
-            MODE="print-build"
+            set_mode "print-build"
             shift
             ;;
         --build-number)
@@ -107,7 +133,12 @@ while [[ $# -gt 0 ]]; do
                 echo "Error: --build-number requires an integer argument" >&2
                 exit 1
             fi
-            BUILD_OVERRIDE="$2"
+            if [[ -n "$BUILD_OVERRIDE" ]]; then
+                echo "Error: --build-number specified more than once" >&2
+                exit 1
+            fi
+            BUILD_OVERRIDE="$(trim_whitespace "$2")"
+            validate_build_number "$BUILD_OVERRIDE"
             shift 2
             ;;
         -h|--help)
@@ -125,12 +156,24 @@ while [[ $# -gt 0 ]]; do
                 usage >&2
                 exit 1
             fi
-            NEW_VERSION="${1#v}"
-            NEW_VERSION="${NEW_VERSION#V}"
+            local_arg="$(trim_whitespace "$1")"
+            NEW_VERSION="${local_arg#[vV]}"
             shift
             ;;
     esac
 done
+
+if [[ -n "$NEW_VERSION" && "$MODE" != "apply" ]]; then
+    echo "Error: NEW_VERSION ('$NEW_VERSION') cannot be combined with --$MODE" >&2
+    usage >&2
+    exit 1
+fi
+
+if [[ -n "$BUILD_OVERRIDE" && ( "$MODE" == "check" || "$MODE" == "print-version" ) ]]; then
+    echo "Error: --build-number cannot be combined with --$MODE" >&2
+    usage >&2
+    exit 1
+fi
 
 case "$MODE" in
     print-version)
@@ -147,22 +190,44 @@ esac
 
 if [[ "$MODE" == "apply" && -n "$NEW_VERSION" ]]; then
     validate_semver "$NEW_VERSION"
-    printf '%s\n' "$NEW_VERSION" > "$VERSION_FILE"
+    VERSION="$NEW_VERSION"
+    WRITE_VERSION_FILE="1"
+else
+    VERSION="$(read_version_file)"
+    WRITE_VERSION_FILE="0"
 fi
 
-VERSION="$(read_version_file)"
 BUILD_NUMBER="$(resolve_build_number "$BUILD_OVERRIDE")"
 
-python3 - "$MODE" "$VERSION" "$BUILD_NUMBER" "$CARGO_TOML" "$INFO_PLIST" "$UPDATE_CHECKER" <<'PY'
+python3 - "$MODE" "$VERSION" "$BUILD_NUMBER" "$WRITE_VERSION_FILE" "$VERSION_FILE" "$CARGO_TOML" "$CARGO_LOCK" "$INFO_PLIST" "$UPDATE_CHECKER" <<'PY'
+import os
 import pathlib
 import re
 import sys
+import tempfile
 
-mode, version, build_number, cargo_path, plist_path, checker_path = sys.argv[1:7]
+(
+    mode,
+    version,
+    build_number,
+    write_version_file,
+    version_path_str,
+    cargo_path,
+    cargo_lock_path,
+    plist_path,
+    checker_path,
+) = sys.argv[1:10]
 
-def check_or_update(path_str: str, pattern: str, replacement: str, label: str, flags: int = 0) -> bool:
+planned: dict[pathlib.Path, str] = {}
+
+def current_text(path: pathlib.Path) -> str:
+    if path in planned:
+        return planned[path]
+    return path.read_text(encoding="utf-8")
+
+def plan_update(path_str: str, pattern: str, replacement: str, label: str, flags: int = re.MULTILINE) -> bool:
     path = pathlib.Path(path_str)
-    text = path.read_text(encoding="utf-8")
+    text = current_text(path)
     updated, count = re.subn(pattern, replacement, text, count=1, flags=flags)
     if count != 1:
         print(f"Error: could not locate {label} in {path}", file=sys.stderr)
@@ -172,46 +237,78 @@ def check_or_update(path_str: str, pattern: str, replacement: str, label: str, f
     if mode == "check":
         print(f"Mismatch in {path} ({label}): expected {version}", file=sys.stderr)
         return False
-    path.write_text(updated, encoding="utf-8")
+    planned[path] = updated
     return True
+
+def atomic_write(path: pathlib.Path, content: str) -> None:
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp_path = pathlib.Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if path.exists():
+            os.chmod(tmp_path, path.stat().st_mode)
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 ok = True
 
+if mode == "apply" and write_version_file == "1":
+    version_path = pathlib.Path(version_path_str)
+    desired_version_text = f"{version}\n"
+    if not version_path.exists() or version_path.read_text(encoding="utf-8") != desired_version_text:
+        planned[version_path] = desired_version_text
+
 # 1. engine/Cargo.toml: [package] version = "..."
-ok &= check_or_update(
+ok &= plan_update(
     cargo_path,
-    r'(\[package\](?:\n(?!\[)[^\n]*)*\nversion\s*=\s*")([^"]+)(")',
+    r'^(\[package\](?:\n(?!\[)[^\n]*)*\nversion\s*=\s*")([^"]+)(")',
     rf'\g<1>{version}\g<3>',
     "[package].version",
 )
 
-# 2. macos/Sources/LabelPlusApp/Info.plist: CFBundleShortVersionString
-ok &= check_or_update(
+# 2. engine/Cargo.lock: labelplus-engine package version = "..."
+ok &= plan_update(
+    cargo_lock_path,
+    r'^(\[\[package\]\]\nname\s*=\s*"labelplus-engine"\nversion\s*=\s*")([^"]+)(")',
+    rf'\g<1>{version}\g<3>',
+    "Cargo.lock labelplus-engine.version",
+)
+
+# 3. macos/Sources/LabelPlusApp/Info.plist: CFBundleShortVersionString
+ok &= plan_update(
     plist_path,
-    r'(<key>CFBundleShortVersionString</key>\s*<string>)([^<]+)(</string>)',
+    r'(^[ \t]*<key>CFBundleShortVersionString</key>\s*<string>)([^<]+)(</string>)',
     rf'\g<1>{version}\g<3>',
     "CFBundleShortVersionString",
 )
 
-# 3. macos/Sources/LabelPlusApp/Info.plist: CFBundleVersion (only stamped on apply)
+# 4. macos/Sources/LabelPlusApp/Info.plist: CFBundleVersion (only stamped on apply)
 if mode == "apply":
-    ok &= check_or_update(
+    ok &= plan_update(
         plist_path,
-        r'(<key>CFBundleVersion</key>\s*<string>)([^<]+)(</string>)',
+        r'(^[ \t]*<key>CFBundleVersion</key>\s*<string>)([^<]+)(</string>)',
         rf'\g<1>{build_number}\g<3>',
         "CFBundleVersion",
     )
 else:
     plist_text = pathlib.Path(plist_path).read_text(encoding="utf-8")
-    m = re.search(r'<key>CFBundleVersion</key>\s*<string>([^<]+)</string>', plist_text)
+    m = re.search(r'(?m)^[ \t]*<key>CFBundleVersion</key>\s*<string>([^<]+)</string>', plist_text)
     if not m or not re.fullmatch(r'[1-9][0-9]*', m.group(1)):
         print(f"Invalid CFBundleVersion in {plist_path}: {m.group(1) if m else 'missing'}", file=sys.stderr)
         ok = False
 
-# 4. UpdateCheckerService.swift: currentAppVersionString
-ok &= check_or_update(
+# 5. UpdateCheckerService.swift: currentAppVersionString
+ok &= plan_update(
     checker_path,
-    r'(static let currentAppVersionString\s*=\s*")([^"]+)(")',
+    r'(^[ \t]*static let currentAppVersionString\s*=\s*")([^"]+)(")',
     rf'\g<1>{version}\g<3>',
     "currentAppVersionString",
 )
@@ -219,6 +316,10 @@ ok &= check_or_update(
 if not ok:
     print("Run ./scripts/sync-version.sh to synchronize versions.", file=sys.stderr)
     sys.exit(1)
+
+if mode == "apply":
+    for path, content in planned.items():
+        atomic_write(path, content)
 PY
 
 if [[ "$MODE" == "check" ]]; then
@@ -227,6 +328,7 @@ else
     echo "Synced version $VERSION (build $BUILD_NUMBER) across:"
     echo "  - VERSION"
     echo "  - engine/Cargo.toml"
+    echo "  - engine/Cargo.lock"
     echo "  - macos/Sources/LabelPlusApp/Info.plist"
     echo "  - macos/Sources/LabelPlusApp/Services/UpdateCheckerService.swift"
 fi

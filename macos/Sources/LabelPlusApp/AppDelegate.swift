@@ -9,12 +9,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var appResignActiveObserver: NSObjectProtocol?
     private var keyMonitor: Any?
     private var flagsMonitor: Any?
+    private var pointerScrollMonitor: Any?
     private var languageChangeCancellable: AnyCancellable?
     private var menuRefreshScheduled: Bool = false
     private var digitSequencer = CanvasDigitGroupSequencer()
-    private lazy var optionPreviewController = FocusOptionPreviewController { [weak self] active in
-        self?.viewModel?.viewportState.isRawImagePreviewActive = active
-    }
+    private lazy var optionPreviewController = FocusOptionPreviewController(
+        eligibilityProvider: { [weak self] in
+            self?.isOptionPreviewEligible() ?? false
+        },
+        onPreviewStateChanged: { [weak self] active in
+            guard let self, let viewModel = self.viewModel else { return }
+            if active {
+                viewModel.canvasHoverState.clear()
+            }
+            viewModel.viewportState.setRawImagePreviewActive(active)
+        }
+    )
     private let workspaceWindows = NSHashTable<NSWindow>.weakObjects()
     private let settingsWindows = NSHashTable<NSWindow>.weakObjects()
     private var hiddenSettingsDuringAnchorPick: [NSWindow] = []
@@ -28,6 +38,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.viewModel = viewModel
         viewModel.onAnchorPickingEnded = { [weak self] in
             self?.restoreSettingsAfterAnchorPicking()
+        }
+        viewModel.onResetOptionPreview = { [weak self] in
+            self?.optionPreviewController.reset()
         }
         languageChangeCancellable = viewModel.settingsStore.$appLanguage
             .dropFirst()
@@ -58,23 +71,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !settingsWindows.contains(window) {
             settingsWindows.add(window)
         }
-        let minSize = NSSize(width: 560, height: 500)
-        let maxSize = NSSize(width: 640, height: 820)
-        window.contentMinSize = minSize
-        window.contentMaxSize = maxSize
+        let minContentSize = NSSize(width: 560, height: 500)
+        let maxContentSize = NSSize(width: 640, height: 820)
+        window.contentMinSize = minContentSize
+        window.contentMaxSize = maxContentSize
 
-        // Override any oversized autosaved Settings frame (e.g. legacy 800pt width)
-        if window.contentLayoutRect.width > maxSize.width + 1 {
-            let targetWidth: CGFloat = 580
-            let currentFrame = window.frame
-            let deltaW = currentFrame.width - targetWidth
-            let newFrame = NSRect(
-                x: currentFrame.origin.x + deltaW * 0.5,
-                y: currentFrame.origin.y,
-                width: targetWidth,
-                height: max(currentFrame.height, minSize.height)
-            )
-            window.setFrame(newFrame, display: true, animate: false)
+        // Synchronously clamp both width & height (converting content -> frame via frameRect)
+        // and keep the window inside the visible screen area so legacy oversized autosaved
+        // frames (e.g. 800pt width) never flash or clip off-screen.
+        let currentFrame = window.frame
+        let currentContentSize = window.contentRect(forFrameRect: currentFrame).size
+        let clampedContentSize = NSSize(
+            width: min(max(currentContentSize.width, minContentSize.width), maxContentSize.width),
+            height: min(max(currentContentSize.height, minContentSize.height), maxContentSize.height)
+        )
+        let targetFrameSize = window.frameRect(
+            forContentRect: NSRect(origin: .zero, size: clampedContentSize)
+        ).size
+
+        var targetFrame = NSRect(
+            x: currentFrame.origin.x + (currentFrame.width - targetFrameSize.width) * 0.5,
+            y: currentFrame.maxY - targetFrameSize.height,
+            width: targetFrameSize.width,
+            height: targetFrameSize.height
+        )
+
+        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+            if targetFrame.width > visible.width {
+                targetFrame.size.width = visible.width
+            }
+            if targetFrame.height > visible.height {
+                targetFrame.size.height = visible.height
+            }
+            targetFrame.origin.x = min(max(targetFrame.origin.x, visible.minX), visible.maxX - targetFrame.width)
+            targetFrame.origin.y = min(max(targetFrame.origin.y, visible.minY), visible.maxY - targetFrame.height)
+        }
+
+        let needsResize = abs(targetFrame.width - currentFrame.width) > 0.5
+            || abs(targetFrame.height - currentFrame.height) > 0.5
+            || abs(targetFrame.origin.x - currentFrame.origin.x) > 0.5
+            || abs(targetFrame.origin.y - currentFrame.origin.y) > 0.5
+        if needsResize {
+            window.setFrame(targetFrame, display: true, animate: false)
         }
     }
 
@@ -94,9 +132,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func beginCanvasAnchorPickingFromSettings(target: CanvasAnchorTarget = .classic) {
         guard let viewModel else { return }
-        guard let mainWindow = workspaceWindows.allObjects.first(where: { $0.isVisible || $0.isMiniaturized }) else {
+        guard let mainWindow = workspaceWindows.allObjects.first(where: { $0.isVisible || $0.isMiniaturized }),
+              mainWindow.attachedSheet == nil else {
             return
         }
+
+        optionPreviewController.reset()
 
         // Collect all visible settings windows and fade them out non-destructively (Full-Screen Space safe).
         var visibleSettings: [NSWindow] = settingsWindows.allObjects.filter { $0.isVisible }
@@ -193,8 +234,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             queue: .main
         ) { [weak self] notification in
             MainActor.assumeIsolated {
-                guard let self,
-                      let trackedMenu = notification.object as? NSMenu,
+                guard let self else { return }
+                self.optionPreviewController.reset()
+                guard let trackedMenu = notification.object as? NSMenu,
                       AppMenuLocalizer.isMenuOwnedByMainMenu(trackedMenu, mainMenu: NSApp.mainMenu) else {
                     return
                 }
@@ -248,33 +290,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Long-press pure `⌥` (Option) temporary raw-manga preview in Focus proofreading mode
         flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-            guard let self, let viewModel = self.viewModel else {
+            guard let self else {
                 return event
             }
-            let keyWindow = NSApp.keyWindow
-            let isEligibleWorkspace: Bool = {
-                guard let win = keyWindow,
-                      self.isWorkspaceWindow(win),
-                      win.sheetParent == nil,
-                      win.attachedSheet == nil,
-                      !(win is NSPanel),
-                      viewModel.isFocusProofreadActive,
-                      !viewModel.viewportState.isPickingAnchor,
-                      !viewModel.snapshot.pages.isEmpty else {
-                    return false
-                }
-                return true
-            }()
-            let hasMarkedText = (keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() ?? false
+            let hasMarkedText = (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() ?? false
             self.optionPreviewController.handleFlagsChanged(
                 modifierFlags: event.modifierFlags,
-                isEligible: isEligibleWorkspace,
+                isEligible: self.isOptionPreviewEligible(),
                 hasActiveMarkedText: hasMarkedText
             )
             return event
         }
 
-        // Dispatch anchor-pick Esc, ⌘+1~9 quick category switching, and canvas-scoped shortcuts
+        // Cancel pending/active Option preview on scroll wheel (e.g. `⌥ + scroll` zoom) or mouse clicks
+        pointerScrollMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.scrollWheel, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] event in
+            self?.optionPreviewController.handlePointerOrScrollInterruption(modifierFlags: event.modifierFlags)
+            return event
+        }
+
+        // Dispatch anchor-pick modal isolation, ⌘+1~8 quick category switching, and canvas-scoped shortcuts
         // strictly inside registered workspace windows when no sheet/panel/alert is active.
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             self?.optionPreviewController.handleKeyDown(modifierFlags: event.modifierFlags)
@@ -290,21 +326,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return event
             }
 
-            // 0a. Esc cancels active one-shot canvas anchor picking regardless of responder
-            if viewModel.viewportState.isPickingAnchor, event.keyCode == 53 {
-                viewModel.cancelCanvasAnchorPicking()
+            // 0a. Active canvas anchor picking isolates ALL keyboard input (Esc cancels, other keys swallowed)
+            if viewModel.viewportState.isPickingAnchor {
+                self.digitSequencer.reset()
+                if event.keyCode == 53 {
+                    viewModel.cancelCanvasAnchorPicking()
+                }
                 return nil
             }
 
             let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
 
-            // 0b. `⌘ + 1~9` quick category switching (works even while typing in the translation editor).
-            // Only consumes digits within `1...categories.count` so `⌘9` preserves Zoom-to-Fit when < 9 groups.
+            // 0b. `⌘ + 1~8` quick category switching (works while typing in the translation editor,
+            // skips Search/Replace inputs, and never hijacks `⌘9` Zoom-to-Fit).
             if flags == .command,
+               !viewModel.searchState.isInputFocused,
                let chars = event.charactersIgnoringModifiers,
                chars.count == 1,
                let digit = Int(chars),
-               (1...9).contains(digit),
+               (1...8).contains(digit),
                digit <= viewModel.snapshot.categories.count {
                 if viewModel.applyCategoryToSelectedLabelOrActive(byNumber: digit) {
                     return nil
@@ -337,10 +377,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.digitSequencer.reset()
             }
 
-            // 2. Work mode toggle (when bound to a non-menu shortcut like bare Tab) & canvas page keys
+            // 2. Work mode toggle (disabled in Focus mode where HUD is hidden) & canvas page keys
             let modeBinding = store.binding(for: .modeToggle)
             if !modeBinding.isSafeForGlobalMenu && modeBinding.matches(event: event) {
-                viewModel.toggleWorkMode()
+                if !viewModel.isFocusProofreadActive {
+                    viewModel.toggleWorkMode()
+                }
                 return nil
             }
 
@@ -400,7 +442,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSEvent.removeMonitor(flagsMonitor)
             self.flagsMonitor = nil
         }
+        if let pointerScrollMonitor {
+            NSEvent.removeMonitor(pointerScrollMonitor)
+            self.pointerScrollMonitor = nil
+        }
         optionPreviewController.reset()
+    }
+
+    private func isOptionPreviewEligible() -> Bool {
+        guard let viewModel,
+              let win = NSApp.keyWindow,
+              isWorkspaceWindow(win),
+              win.sheetParent == nil,
+              win.attachedSheet == nil,
+              !(win is NSPanel),
+              viewModel.isFocusProofreadActive,
+              !viewModel.snapshot.pages.isEmpty else {
+            return false
+        }
+        switch viewModel.viewportState.interactionMode {
+        case .idle, .rawImagePreview:
+            break
+        case .pickingAnchor, .draggingFocusCard:
+            return false
+        }
+        if let textView = win.firstResponder as? NSTextView, textView.hasMarkedText() {
+            return false
+        }
+        return true
     }
 
     deinit {
@@ -425,6 +494,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let flagsMonitor {
             NSEvent.removeMonitor(flagsMonitor)
+        }
+        if let pointerScrollMonitor {
+            NSEvent.removeMonitor(pointerScrollMonitor)
         }
     }
 

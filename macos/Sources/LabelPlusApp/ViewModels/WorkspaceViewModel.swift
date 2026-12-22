@@ -132,6 +132,7 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var editorSelectionRequest: EditorSelectionRequest?
 
     @Published var focusEditorTrigger: Int = 0
+    @Published var editorForceSyncTrigger: Int = 0
     @Published var sessionGeneration: Int = 0
     @Published private(set) var totalCharCount: Int = 0
 
@@ -318,12 +319,27 @@ final class WorkspaceViewModel: ObservableObject {
     }
     var cachedProofreadTableKey: ProofreadTableCacheKey?
     var cachedProofreadTableRows: [ProofreadTableRow] = []
+    struct FocusNavQueueCacheKey: Equatable {
+        let sessionGeneration: Int
+        let snapshotRevision: UInt64
+        let diffCacheRevision: UInt64
+        let reviewFilter: ReviewFilterMode
+        let isProofreadSession: Bool
+    }
+    var cachedFocusNavQueueKey: FocusNavQueueCacheKey?
+    var cachedFocusNavQueue: [LabelNavigationQueue.Position] = []
+    var cachedReviewStatsGeneration: Int = -1
+    var cachedReviewStatsRevision: UInt64 = 0
+    var cachedReviewStatsPages: [PageSnapshot] = []
+    var cachedReviewPageStats: [(completed: Int, total: Int)] = []
+    var cachedReviewTotalStats: (completed: Int, total: Int) = (0, 0)
     var remainingImageConflicts: [PendingImageConflict] = []
     var lastCheckedPageNamesForMissingCount: [String] = []
     var lastCheckedImagesDirForMissingCount: URL?
     var recoveredSuggestedBaseName: String?
     var focusPreFilterAnchor: LabelNavigationQueue.Position?
     var onAnchorPickingEnded: (@MainActor () -> Void)?
+    var onResetOptionPreview: (@MainActor () -> Void)?
 
     init(
         settingsStore: AppSettingsStore? = nil,
@@ -509,8 +525,42 @@ final class WorkspaceViewModel: ObservableObject {
         return settingsStore.classicCanvasAnchor.clamped
     }
 
+    var isPickingAnchor: Bool {
+        viewportState.isPickingAnchor
+    }
+
     var isRawImagePreviewActive: Bool {
         isFocusProofreadActive && viewportState.isRawImagePreviewActive
+    }
+
+    func resetOptionPreview() {
+        onResetOptionPreview?()
+        viewportState.setRawImagePreviewActive(false)
+    }
+
+    /// Resolves active CJK IME marked-text composition before programmatic Undo/Redo/Revert or `⌘↩`:
+    /// - `commitFirst == true` (`⌘↩`): commits any in-progress IME buffer to the selected label so
+    ///   typed CJK text isn't dropped or carried into the next label.
+    /// - `commitFirst == false` (Undo/Redo/Revert): discards the stale IME composition buffer and
+    ///   bumps `editorForceSyncTrigger` so `MacTextEditor` overwrites its text view with the model.
+    func resolveActiveEditorMarkedText(commitFirst: Bool) {
+        if let app = NSApp,
+           let textView = app.keyWindow?.firstResponder as? NSTextView,
+           textView.hasMarkedText() {
+            if commitFirst {
+                textView.unmarkText()
+                let committed = textView.string
+                if currentLabel?.isDeleted == false, currentLabel?.effectiveText != committed {
+                    updateSelectedTranslation(committed)
+                }
+            } else {
+                textView.inputContext?.discardMarkedText()
+                textView.unmarkText()
+            }
+        }
+        if !commitFirst {
+            editorForceSyncTrigger &+= 1
+        }
     }
 
 
@@ -598,6 +648,13 @@ final class WorkspaceViewModel: ObservableObject {
         cachedSessionKind = newSession.sessionKind()
         cachedProofreadTableKey = nil
         cachedProofreadTableRows = []
+        cachedFocusNavQueueKey = nil
+        cachedFocusNavQueue = []
+        cachedReviewStatsGeneration = -1
+        cachedReviewStatsRevision = 0
+        cachedReviewStatsPages = []
+        cachedReviewPageStats = []
+        cachedReviewTotalStats = (0, 0)
         sessionGeneration &+= 1
         currentFileURL = fileURL
         fetchAndApplySnapshot(force: true)

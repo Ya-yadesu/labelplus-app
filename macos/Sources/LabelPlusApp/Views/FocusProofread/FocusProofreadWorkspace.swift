@@ -6,8 +6,8 @@ import SwiftUI
 /// - Expanding either side smoothly slides the panel in and proportionally yields canvas space
 ///   (identical to Classic mode's `ProportionalWorkspaceSplitView`), so users can keep sidebars open
 ///   while continuing to proofread without the drawers obscuring the canvas or floating card.
-/// - Left & Right edges inside the center canvas host symmetric expand grabbers (when collapsed) and
-///   hover-revealed collapse handles (when expanded).
+/// - Floating card drag state lives strictly inside the isolated `FocusFloatingCardOverlay` subview
+///   so 60Hz dragging never invalidates `ProportionalWorkspaceSplitView`, `CanvasView`, or sidebars.
 /// - Right panel mounts `LabelTreePanelView(showsEditorSection: false)` so `FocusProofreadCard` remains
 ///   the sole active `MacTextEditor` (strict single-editor invariant).
 struct FocusProofreadWorkspace: View {
@@ -18,22 +18,10 @@ struct FocusProofreadWorkspace: View {
     @ObservedObject var layoutState: WorkspaceLayoutState
     @Environment(\.dsAppearance) private var ds
 
-    @State private var dragStartCardOrigin: CGPoint?
-    @State private var liveDragTranslation: CGSize?
-
     init(viewModel: WorkspaceViewModel, layoutState: WorkspaceLayoutState) {
         self.viewModel = viewModel
         self.settingsStore = viewModel.settingsStore
         self.layoutState = layoutState
-    }
-
-    private var isDraggingCard: Bool {
-        dragStartCardOrigin != nil && liveDragTranslation != nil
-    }
-
-    private var cardHeightAnimation: Animation? {
-        guard !isDraggingCard else { return nil }
-        return ds.reduceMotion ? nil : .easeOut(duration: 0.14)
     }
 
     var body: some View {
@@ -73,158 +61,40 @@ struct FocusProofreadWorkspace: View {
     // MARK: - Center Focus Canvas + Floating Card + Symmetric Edge Grabber/Collapse Handles
 
     private var focusCenterCanvasArea: some View {
-        GeometryReader { geo in
-            let cardSpec = resolvedCardSpec(for: geo.size)
-            let layout = cardSpec.layout
-            let sectionHeights = cardSpec.sections
+        let leftShortcut = settingsStore.binding(for: .toggleLeftSidebar).displayString
+        let rightShortcut = settingsStore.binding(for: .toggleRightPanel).displayString
 
-            ZStack(alignment: .topLeading) {
-                // Layer 0: Canvas filling 100% of the yielding center area
-                CanvasView(
+        return CanvasStageShellView(
+            viewModel: viewModel,
+            isLeftPanelVisible: layoutState.isFocusLeftDrawerVisible,
+            isRightPanelVisible: layoutState.isFocusRightDrawerVisible,
+            leftGrabberHelp: settingsStore.f("sidebar.pages.grabber_help_fmt", leftShortcut),
+            leftCollapseHelp: settingsStore.f("sidebar.pages.collapse_help_fmt", leftShortcut),
+            rightGrabberHelp: settingsStore.f("focus.drawer.right_grabber_help_fmt", rightShortcut),
+            rightCollapseHelp: settingsStore.f("focus.drawer.right_collapse_help_fmt", rightShortcut),
+            showsWorkModeCapsule: false,
+            coordinateSpaceName: Self.coordinateSpaceName,
+            onExpandLeft: { layoutState.isFocusLeftDrawerVisible = true },
+            onCollapseLeft: { layoutState.isFocusLeftDrawerVisible = false },
+            onExpandRight: {
+                layoutState.focusRightDrawerOpenedBySearch = false
+                layoutState.isFocusRightDrawerVisible = true
+            },
+            onCollapseRight: {
+                layoutState.focusRightDrawerOpenedBySearch = false
+                layoutState.isFocusRightDrawerVisible = false
+            },
+            floatingOverlay: { viewportSize in
+                FocusFloatingCardOverlay(
                     viewModel: viewModel,
                     settingsStore: settingsStore,
-                    imageLoader: viewModel.imageLoader
+                    layoutState: layoutState,
+                    viewportState: viewModel.viewportState,
+                    viewportSize: viewportSize,
+                    coordinateSpaceName: Self.coordinateSpaceName
                 )
-                .frame(width: geo.size.width, height: geo.size.height)
-
-                // Layer 1: Zoom & Page Switcher corner capsules (stay cleanly inside the center area)
-                if viewModel.currentPage != nil {
-                    CanvasCornerHUDLayer(
-                        viewModel: viewModel,
-                        viewportState: viewModel.viewportState,
-                        viewportWidth: geo.size.width,
-                        showsWorkModeCapsule: false
-                    )
-                    .frame(width: geo.size.width, height: geo.size.height)
-                }
-
-                // Layer 2: Draggable, anchor-coupled FocusProofreadCard (hidden during anchor picking,
-                // faded out seamlessly during long-press pure `⌥` raw-manga preview without unmounting editor)
-                if !viewModel.snapshot.pages.isEmpty && !viewModel.viewportState.isPickingAnchor {
-                    FocusRawPreviewFadeContainer(viewportState: viewModel.viewportState) {
-                        FocusProofreadCard(
-                            viewModel: viewModel,
-                            layoutState: layoutState,
-                            sectionHeights: sectionHeights,
-                            cardWidth: layout.cardFrame.width,
-                            dragCoordinateSpace: Self.coordinateSpaceName,
-                            isDraggingCard: isDraggingCard,
-                            onDragChanged: { translation in
-                                if dragStartCardOrigin == nil {
-                                    dragStartCardOrigin = layout.cardFrame.origin
-                                }
-                                liveDragTranslation = translation
-                            },
-                            onDragEnded: { translation in
-                                let startOrigin = dragStartCardOrigin ?? layout.cardFrame.origin
-                                let candidateOrigin = CGPoint(
-                                    x: startOrigin.x + translation.width,
-                                    y: startOrigin.y + translation.height
-                                )
-                                let rawRelative = FocusProofreadLayout.relativeOffset(
-                                    forCardOrigin: candidateOrigin,
-                                    anchor: settingsStore.focusCanvasAnchor,
-                                    viewportSize: geo.size
-                                )
-                                let clampedLayout = FocusProofreadLayout.computeLayout(
-                                    FocusCardLayoutInput(
-                                        viewportSize: geo.size,
-                                        preferredAnchor: settingsStore.focusCanvasAnchor,
-                                        preferredSide: layoutState.focusCardSide,
-                                        desiredCardHeight: sectionHeights.totalCardHeight,
-                                        customRelativeOffset: rawRelative
-                                    )
-                                )
-                                let persistedRelative = FocusProofreadLayout.relativeOffset(
-                                    forCardOrigin: clampedLayout.cardFrame.origin,
-                                    anchor: settingsStore.focusCanvasAnchor,
-                                    viewportSize: geo.size
-                                )
-                                dragStartCardOrigin = nil
-                                liveDragTranslation = nil
-                                layoutState.focusCardCustomOffset = persistedRelative
-                                layoutState.focusCardSide = (clampedLayout.placement == .leading) ? .leading : .trailing
-                            },
-                            onResetPosition: {
-                                dragStartCardOrigin = nil
-                                liveDragTranslation = nil
-                                withAnimation(ds.fastAnimation) {
-                                    layoutState.resetFocusCardOffset()
-                                }
-                            }
-                        )
-                    }
-                    .frame(width: layout.cardFrame.width, height: layout.cardFrame.height)
-                    .offset(x: layout.cardFrame.minX, y: layout.cardFrame.minY)
-                    .animation(cardHeightAnimation, value: layout.cardFrame.height)
-                    .animation(cardHeightAnimation, value: layout.placement)
-                }
-
-                // Layer 3: Symmetric Left & Right Edge Handles inside the canvas boundary
-                // - Collapsed: subtle frosted vertical grabber; hover reveals arrow to expand
-                // - Expanded: invisible at rest; hover reveals arrow to collapse (identical to Classic mode)
-                HStack(spacing: 0) {
-                    if layoutState.isFocusLeftDrawerVisible {
-                        CanvasLeftCollapseHandle(
-                            helpText: settingsStore.f(
-                                "sidebar.pages.collapse_help_fmt",
-                                settingsStore.binding(for: .toggleLeftSidebar).displayString
-                            )
-                        ) {
-                            layoutState.isFocusLeftDrawerVisible = false
-                        }
-                    } else {
-                        CanvasLeftGrabberHandle(
-                            helpText: settingsStore.f(
-                                "sidebar.pages.grabber_help_fmt",
-                                settingsStore.binding(for: .toggleLeftSidebar).displayString
-                            )
-                        ) {
-                            layoutState.isFocusLeftDrawerVisible = true
-                        }
-                    }
-
-                    Spacer(minLength: 0)
-
-                    if layoutState.isFocusRightDrawerVisible {
-                        CanvasRightCollapseHandle(
-                            helpText: settingsStore.f(
-                                "focus.drawer.right_collapse_help_fmt",
-                                settingsStore.binding(for: .toggleRightPanel).displayString
-                            )
-                        ) {
-                            layoutState.focusRightDrawerOpenedBySearch = false
-                            layoutState.isFocusRightDrawerVisible = false
-                        }
-                    } else {
-                        CanvasRightGrabberHandle(
-                            helpText: settingsStore.f(
-                                "focus.drawer.right_grabber_help_fmt",
-                                settingsStore.binding(for: .toggleRightPanel).displayString
-                            )
-                        ) {
-                            layoutState.focusRightDrawerOpenedBySearch = false
-                            layoutState.isFocusRightDrawerVisible = true
-                        }
-                    }
-                }
-                .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
             }
-            .coordinateSpace(name: Self.coordinateSpaceName)
-            .onAppear {
-                syncEffectiveAnchor(layout.effectiveCanvasAnchor, recenterIfChanged: false)
-                if viewModel.currentLabel != nil {
-                    viewModel.requestAutoCenterOnCurrentLabel(animated: false)
-                }
-            }
-            .onChange(of: layout.effectiveCanvasAnchor) { newAnchor in
-                syncEffectiveAnchor(newAnchor, recenterIfChanged: true)
-            }
-            .onDisappear {
-                viewModel.viewportState.focusEffectiveAnchor = nil
-                viewModel.viewportState.isRawImagePreviewActive = false
-            }
-        }
+        )
     }
 
     private var rightDrawerHeader: some View {
@@ -255,6 +125,140 @@ struct FocusProofreadWorkspace: View {
         .frame(height: DS.Metrics.subBarHeight)
         .background(ds.subHeaderFill)
     }
+}
+
+/// Isolated subview owning the floating card's `@GestureState` drag lifecycle so 60Hz drags:
+/// - Never redraw `FocusProofreadWorkspace`, `ProportionalWorkspaceSplitView`, or `CanvasView`.
+/// - Auto-reset cleanly if interrupted by `⌘Tab`, system alert, or gesture cancellation.
+/// - Suppress `focusEffectiveAnchor` recentering while dragging off bottom-dock to prevent
+///   the canvas from shifting underneath the pointer mid-drag.
+/// - Synchronously write `focusEffectiveAnchor` on `onAppear` before requesting first-frame centering.
+private struct FocusFloatingCardOverlay: View {
+    @ObservedObject var viewModel: WorkspaceViewModel
+    @ObservedObject var settingsStore: AppSettingsStore
+    @ObservedObject var layoutState: WorkspaceLayoutState
+    @ObservedObject var viewportState: CanvasViewportState
+    let viewportSize: CGSize
+    let coordinateSpaceName: String
+
+    @Environment(\.dsAppearance) private var ds
+    @State private var dragStartCardOrigin: CGPoint?
+    @GestureState private var liveDragTranslation: CGSize? = nil
+
+    private var isDraggingCard: Bool {
+        liveDragTranslation != nil
+    }
+
+    private var cardHeightAnimation: Animation? {
+        guard !isDraggingCard else { return nil }
+        return ds.reduceMotion ? nil : .easeOut(duration: 0.14)
+    }
+
+    var body: some View {
+        let cardSpec = resolvedCardSpec(for: viewportSize)
+        let layout = cardSpec.layout
+        let sectionHeights = cardSpec.sections
+
+        Group {
+            if !viewModel.snapshot.pages.isEmpty && !viewportState.isPickingAnchor {
+                FocusRawPreviewFadeContainer(viewportState: viewportState) {
+                    FocusProofreadCard(
+                        viewModel: viewModel,
+                        layoutState: layoutState,
+                        sectionHeights: sectionHeights,
+                        cardWidth: layout.cardFrame.width,
+                        dragCoordinateSpace: coordinateSpaceName,
+                        dragTranslationState: $liveDragTranslation,
+                        isDraggingCard: isDraggingCard,
+                        onDragChanged: { _ in
+                            if dragStartCardOrigin == nil {
+                                dragStartCardOrigin = layout.cardFrame.origin
+                                viewModel.resetOptionPreview()
+                                viewportState.setDraggingFocusCard(true)
+                            }
+                        },
+                        onDragEnded: { translation in
+                            let startOrigin = dragStartCardOrigin ?? layout.cardFrame.origin
+                            let candidateOrigin = CGPoint(
+                                x: startOrigin.x + translation.width,
+                                y: startOrigin.y + translation.height
+                            )
+                            let rawRelative = FocusProofreadLayout.relativeOffset(
+                                forCardOrigin: candidateOrigin,
+                                anchor: settingsStore.focusCanvasAnchor,
+                                viewportSize: viewportSize
+                            )
+                            let clampedLayout = FocusProofreadLayout.computeLayout(
+                                FocusCardLayoutInput(
+                                    viewportSize: viewportSize,
+                                    preferredAnchor: settingsStore.focusCanvasAnchor,
+                                    preferredSide: layoutState.focusCardSide,
+                                    desiredCardHeight: sectionHeights.totalCardHeight,
+                                    customRelativeOffset: rawRelative
+                                )
+                            )
+                            let persistedRelative = FocusProofreadLayout.relativeOffset(
+                                forCardOrigin: clampedLayout.cardFrame.origin,
+                                anchor: settingsStore.focusCanvasAnchor,
+                                viewportSize: viewportSize
+                            )
+                            dragStartCardOrigin = nil
+                            viewportState.setDraggingFocusCard(false)
+                            layoutState.focusCardCustomOffset = persistedRelative
+                            layoutState.focusCardSide = (clampedLayout.placement == .leading) ? .leading : .trailing
+                            syncEffectiveAnchor(clampedLayout.effectiveCanvasAnchor, recenterIfChanged: true)
+                        },
+                        onResetPosition: {
+                            dragStartCardOrigin = nil
+                            viewportState.setDraggingFocusCard(false)
+                            withAnimation(ds.fastAnimation) {
+                                layoutState.resetFocusCardOffset()
+                            }
+                        }
+                    )
+                }
+                .frame(width: layout.cardFrame.width, height: layout.cardFrame.height)
+                .offset(x: layout.cardFrame.minX, y: layout.cardFrame.minY)
+                .animation(cardHeightAnimation, value: layout.cardFrame.height)
+                .animation(cardHeightAnimation, value: layout.placement)
+            }
+        }
+        .onAppear {
+            layoutState.lastFocusCardWidth = layout.cardFrame.width
+            // Set effective anchor synchronously BEFORE requesting first-frame auto-center so
+            // narrow bottom-dock never centers at y = 0.50 behind the floating card on frame 1.
+            viewportState.focusEffectiveAnchor = layout.effectiveCanvasAnchor
+            if viewModel.currentLabel != nil {
+                viewModel.requestAutoCenterOnCurrentLabel(animated: false)
+            }
+        }
+        .onChange(of: layout.cardFrame.width) { newWidth in
+            layoutState.lastFocusCardWidth = newWidth
+        }
+        .onChange(of: layout.effectiveCanvasAnchor) { newAnchor in
+            guard !isDraggingCard else { return }
+            syncEffectiveAnchor(newAnchor, recenterIfChanged: true)
+        }
+        .onChange(of: isDraggingCard) { dragging in
+            if !dragging {
+                // Handles abrupt gesture interruption (e.g. ⌘Tab) where onEnded never fires
+                if dragStartCardOrigin != nil {
+                    dragStartCardOrigin = nil
+                }
+                if viewportState.isDraggingFocusCard {
+                    viewportState.setDraggingFocusCard(false)
+                }
+                let postDragSpec = resolvedCardSpec(for: viewportSize)
+                syncEffectiveAnchor(postDragSpec.layout.effectiveCanvasAnchor, recenterIfChanged: true)
+            }
+        }
+        .onDisappear {
+            dragStartCardOrigin = nil
+            viewportState.focusEffectiveAnchor = nil
+            viewportState.setDraggingFocusCard(false)
+            viewModel.resetOptionPreview()
+        }
+    }
 
     private func activeCustomOffset(for viewportSize: CGSize) -> CGSize? {
         if let startOrigin = dragStartCardOrigin, let translation = liveDragTranslation {
@@ -276,7 +280,6 @@ struct FocusProofreadWorkspace: View {
     ) -> (layout: FocusCardLayoutResult, sections: FocusCardSectionHeights) {
         let currentCustomOffset = activeCustomOffset(for: viewportSize)
 
-        // Pass 1: resolve horizontal placement, cardWidth, and maxCardHeight (height-independent!).
         let probeLayout = FocusProofreadLayout.computeLayout(
             FocusCardLayoutInput(
                 viewportSize: viewportSize,
@@ -321,8 +324,6 @@ struct FocusProofreadWorkspace: View {
             )
         }
 
-        // Pass 2: compute final frame using measured totalCardHeight (top edge stays invariant on side/custom dock;
-        // bottom edge stays invariant on bottom dock).
         let finalLayout = FocusProofreadLayout.computeLayout(
             FocusCardLayoutInput(
                 viewportSize: viewportSize,
@@ -336,11 +337,11 @@ struct FocusProofreadWorkspace: View {
     }
 
     private func syncEffectiveAnchor(_ anchor: CanvasViewportAnchor, recenterIfChanged: Bool) {
-        guard viewModel.viewportState.focusEffectiveAnchor != anchor else { return }
+        guard viewportState.focusEffectiveAnchor != anchor else { return }
         DispatchQueue.main.async {
-            guard viewModel.isFocusProofreadActive else { return }
-            if viewModel.viewportState.focusEffectiveAnchor != anchor {
-                viewModel.viewportState.focusEffectiveAnchor = anchor
+            guard viewModel.isFocusProofreadActive, !viewportState.isDraggingFocusCard else { return }
+            if viewportState.focusEffectiveAnchor != anchor {
+                viewportState.focusEffectiveAnchor = anchor
                 if recenterIfChanged && viewModel.currentLabel != nil {
                     viewModel.requestAutoCenterOnCurrentLabel(animated: true)
                 }

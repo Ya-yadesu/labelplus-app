@@ -510,5 +510,48 @@ final class RecentInteractionRegressionTests: XCTestCase {
         XCTAssertEqual(vm.selectedPageIndex, 0)
         XCTAssertEqual(vm.selectedLabelIndex, 1)
         XCTAssertEqual(vm.currentLabel?.runtimeId, p0L1ID)
+
+        // 4. Batch confirmAll when ONLY 1 unconfirmed label remains on the page -> undo still does NOT jump away
+        vm.selectLabel(0, focusEditor: false, centerCanvas: false)
+        vm.toggleReviewCompletedOnSelectedLabel() // p0L0 confirmed; only p0L1 remains unconfirmed on page 0
+        vm.selectLabel(0, focusEditor: false, centerCanvas: false)
+        vm.markCurrentPageReviewCompleted() // confirms only p0L1
+        XCTAssertTrue(vm.snapshot.pages[0].labels[1].proofreadConfirmed)
+        vm.undo()
+        XCTAssertFalse(vm.snapshot.pages[0].labels[1].proofreadConfirmed)
+        XCTAssertEqual(vm.selectedPageIndex, 0)
+        XCTAssertEqual(vm.selectedLabelIndex, 0)
+        XCTAssertEqual(vm.currentLabel?.runtimeId, p0L0ID)
+
+        // 5. Batch confirmAllPages when ONLY 1 unconfirmed label remains in the entire project -> undo does NOT jump
+        vm.selectLabel(1, focusEditor: false, centerCanvas: false)
+        vm.toggleReviewCompletedOnSelectedLabel() // now only p1L0 is unconfirmed in whole project
+        vm.selectPage(0, selectingLabel: 0)
+        vm.markAllProjectReviewCompleted()
+        XCTAssertTrue(vm.snapshot.pages[1].labels[0].proofreadConfirmed)
+        vm.undo()
+        XCTAssertFalse(vm.snapshot.pages[1].labels[0].proofreadConfirmed)
+        XCTAssertEqual(vm.selectedPageIndex, 0)
+        XCTAssertEqual(vm.selectedLabelIndex, 0)
+        XCTAssertEqual(vm.currentLabel?.runtimeId, p0L0ID)
+
+        // 6. Redo re-confirming the currently selected label under `.unreviewed` advances to the next unreviewed label
+        vm.selectLabel(1, focusEditor: false, centerCanvas: false)
+        vm.undo() // unconfirm p0L1 (p0L1 is now unconfirmed; p1L0 is also unconfirmed)
+        XCTAssertEqual(vm.selectedPageIndex, 0)
+        XCTAssertEqual(vm.selectedLabelIndex, 1)
+        XCTAssertFalse(vm.snapshot.pages[0].labels[1].proofreadConfirmed)
+
+        vm.redo() // re-confirms p0L1 -> should advance across pages to p1L0 under `.unreviewed`
+        XCTAssertTrue(vm.snapshot.pages[0].labels[1].proofreadConfirmed)
+        XCTAssertEqual(vm.selectedPageIndex, 1)
+        XCTAssertEqual(vm.selectedLabelIndex, 0)
+        XCTAssertEqual(vm.currentLabel?.runtimeId, p1L0ID)
+
+        // 7. Standard session rejects session-backed proofread diff calls & negative page index throws
+        let stdSession = DocumentSession()
+        XCTAssertThrowsError(try ProofreadTableBuilder.buildV2ProjectDiff(session: stdSession))
+        XCTAssertThrowsError(try ProofreadTableBuilder.buildV2PageDiff(session: stdSession, pageIndex: 0))
+        XCTAssertThrowsError(try ProofreadTableBuilder.buildV2PageDiff(session: vm.session, pageIndex: -1))
     }
 }

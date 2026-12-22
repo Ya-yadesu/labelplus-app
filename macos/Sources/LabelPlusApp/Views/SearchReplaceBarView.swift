@@ -93,9 +93,13 @@ struct SearchReplaceBarView: View {
     @ObservedObject var searchState: SearchReplaceState
     var showsInlineMatchListToggle: Bool = true
     @Environment(\.dsAppearance) private var ds
+    private enum SearchInputField: Hashable {
+        case find
+        case replace
+    }
+
     @State private var showMatchList: Bool = false
-    @State private var hoveredMatchIndex: Int?
-    @FocusState private var isSearchFieldFocused: Bool
+    @FocusState private var focusedField: SearchInputField?
 
     private var settingsStore: AppSettingsStore {
         viewModel.settingsStore
@@ -127,7 +131,10 @@ struct SearchReplaceBarView: View {
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.small)
                         .frame(minWidth: 96, maxWidth: .infinity)
-                        .focused($isSearchFieldFocused)
+                        .focused($focusedField, equals: .find)
+                        .onExitCommand {
+                            viewModel.closeSearchReplaceBar()
+                        }
                         .onSubmit {
                             viewModel.findNextSearchMatch()
                         }
@@ -182,8 +189,8 @@ struct SearchReplaceBarView: View {
 
                     DSIconButton(
                         systemImage: "xmark",
-                        accessibilityLabel: "关闭查找与替换",
-                        helpText: "关闭查找与替换 (⌘F)",
+                        accessibilityLabel: settingsStore.t("snr.close"),
+                        helpText: settingsStore.t("snr.close_help"),
                         size: 22,
                         iconSize: 10
                     ) {
@@ -197,6 +204,10 @@ struct SearchReplaceBarView: View {
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.small)
                         .frame(minWidth: 96, maxWidth: .infinity)
+                        .focused($focusedField, equals: .replace)
+                        .onExitCommand {
+                            viewModel.closeSearchReplaceBar()
+                        }
                         .onSubmit {
                             viewModel.replaceCurrentSearchMatch()
                         }
@@ -225,8 +236,8 @@ struct SearchReplaceBarView: View {
                         isActive: !searchState.ignoreCase,
                         accessibilityLabel: settingsStore.t("snr.ignore_case"),
                         helpText: searchState.ignoreCase
-                            ? "当前：忽略大小写（点击切换为区分大小写）"
-                            : "当前：区分大小写（点击切换为忽略大小写）"
+                            ? settingsStore.t("snr.case_ignore_help")
+                            : settingsStore.t("snr.case_sensitive_help")
                     ) {
                         searchState.ignoreCase.toggle()
                     }
@@ -267,7 +278,7 @@ struct SearchReplaceBarView: View {
                             HStack(spacing: DS.Spacing.xs) {
                                 Image(systemName: showMatchList ? "list.bullet.indent" : "list.bullet")
                                     .font(.system(size: 10, weight: .medium))
-                                Text(showMatchList ? "收起结果" : "结果列表")
+                                Text(showMatchList ? settingsStore.t("snr.collapse_results") : settingsStore.t("snr.show_results"))
                                     .font(DS.Typography.micro)
                             }
                             .foregroundStyle(showMatchList ? DS.Colors.accent : DS.Colors.textSecondary)
@@ -293,42 +304,40 @@ struct SearchReplaceBarView: View {
                     LazyVStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                         ForEach(Array(searchState.matches.enumerated()), id: \.element.id) { idx, match in
                             let isCurrent = searchState.currentMatchIndex == idx
-                            let isHovered = hoveredMatchIndex == idx
-                            HStack(spacing: DS.Spacing.xs + 2) {
-                                Text("\(match.pageName) · #\(match.labelIndex + 1)")
-                                    .font(DS.Typography.microDigits)
-                                    .foregroundStyle(isCurrent ? DS.Colors.textPrimary : DS.Colors.textSecondary)
-                                    .frame(maxWidth: 112, alignment: .leading)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Text(match.previewSnippet)
-                                    .font(DS.Typography.caption)
-                                    .foregroundStyle(DS.Colors.textPrimary)
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, DS.Spacing.sm)
-                            .padding(.vertical, DS.Spacing.xs)
-                            .background(
-                                RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
-                                    .fill(
-                                        isCurrent
-                                            ? ds.searchActiveMatchRowOverlay
-                                            : (isHovered ? ds.hoverFill : Color.clear)
-                                    )
-                            )
-                            .overlay {
-                                if isCurrent {
-                                    RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
-                                        .strokeBorder(ds.searchMatchRowBorder, lineWidth: 0.75)
+                            HoverableRowContainer { isHovered in
+                                HStack(spacing: DS.Spacing.xs + 2) {
+                                    Text("\(match.pageName) · #\(match.labelIndex + 1)")
+                                        .font(DS.Typography.microDigits)
+                                        .foregroundStyle(isCurrent ? DS.Colors.textPrimary : DS.Colors.textSecondary)
+                                        .frame(maxWidth: 112, alignment: .leading)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Text(match.previewSnippet)
+                                        .font(DS.Typography.caption)
+                                        .foregroundStyle(DS.Colors.textPrimary)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 0)
                                 }
-                            }
-                            .contentShape(Rectangle())
-                            .onHover { hovering in
-                                hoveredMatchIndex = hovering ? idx : (hoveredMatchIndex == idx ? nil : hoveredMatchIndex)
-                            }
-                            .onTapGesture {
-                                viewModel.jumpToSearchMatch(at: idx)
+                                .padding(.horizontal, DS.Spacing.sm)
+                                .padding(.vertical, DS.Spacing.xs)
+                                .background(
+                                    RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
+                                        .fill(
+                                            isCurrent
+                                                ? ds.searchActiveMatchRowOverlay
+                                                : (isHovered ? ds.hoverFill : Color.clear)
+                                        )
+                                )
+                                .overlay {
+                                    if isCurrent {
+                                        RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
+                                            .strokeBorder(ds.searchMatchRowBorder, lineWidth: 0.75)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    viewModel.jumpToSearchMatch(at: idx)
+                                }
                             }
                         }
                     }
@@ -339,27 +348,37 @@ struct SearchReplaceBarView: View {
                 .background(ds.panelBackground)
             }
         }
+        .onExitCommand {
+            viewModel.closeSearchReplaceBar()
+        }
         .onAppear {
             if searchState.isShowing {
                 DispatchQueue.main.async {
-                    isSearchFieldFocused = true
+                    focusedField = .find
                 }
             }
+        }
+        .onChange(of: focusedField) { field in
+            searchState.isInputFocused = (field != nil)
+        }
+        .onDisappear {
+            searchState.isInputFocused = false
         }
         .onChange(of: searchState.focusTrigger) { _ in
             if searchState.isShowing {
                 DispatchQueue.main.async {
-                    isSearchFieldFocused = true
+                    focusedField = .find
                 }
             }
         }
         .onChange(of: searchState.isShowing) { isShowing in
             if isShowing {
                 DispatchQueue.main.async {
-                    isSearchFieldFocused = true
+                    focusedField = .find
                 }
             } else {
-                isSearchFieldFocused = false
+                focusedField = nil
+                searchState.isInputFocused = false
             }
         }
         .onChange(of: searchState.searchQuery) { _ in

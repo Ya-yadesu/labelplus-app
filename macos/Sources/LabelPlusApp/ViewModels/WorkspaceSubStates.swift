@@ -22,6 +22,9 @@ final class SearchReplaceState: ObservableObject {
     }
     @Published var currentMatchIndex: Int?
     @Published var regexError: String?
+    /// Tracks whether either Find or Replace text field in `SearchReplaceBarView` holds keyboard focus,
+    /// so global `⌘+1~8` category switching never hijacks search input focus.
+    var isInputFocused: Bool = false
 
     /// Cached runtime IDs that contain at least one search match (O(1) lookup for label list rows).
     private(set) var matchedRuntimeIDs: Set<UInt64> = []
@@ -111,6 +114,15 @@ enum CanvasAnchorTarget: Equatable {
     case focus
 }
 
+/// Single mutually-exclusive interaction overlay mode on the canvas so anchor picking,
+/// long-press `⌥` raw-manga preview, and floating card dragging can never overlap or race.
+enum CanvasInteractionOverlayMode: Equatable {
+    case idle
+    case pickingAnchor(CanvasAnchorTarget)
+    case rawImagePreview
+    case draggingFocusCard
+}
+
 /// Narrow action closures injected into `SettingsView` so Settings tabs never depend
 /// directly on `WorkspaceViewModel`.
 struct SettingsActions {
@@ -137,10 +149,63 @@ final class CanvasViewportState: ObservableObject {
     @Published var scale: Double = 0.8
     @Published var viewportSize: CGSize = .zero
     @Published var centerRequest: CanvasCenterRequest?
-    @Published var isPickingAnchor: Bool = false
-    var pickingAnchorTarget: CanvasAnchorTarget = .classic
+    /// Single source of truth for mutually-exclusive canvas interaction overlays.
+    @Published var interactionMode: CanvasInteractionOverlayMode = .idle
     /// Effective anchor computed by `FocusProofreadLayout` (e.g. shifted to `y = 0.32` on narrow bottom-dock).
     @Published var focusEffectiveAnchor: CanvasViewportAnchor?
+    /// True while the hosting macOS workspace window is in native full-screen mode (toolbar auto-hidden).
+    @Published var isWindowFullScreen: Bool = false
+
+    var isPickingAnchor: Bool {
+        if case .pickingAnchor = interactionMode { return true }
+        return false
+    }
+
+    var pickingAnchorTarget: CanvasAnchorTarget {
+        if case .pickingAnchor(let target) = interactionMode { return target }
+        return .classic
+    }
+
     /// True while user long-presses pure `⌥` in Focus mode to temporarily fade floating card & pins.
-    @Published var isRawImagePreviewActive: Bool = false
+    var isRawImagePreviewActive: Bool {
+        interactionMode == .rawImagePreview
+    }
+
+    var isDraggingFocusCard: Bool {
+        interactionMode == .draggingFocusCard
+    }
+
+    func enterAnchorPicking(_ target: CanvasAnchorTarget) {
+        interactionMode = .pickingAnchor(target)
+    }
+
+    func exitAnchorPicking() {
+        if isPickingAnchor {
+            interactionMode = .idle
+        }
+    }
+
+    func setRawImagePreviewActive(_ active: Bool) {
+        if active {
+            guard interactionMode == .idle else { return }
+            interactionMode = .rawImagePreview
+        } else if interactionMode == .rawImagePreview {
+            interactionMode = .idle
+        }
+    }
+
+    func setDraggingFocusCard(_ dragging: Bool) {
+        if dragging {
+            guard !isPickingAnchor else { return }
+            interactionMode = .draggingFocusCard
+        } else if interactionMode == .draggingFocusCard {
+            interactionMode = .idle
+        }
+    }
+
+    func resetInteractionMode() {
+        if interactionMode != .idle {
+            interactionMode = .idle
+        }
+    }
 }

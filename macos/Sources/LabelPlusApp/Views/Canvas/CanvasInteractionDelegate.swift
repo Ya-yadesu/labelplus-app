@@ -18,6 +18,7 @@ protocol CanvasInteractionDelegate: AnyObject {
     var reviewMode: ReviewSessionMode { get }
     var isFocusProofreadActive: Bool { get }
     var activeCanvasAnchor: CanvasViewportAnchor { get }
+    var isPickingAnchor: Bool { get }
     var isRawImagePreviewActive: Bool { get }
     var selectedLabelIndex: Int? { get set }
     var markedLabelIDs: Set<UInt64> { get }
@@ -54,6 +55,7 @@ protocol CanvasInteractionDelegate: AnyObject {
 extension CanvasInteractionDelegate {
     var isFocusProofreadActive: Bool { false }
     var activeCanvasAnchor: CanvasViewportAnchor { .center }
+    var isPickingAnchor: Bool { false }
     var isRawImagePreviewActive: Bool { false }
 
     func addLabel(x: Double, y: Double) {

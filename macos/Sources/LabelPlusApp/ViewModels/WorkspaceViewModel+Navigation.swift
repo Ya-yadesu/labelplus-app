@@ -73,6 +73,7 @@ extension WorkspaceViewModel {
     // MARK: - Mode, Scale & Navigation
 
     func toggleWorkMode() {
+        guard !isFocusProofreadActive else { return }
         workMode = workMode.toggled
         viewMode = (workMode == .input)
             ? settingsStore.inputModeDefaultViewMode
@@ -106,7 +107,7 @@ extension WorkspaceViewModel {
         return true
     }
 
-    /// Quick-switches category via `⌘ + 1~9`: updates the selected active label's category
+    /// Quick-switches category via `⌘ + 1~8`: updates the selected active label's category
     /// when a label is selected, and always syncs `activeCategoryIndex`.
     @discardableResult
     func applyCategoryToSelectedLabelOrActive(byNumber oneBasedNumber: Int) -> Bool {
@@ -131,23 +132,25 @@ extension WorkspaceViewModel {
     // MARK: - Custom Canvas Anchor Picking
 
     func beginCanvasAnchorPicking(target: CanvasAnchorTarget? = nil) {
+        resetOptionPreview()
         canvasHoverState.clear()
-        viewportState.pickingAnchorTarget = target ?? (isFocusProofreadActive ? .focus : .classic)
-        viewportState.isPickingAnchor = true
+        let resolvedTarget = target ?? (isFocusProofreadActive ? .focus : .classic)
+        viewportState.enterAnchorPicking(resolvedTarget)
     }
 
     func commitPickedCanvasAnchor(_ rawAnchor: CanvasViewportAnchor) {
         let clamped = rawAnchor.clamped
-        switch viewportState.pickingAnchorTarget {
+        let target = viewportState.pickingAnchorTarget
+        switch target {
         case .focus:
             settingsStore.focusCanvasAnchor = clamped
         case .classic:
             settingsStore.classicCanvasAnchor = clamped
+            if !settingsStore.autoCenterLabel {
+                settingsStore.autoCenterLabel = true
+            }
         }
-        if !settingsStore.autoCenterLabel {
-            settingsStore.autoCenterLabel = true
-        }
-        viewportState.isPickingAnchor = false
+        viewportState.exitAnchorPicking()
         if currentLabel != nil {
             requestAutoCenterOnCurrentLabel(animated: true)
         }
@@ -159,7 +162,7 @@ extension WorkspaceViewModel {
 
     func cancelCanvasAnchorPicking() {
         guard viewportState.isPickingAnchor else { return }
-        viewportState.isPickingAnchor = false
+        viewportState.exitAnchorPicking()
         onAnchorPickingEnded?()
     }
 
@@ -357,7 +360,7 @@ extension WorkspaceViewModel {
             ) else { return }
             isFocusQueueCompleted = false
             if selectedPageIndex != dest.pageIndex {
-                selectPage(dest.pageIndex, selection: .exact(dest.labelIndex))
+                selectPage(dest.pageIndex, selectingLabel: dest.labelIndex)
                 if isFocusProofreadActive {
                     focusEditorTrigger &+= 1
                 }
@@ -408,7 +411,7 @@ extension WorkspaceViewModel {
             }
             isFocusQueueCompleted = false
             if selectedPageIndex != dest.pageIndex {
-                selectPage(dest.pageIndex, selection: .exact(dest.labelIndex))
+                selectPage(dest.pageIndex, selectingLabel: dest.labelIndex)
                 if isFocusProofreadActive {
                     focusEditorTrigger &+= 1
                 }

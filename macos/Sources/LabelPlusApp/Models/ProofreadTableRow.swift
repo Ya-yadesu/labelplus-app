@@ -91,8 +91,8 @@ enum ProofreadTableBuilder {
 
     // MARK: - v2 Proofread Project Diff Facades (Engine-Backed)
 
-    static func buildV2ProjectDiff(session: DocumentSession) -> ProjectDiffSnapshot {
-        session.proofreadProjectDiff()
+    static func buildV2ProjectDiff(session: DocumentSession) throws -> ProjectDiffSnapshot {
+        try session.proofreadProjectDiff()
     }
 
     static func buildV2ProjectDiff(snapshot: ProjectSnapshot) -> ProjectDiffSnapshot {
@@ -102,9 +102,11 @@ enum ProofreadTableBuilder {
     static func buildV2PageDiff(
         session: DocumentSession,
         pageIndex: Int
-    ) -> PageDiffSnapshot? {
-        guard pageIndex >= 0 else { return nil }
-        return try? session.proofreadPageDiff(pageIndex: UInt32(pageIndex))
+    ) throws -> PageDiffSnapshot {
+        guard let index = UInt32(exactly: pageIndex) else {
+            throw EngineError.InvalidArgument(message: "Invalid page index: \(pageIndex)")
+        }
+        return try session.proofreadPageDiff(pageIndex: index)
     }
 
     static func buildV2PageDiff(

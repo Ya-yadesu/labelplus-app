@@ -71,6 +71,8 @@ extension WorkspaceViewModel {
             return
         }
         if case .v2SoftDeleted(let rawIdx) = row.restoreAction {
+            isFocusQueueCompleted = false
+            focusPreFilterAnchor = nil
             selectedLabelIndex = rawIdx
             isEditorExpanded = true
             requestAutoCenterOnCurrentLabel(animated: true)
@@ -97,23 +99,7 @@ extension WorkspaceViewModel {
         isProofreadSession && completedReviewLabelIDs.contains(runtimeID)
     }
 
-    var reviewCompletionStats: (completed: Int, total: Int) {
-        var total = 0
-        var completed = 0
-        for page in snapshot.pages {
-            for label in page.labels where !label.isDeleted {
-                total += 1
-                if label.proofreadConfirmed {
-                    completed += 1
-                }
-            }
-        }
-        return (completed, total)
-    }
-
-    /// Per-page proofread completion counts shared by both `reviewStatsStrip` and thumbnail subtitles (C4).
-    /// Soft-deleted labels are excluded from both `completed` and `total`; empty pages yield `(0, 0)`.
-    func reviewStats(for page: PageSnapshot) -> (completed: Int, total: Int) {
+    private static func computePageReviewStats(_ page: PageSnapshot) -> (completed: Int, total: Int) {
         var total = 0
         var completed = 0
         for label in page.labels where !label.isDeleted {
@@ -123,6 +109,71 @@ extension WorkspaceViewModel {
             }
         }
         return (completed, total)
+    }
+
+    /// Incrementally maintains per-page and project-wide review completion stats keyed by
+    /// `(sessionGeneration, snapshot.revision)`. Reads within the same revision are O(1),
+    /// and edits on a single page only re-scan that page rather than the entire project.
+    private func ensureReviewStatsCacheFresh() {
+        let rev = snapshot.revision
+        if cachedReviewStatsGeneration == sessionGeneration && cachedReviewStatsRevision == rev {
+            return
+        }
+
+        if cachedReviewStatsGeneration == sessionGeneration
+            && cachedReviewStatsPages.count == snapshot.pages.count
+            && cachedReviewPageStats.count == snapshot.pages.count {
+            var totalCompleted = cachedReviewTotalStats.completed
+            var totalCount = cachedReviewTotalStats.total
+            for idx in snapshot.pages.indices {
+                let currentPage = snapshot.pages[idx]
+                if currentPage != cachedReviewStatsPages[idx] {
+                    let oldStats = cachedReviewPageStats[idx]
+                    let newStats = Self.computePageReviewStats(currentPage)
+                    totalCompleted += newStats.completed - oldStats.completed
+                    totalCount += newStats.total - oldStats.total
+                    cachedReviewPageStats[idx] = newStats
+                    cachedReviewStatsPages[idx] = currentPage
+                }
+            }
+            cachedReviewTotalStats = (totalCompleted, totalCount)
+            cachedReviewStatsRevision = rev
+            return
+        }
+
+        var pageStats: [(completed: Int, total: Int)] = []
+        pageStats.reserveCapacity(snapshot.pages.count)
+        var totalCompleted = 0
+        var totalCount = 0
+        for page in snapshot.pages {
+            let stats = Self.computePageReviewStats(page)
+            pageStats.append(stats)
+            totalCompleted += stats.completed
+            totalCount += stats.total
+        }
+        cachedReviewStatsGeneration = sessionGeneration
+        cachedReviewStatsRevision = rev
+        cachedReviewStatsPages = snapshot.pages
+        cachedReviewPageStats = pageStats
+        cachedReviewTotalStats = (totalCompleted, totalCount)
+    }
+
+    var reviewCompletionStats: (completed: Int, total: Int) {
+        ensureReviewStatsCacheFresh()
+        return cachedReviewTotalStats
+    }
+
+    /// Per-page proofread completion counts shared by both `reviewStatsStrip` and thumbnail subtitles (C4).
+    /// Soft-deleted labels are excluded from both `completed` and `total`; empty pages yield `(0, 0)`.
+    func reviewStats(for page: PageSnapshot) -> (completed: Int, total: Int) {
+        ensureReviewStatsCacheFresh()
+        let idx = Int(page.index)
+        if cachedReviewPageStats.indices.contains(idx),
+           cachedReviewStatsPages.indices.contains(idx),
+           cachedReviewStatsPages[idx] == page {
+            return cachedReviewPageStats[idx]
+        }
+        return Self.computePageReviewStats(page)
     }
 
     var currentPageReviewStats: (completed: Int, total: Int) {
@@ -163,7 +214,7 @@ extension WorkspaceViewModel {
         }
         if presentation == .classic {
             viewportState.focusEffectiveAnchor = nil
-            viewportState.isRawImagePreviewActive = false
+            resetOptionPreview()
         }
         guard reviewMode.isInProofreadSession else { return }
         if presentation == .focus {
@@ -183,15 +234,32 @@ extension WorkspaceViewModel {
     }
 
     /// Returns the active filtered label navigation queue for Focus proofreading.
+    /// Memoized by `(sessionGeneration, snapshot.revision, diffCacheRevision, reviewFilter, isProofreadSession)`
+    /// so arrow/navigation keypresses never recompute full-project diffs on every step.
     func focusNavigationQueue() -> [LabelNavigationQueue.Position] {
-        guard isProofreadSession else {
-            return LabelNavigationQueue.activePositions(in: snapshot)
-        }
-        return LabelNavigationQueue.filteredProofreadPositions(
-            in: snapshot,
-            diffByPageName: diffCacheByPageName,
-            filter: reviewFilter
+        let key = FocusNavQueueCacheKey(
+            sessionGeneration: sessionGeneration,
+            snapshotRevision: snapshot.revision,
+            diffCacheRevision: diffCacheRevision,
+            reviewFilter: reviewFilter,
+            isProofreadSession: isProofreadSession
         )
+        if cachedFocusNavQueueKey == key {
+            return cachedFocusNavQueue
+        }
+        let computed: [LabelNavigationQueue.Position]
+        if isProofreadSession {
+            computed = LabelNavigationQueue.filteredProofreadPositions(
+                in: snapshot,
+                diffByPageName: diffCacheByPageName,
+                filter: reviewFilter
+            )
+        } else {
+            computed = LabelNavigationQueue.activePositions(in: snapshot)
+        }
+        cachedFocusNavQueueKey = key
+        cachedFocusNavQueue = computed
+        return computed
     }
 
     /// Returns the 1-based position of the currently selected active label within `focusNavigationQueue()`.
@@ -334,7 +402,7 @@ extension WorkspaceViewModel {
         }()
 
         if !canUseIncrementalV2 {
-            let full = ProofreadTableBuilder.buildV2ProjectDiff(session: session)
+            let full = ProofreadTableBuilder.buildV2ProjectDiff(snapshot: snapshot)
             projectDiff = full
             diffCacheCandidateSnapshot = snapshot
             diffCacheByPageName = Dictionary(
@@ -352,9 +420,6 @@ extension WorkspaceViewModel {
             if currPage != prev.pages[i] {
                 anyPageUpdated = true
                 diffCacheByPageName[currPage.name] = ProofreadTableBuilder.buildV2PageDiff(
-                    session: session,
-                    pageIndex: i
-                ) ?? ProofreadTableBuilder.buildV2PageDiff(
                     page: currPage,
                     categories: snapshot.categories
                 )
@@ -422,6 +487,7 @@ extension WorkspaceViewModel {
             selectNextLabel(crossPage: true)
             return
         }
+        resolveActiveEditorMarkedText(commitFirst: true)
         let shouldAutoConfirm = settingsStore.focusAutoConfirmOnNext
         if shouldAutoConfirm,
            let label = currentLabel,
@@ -482,7 +548,18 @@ extension WorkspaceViewModel {
             if isFocusProofreadActive {
                 isFocusQueueCompleted = true
             }
-            statusMessage = "全项目标号均已校对完成 ✓"
+            let stats = reviewCompletionStats
+            let isProjectAllDone = stats.total > 0 && stats.completed == stats.total
+            if isProjectAllDone {
+                statusMessage = settingsStore.t("focus.status.all_done")
+            } else if !shouldAutoConfirm {
+                statusMessage = settingsStore.t("focus.status.reached_queue_end")
+            } else {
+                statusMessage = settingsStore.f(
+                    "focus.status.filter_done_fmt",
+                    reviewFilter.localizedName(for: settingsStore.appLanguage)
+                )
+            }
             return
         }
         isFocusQueueCompleted = false
@@ -625,6 +702,7 @@ extension WorkspaceViewModel {
             return
         }
         let displayNum = displayNumber(forRawLabelIndex: labelIndex, in: page) ?? (labelIndex + 1)
+        resolveActiveEditorMarkedText(commitFirst: false)
         perform {
             try session.setLabelTranslation(
                 pageIndex: UInt32(pageIndex),
@@ -632,6 +710,7 @@ extension WorkspaceViewModel {
                 translation: originText,
                 coalesce: false
             )
+            editorForceSyncTrigger &+= 1
             statusMessage = "已还原标号 #\(displayNum) 为原翻译稿文本（支持 ⌘Z 撤销）"
         }
     }
@@ -681,7 +760,8 @@ extension WorkspaceViewModel {
         isFocusQueueCompleted = false
         focusPreFilterAnchor = nil
         viewportState.focusEffectiveAnchor = nil
-        viewportState.isRawImagePreviewActive = false
+        resetOptionPreview()
+        viewportState.resetInteractionMode()
         referenceTranslationURL = nil
         projectDiff = nil
         diffCacheCandidateSnapshot = nil
@@ -749,8 +829,6 @@ extension WorkspaceViewModel {
                 )
                 if applied > 0 {
                     fetchAndApplySnapshot(force: true)
-                    syncCompletedIDsFromV2Snapshot()
-                    recomputeProjectDiff(forceFull: true)
                     statusMessage = "已自动回流外部 LP 改动（\(applied) 处，支持 ⌘Z 单步撤销，按 ⌘S 保存）"
                 }
             } catch {
@@ -779,8 +857,6 @@ extension WorkspaceViewModel {
                 changes: accepted
             )
             fetchAndApplySnapshot(force: true)
-            syncCompletedIDsFromV2Snapshot()
-            recomputeProjectDiff(forceFull: true)
             statusMessage = "已同步外部 LP 改动（\(applied) 处，支持 ⌘Z 单步撤销，按 ⌘S 保存）"
             return applied
         } catch {

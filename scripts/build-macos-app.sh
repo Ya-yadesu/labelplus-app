@@ -31,6 +31,25 @@ bash "$SCRIPT_DIR/sync-version.sh" --check
 if [[ "$SKIP_ENGINE" -eq 0 ]]; then
     echo "==> Building Rust engine XCFramework ($CONFIG)..."
     bash "$SCRIPT_DIR/build-macos-engine.sh" "--$CONFIG" --host-only
+else
+    EXISTING_FW="$(find "$MACOS_DIR/Packages/LabelPlusEngine/Artifacts/labelplus_engineFFI.xcframework" -name "labelplus_engineFFI.framework" -type d 2>/dev/null | head -n 1 || true)"
+    if [[ -z "$EXISTING_FW" ]]; then
+        echo "Error: --skip-engine specified, but prebuilt labelplus_engineFFI.framework was not found. Re-run without --skip-engine." >&2
+        exit 1
+    fi
+    EXISTING_FW_PLIST="$EXISTING_FW/Versions/A/Resources/Info.plist"
+    if [[ ! -f "$EXISTING_FW_PLIST" ]]; then
+        EXISTING_FW_PLIST="$EXISTING_FW/Resources/Info.plist"
+    fi
+    if [[ ! -f "$EXISTING_FW_PLIST" ]]; then
+        echo "Error: --skip-engine specified, but Info.plist is missing from prebuilt $EXISTING_FW" >&2
+        exit 1
+    fi
+    EXISTING_FW_VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$EXISTING_FW_PLIST" 2>/dev/null || true)"
+    if [[ "$EXISTING_FW_VERSION" != "$APP_VERSION" ]]; then
+        echo "Error: prebuilt labelplus_engineFFI.framework version ('$EXISTING_FW_VERSION') does not match VERSION ('$APP_VERSION'). Re-run without --skip-engine." >&2
+        exit 1
+    fi
 fi
 
 echo "==> Building macOS Swift executable ($CONFIG)..."
