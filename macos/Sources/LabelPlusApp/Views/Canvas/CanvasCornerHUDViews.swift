@@ -16,8 +16,10 @@ struct CanvasCornerHUDLayer: View {
     @Environment(\.dsAppearance) private var ds
     @Namespace private var workModeNamespace
     @State private var isHoveringModeHUD = false
+    @State private var isHoveringToolbarHUD = false
     @State private var isHoveringZoomHUD = false
     @State private var isHoveringPageHUD = false
+    @State private var isShowingFullscreenTargetsPopover = false
 
     private var settingsStore: AppSettingsStore {
         viewModel.settingsStore
@@ -45,13 +47,40 @@ struct CanvasCornerHUDLayer: View {
         return ds.isDark ? 0.72 : 0.62
     }
 
+    private var showsFullscreenToolbarCapsule: Bool {
+        viewportState.isWindowFullScreen
+    }
+
+    private var showsClassicWorkModeCapsule: Bool {
+        showsWorkModeCapsule && viewModel.currentPage != nil
+    }
+
+    private var stacksTopRightCapsulesVertically: Bool {
+        showsFullscreenToolbarCapsule && showsClassicWorkModeCapsule && viewportWidth < 460
+    }
+
     var body: some View {
+        let isRawPreview = viewportState.isRawImagePreviewActive
         VStack(spacing: 0) {
-            // Top-Right WorkMode floating capsule (omitted in Focus proofread mode)
-            if showsWorkModeCapsule {
-                HStack {
+            // Top-Right floating capsules: Full-Screen Toolbar Capsule + Classic WorkMode switcher
+            if showsFullscreenToolbarCapsule || showsClassicWorkModeCapsule {
+                HStack(alignment: .top, spacing: 0) {
                     Spacer(minLength: 0)
-                    workModeCornerCapsule
+                    if stacksTopRightCapsulesVertically {
+                        VStack(alignment: .trailing, spacing: DS.Spacing.xs) {
+                            workModeCornerCapsule
+                            fullscreenToolbarCapsule
+                        }
+                    } else {
+                        HStack(spacing: DS.Spacing.sm) {
+                            if showsFullscreenToolbarCapsule {
+                                fullscreenToolbarCapsule
+                            }
+                            if showsClassicWorkModeCapsule {
+                                workModeCornerCapsule
+                            }
+                        }
+                    }
                 }
                 .padding(.top, DS.Spacing.md)
                 .padding(.horizontal, DS.Spacing.md)
@@ -59,14 +88,72 @@ struct CanvasCornerHUDLayer: View {
 
             Spacer(minLength: 0)
 
-            // Bottom-Left Zoom + Bottom-Right Page Switcher capsules
-            HStack(alignment: .bottom, spacing: DS.Spacing.md) {
-                zoomCornerCapsule
-                Spacer(minLength: DS.Spacing.sm)
-                pageSwitcherCornerCapsule
+            // Bottom-Left Zoom + Bottom-Right Page Switcher capsules (hidden on blank startup)
+            if viewModel.currentPage != nil {
+                HStack(alignment: .bottom, spacing: DS.Spacing.md) {
+                    zoomCornerCapsule
+                    Spacer(minLength: DS.Spacing.sm)
+                    pageSwitcherCornerCapsule
+                }
+                .padding(.horizontal, DS.Spacing.md)
+                .padding(.bottom, DS.Spacing.md)
             }
-            .padding(.horizontal, DS.Spacing.md)
-            .padding(.bottom, DS.Spacing.md)
+        }
+        .opacity(isRawPreview ? 0.0 : 1.0)
+        .allowsHitTesting(!isRawPreview)
+        .animation(ds.reduceMotion ? nil : .easeOut(duration: 0.12), value: isRawPreview)
+    }
+
+    // MARK: - Top-Right Full-Screen Floating Toolbar Capsule (B4 4-Tier Idle Fade)
+
+    private var fullscreenToolbarCapsule: some View {
+        let controlOpacity = secondaryControlOpacity(isHovered: isHoveringToolbarHUD)
+        let isCompact = viewportWidth < 460
+
+        return HStack(spacing: isCompact ? DS.Spacing.xxs : DS.Spacing.xs) {
+            if viewModel.snapshot.isDirty {
+                Circle()
+                    .fill(DS.Colors.warning)
+                    .frame(width: 6, height: 6)
+                    .padding(.leading, 2)
+                    .opacity(primaryReadoutOpacity(isHovered: isHoveringToolbarHUD))
+                    .help(settingsStore.t("toolbar.fullscreen.unsaved_help"))
+                    .accessibilityLabel(Text(settingsStore.t("toolbar.fullscreen.unsaved_help")))
+            }
+
+            if WorkspaceToolbarVisibility.showsFilterMenu(for: viewModel) {
+                ProofreadFilterMenuControl(
+                    viewModel: viewModel,
+                    isCompactCapsuleStyle: true
+                )
+                .opacity(viewModel.reviewFilter != .all ? primaryReadoutOpacity(isHovered: isHoveringToolbarHUD) : controlOpacity)
+            }
+
+            if viewModel.reviewMode.isInProofreadSession {
+                ProofreadPresentationToggleButton(
+                    viewModel: viewModel,
+                    isCompactCapsuleStyle: true
+                )
+                .opacity(viewModel.isFocusProofreadActive ? primaryReadoutOpacity(isHovered: isHoveringToolbarHUD) : controlOpacity)
+            }
+
+            ProofreadModeMenuControl(
+                viewModel: viewModel,
+                isShowingTargetsPopover: $isShowingFullscreenTargetsPopover,
+                isCompactCapsuleStyle: true
+            )
+            .opacity(viewModel.reviewMode.isInProofreadSession ? primaryReadoutOpacity(isHovered: isHoveringToolbarHUD) : controlOpacity)
+        }
+        .padding(.horizontal, isCompact ? DS.Spacing.xs + 2 : DS.Spacing.sm)
+        .padding(.vertical, DS.Spacing.xs)
+        .background {
+            idleAwareCapsuleBackground(isHovered: isHoveringToolbarHUD)
+        }
+        .fixedSize()
+        .onHover { hovering in
+            withAnimation(ds.fastAnimation) {
+                isHoveringToolbarHUD = hovering
+            }
         }
     }
 

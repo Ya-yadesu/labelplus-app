@@ -704,6 +704,17 @@ final class FocusProofreadPhase1Tests: XCTestCase {
         vm.toggleWorkMode()
         XCTAssertEqual(vm.workMode, modeBeforeToggle)
 
+        // 4b. Focus + Single-Column keeps filter menu visible (prevents filter deadlock) and memoizes queue
+        vm.switchProofreadViewToSingleColumn()
+        XCTAssertEqual(vm.reviewMode, .proofreadSingleHidden)
+        XCTAssertTrue(WorkspaceToolbarVisibility.showsFilterMenu(for: vm))
+        vm.reviewFilter = .unreviewed
+        let queueA = vm.focusNavigationQueue()
+        let queueB = vm.focusNavigationQueue()
+        XCTAssertEqual(queueA, queueB)
+        XCTAssertEqual(queueA.count, 2)
+        vm.resumeDualProofreadMode()
+
         // 5. ⌘⌥L focusMirrorCard default shortcut has zero conflicts
         XCTAssertEqual(
             store.binding(for: .focusMirrorCard),

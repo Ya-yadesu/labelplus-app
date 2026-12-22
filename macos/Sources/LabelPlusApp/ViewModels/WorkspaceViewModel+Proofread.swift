@@ -183,15 +183,32 @@ extension WorkspaceViewModel {
     }
 
     /// Returns the active filtered label navigation queue for Focus proofreading.
+    /// Memoized by `(sessionGeneration, snapshot.revision, diffCacheRevision, reviewFilter, isProofreadSession)`
+    /// so arrow/navigation keypresses never recompute full-project diffs on every step.
     func focusNavigationQueue() -> [LabelNavigationQueue.Position] {
-        guard isProofreadSession else {
-            return LabelNavigationQueue.activePositions(in: snapshot)
-        }
-        return LabelNavigationQueue.filteredProofreadPositions(
-            in: snapshot,
-            diffByPageName: diffCacheByPageName,
-            filter: reviewFilter
+        let key = FocusNavQueueCacheKey(
+            sessionGeneration: sessionGeneration,
+            snapshotRevision: snapshot.revision,
+            diffCacheRevision: diffCacheRevision,
+            reviewFilter: reviewFilter,
+            isProofreadSession: isProofreadSession
         )
+        if cachedFocusNavQueueKey == key {
+            return cachedFocusNavQueue
+        }
+        let computed: [LabelNavigationQueue.Position]
+        if isProofreadSession {
+            computed = LabelNavigationQueue.filteredProofreadPositions(
+                in: snapshot,
+                diffByPageName: diffCacheByPageName,
+                filter: reviewFilter
+            )
+        } else {
+            computed = LabelNavigationQueue.activePositions(in: snapshot)
+        }
+        cachedFocusNavQueueKey = key
+        cachedFocusNavQueue = computed
+        return computed
     }
 
     /// Returns the 1-based position of the currently selected active label within `focusNavigationQueue()`.

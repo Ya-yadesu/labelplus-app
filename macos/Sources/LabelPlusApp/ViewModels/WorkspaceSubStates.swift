@@ -153,6 +153,8 @@ final class CanvasViewportState: ObservableObject {
     @Published var interactionMode: CanvasInteractionOverlayMode = .idle
     /// Effective anchor computed by `FocusProofreadLayout` (e.g. shifted to `y = 0.32` on narrow bottom-dock).
     @Published var focusEffectiveAnchor: CanvasViewportAnchor?
+    /// True while the hosting macOS workspace window is in native full-screen mode (toolbar auto-hidden).
+    @Published var isWindowFullScreen: Bool = false
 
     var isPickingAnchor: Bool {
         if case .pickingAnchor = interactionMode { return true }
