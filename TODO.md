@@ -1,118 +1,94 @@
 # LabelPlus App TODO
 
-> 活跃待办置顶，已完成的历史功能归档在文件末尾。
+> 仅保留活跃待办；已完成的历史功能与重构归档已独立移至 [docs/DONE.md](docs/DONE.md)。
 
 ---
 
-## 当前工作清单｜合并后专题
+## 当前执行计划｜3 阶段收口（2026-12-22 审查修复 + UI 壳层微收口）
 
-> 原生 UI 精修（`macos-native-ui-v1`）与 7 轮架构解耦/引擎收敛重构（含校对单轨收敛、画布交互收窄与核心服务 Rust 下沉）已全部合并至 `main` 并归档至下方。
+> 将 `ef48571` → `d778a63` 四轮提交审查发现（标注 `[R1]`–`[R4]`）与新一轮「工具栏瘦身 / 对称右拉手 / 全屏悬浮胶囊」（标注 `[New]`）按**零返工依赖顺序**整合为 3 个阶段，共 30 项：先锁绿非 UI 底座 → 再做 3 处外科手术式 UI 壳层微收口 → 最后清尾剩余点状精修。
+
+---
+
+### 阶段 1｜非 UI 底座与发布工具收口（零 UI 变动，先锁绿测试）
+
+#### 1A. Rust 引擎 Diff 与校对撤销（`[R1]`）
+
+- [ ] **`[High][R1]` Rust `compute_text_diff` 字素簇切分、换行归一化与 DP 安全加固**（`engine/src/diff.rs`）：内联 Diff 改用 `unicode-segmentation` `graphemes(true)` 避免拆裂 Emoji ZWJ / 肤色 / NFD 浊音组合字符；`diff_v2_proofread_page_in_snapshot` 比较前统一 `\r\n`/`\r` → `\n`；将 `na * nb`（含 `normalized_text_similarity`）改为 `checked_mul` 并将 `Vec<Vec<u32>>` 扁平化为一维 `Vec<u32>`。
+- [ ] **`[Medium][R1]` 限制 `proofread_project_diff` / `proofread_page_diff` 仅用于校对后端**（`engine/src/session.rs`）：对 `Backend::Standard` 返回 `EngineError::InvalidArgument`，消除翻译会话静默产出 100% `Added` 的行为。
+- [ ] **`[Medium][R1]` 消除 `recomputeProjectDiff` 重复 COM 快照与异常吞没**（`WorkspaceViewModel+Proofread.swift`、`ProofreadTableRow.swift`）：直接基于已有 `snapshot`/`currPage` 调用 `diffV2Proofread*`（去掉对账后多余的 `recomputeProjectDiff(forceFull: true)`），改用 `UInt32(exactly:)` 并避免静默 `try?` 吞错。
+- [ ] **`[Medium][R1]` 修复 `undo()` 单条确认启发式误判与 `redo()` 在 `.unreviewed` 下的选区停滞**（`WorkspaceViewModel+Editing.swift`）：区分单条确认与仅剩 1 条时的批量 `confirmAll`/`confirmAllPages` 撤销；`redo()` 重新确认当前标号时在 `.unreviewed` 筛选下自动推进至下一条未完成。
+- [ ] **`[Low][R1]` 补齐 Rust Diff 与撤销/重做边界单测**（`engine/src/diff.rs`、`RecentInteractionRegressionTests.swift`）：覆盖精确 `DiffSegment` 序列、空串/同串/CRLF/ZWJ/NFD、超阈值回退、`Standard` 会话报错、仅剩 1 条批量确认撤销与 `redo()` 推进。
+
+#### 1B. 单源版本管理与 SemVer 更新检查（`[R3]`）
+
+- [ ] **`[High][R3]` 修复 `UpdateCheckerService` 单对象 Release 响应未过滤 `draft`/`prerelease`**（`UpdateCheckerService.swift`）：单对象 JSON 分支补齐 `isDraft || (!allowPrereleases && isPrerelease)` 拦截（或稳定版统一查 `/releases?per_page=100` 客户端过滤），防止误标预发布泄漏给稳定版用户。
+- [ ] **`[High][R3]` 修复 `AppSemanticVersion` 违反严格弱序、大数溢出与宽松解析**（`UpdateCheckerService.swift`）：拒绝数字预发布号与核心段前导零（SemVer 2.0.0 §2/§9）、校验 build metadata 合法字符（§10）；纯数字段改用“先比长度再比字典序”消除 `UInt64` 溢出并确保相等时 `continue`。
+- [ ] **`[Medium][R3]` 修复测试环境下 `currentVersion`/`currentBuildNumber` 误读 `xctest` `Info.plist`**（`UpdateCheckerService.swift`）：校验 `Bundle.main.bundleIdentifier == "com.labelplus.app"`（或支持注入 `Bundle`），移除 L150 未被脚本同步的硬编码兜底版本。
+- [ ] **`[Medium][R3]` 加固 `UpdateCheckerService` 网络响应与安全校验**（`UpdateCheckerService.swift`）：将 `per_page=20` 提升至 `100`、`html_url` 限制为 `https` scheme、非 `HTTPURLResponse` 抛错而非默认 `200`、对 `403`/`429` 限流给出明确提示。
+- [ ] **`[Medium][R3]` 加固 `scripts/sync-version.sh` 浅克隆检测、参数校验与原子写入**（`scripts/sync-version.sh`）：检测 `git rev-parse --is-shallow-repository` 防止 CI 将 `CFBundleVersion` 静默降为 `1`；校验全部参数并拒绝 `--check NEW_VERSION` / 多模式冲突；改用 `${raw#[vV]}` 与首尾 trim；Python 先在内存中完成全部替换再原子落盘，正则补 `(?m)^` 锚定。
+- [ ] **`[Medium][R3]` 同步校验 `engine/Cargo.lock` 与 `--skip-engine` 预编译 Framework 版本**（`scripts/sync-version.sh`、`scripts/build-macos-app.sh`、`VersioningTests.swift`）：将 `Cargo.lock` 中 `labelplus-engine` 版本纳入同步检查；`build-macos-app.sh --skip-engine` 校验已有 `labelplus_engineFFI.framework` 版本与 `VERSION` 一致；补齐 SemVer/单对象过滤/HTTP 错误与脚本级回归测试。
+
+> **阶段 1 验收门禁**：`1A` 新增 `unicode-segmentation` 依赖（当前不在 `engine/Cargo.lock` 中）后执行 `./scripts/build-macos-engine.sh` 重建 `labelplus_engineFFI.framework`，并确认 `cargo test`、`swift test` 与 `./scripts/sync-version.sh --check` 全量通过后再进入阶段 2。
+
+---
+
+### 阶段 2｜UI 壳层三处微收口 & 全屏/工具栏重构（连根拔除交互架构缝隙）
+
+#### 2A. 缝隙 ①：画布互斥交互模态单一状态源
+
+- [ ] **`[High][R4]` 抽象 `CanvasInteractionOverlayMode` 互斥状态源并全面加固长按 `⌥` 原图预览**（`WorkspaceSubStates.swift`、`AppDelegate.swift`、`FocusOptionPreviewController.swift`、`CanvasAppKitViewport+Interactions.swift`、`WorkspaceViewModel+Proofread.swift`）：收敛 `.idle` / `.pickingAnchor(CanvasAnchorTarget)` / `.rawImagePreview` / `.draggingFocusCard` 为单一互斥状态；任意 `NSMenu.didBeginTrackingNotification`、滚轮（避让 `⌥ + 滚轮` 缩放）、鼠标按下及模式退出/`onDisappear` 均统一复位 `optionPreviewController`；230ms 延迟回调复检实时资格与 `NSEvent.modifierFlags`；`handleKeyDown` 仅在 `modifierFlags.contains(.option)` 时置抑制标志；原图预览激活时清空 `canvasHoverState` 并短路 `hitTestLabel`/`hitTestDeletedGhost`/`updateHoverPreview`。
+- [ ] **`[High][R2][R4]` 基于统一模态收口自定义锚点点选隔离与 `.focus` 预览联动**（`CanvasAnchorPickerOverlay.swift`、`AppDelegate.swift`、`WorkspaceViewModel+Navigation.swift`）：点选态统一拦截所有非 `Esc` 键盘及 `Space` 拖拽；`beginCanvasAnchorPickingFromSettings` 补 `attachedSheet == nil` 守卫；`DragGesture` 补 `.onChanged` 实时准星与顶栏胶囊点击吸收；`.focus` 点选时预览 `focusCanvasAnchor`（而非 `classicCanvasAnchor`），且提交 `.focus` 锚点不再误改经典模式 `autoCenterLabel = true`。
+- [ ] **`[High][R2][R4]` 收口 `AppDelegate` 全局快捷键边界**（`AppDelegate.swift`、`AppMenuCommands.swift`、`ShortcutHelpPopover.swift`、`L10n+*.swift`）：`⌘ + 1~9` 快速切组收窄至 `1...8`（不劫持 `⌘9` 适应窗口）并避让 `SearchReplaceBarView` 输入焦点，同步将 `9e99f81` 中说明书、速查 Popover 与契约单测里的 `⌘1–9` 文案对齐为 `⌘1–8`；Focus 模式下禁用 `Tab`/`⇧⌘M` 切换 `workMode`（隐藏 HUD 后不再弹误导 toast）。
+
+#### 2B. 缝隙 ②：经典/沉浸共用画布外框 Z 序壳 + 工具栏瘦身 + 全屏悬浮胶囊
+
+- [ ] **`[High][R2][R4][New]` 抽出经典/沉浸共用画布外框 Z 序壳并补齐经典模式对称右拉手**（`CanvasView.swift`、`FocusProofreadWorkspace.swift`、`CanvasLeftGrabberHandle.swift`）：抽出统一的画布阶段外框容器，写死唯一 Z 序真源 `画布内容 < 左右对称边缘拉手 < 角落 HUD（含全屏工具胶囊） < 沉浸浮卡 < 锚点全屏点选遮罩`，一次根治锚点遮罩被 HUD/拉手压住与 Layer 3 拉手抢浮卡事件的问题；在 `.pickingAnchor` / `.rawImagePreview` 下自动隐藏禁点边缘拉手；同步为标准/经典模式补齐右侧中段 `CanvasRightCollapseHandle` / `CanvasRightGrabberHandle`（直接复用 `9e99f81` 的动态快捷键 Tooltip）。
+- [ ] **`[High][R4][New]` 右上角工具栏瘦身、改纯单体 `Menu` 并修复 Focus 单栏筛选器死锁**（`WorkspaceToolbar.swift`、`WorkspaceViewModel+Proofread.swift`）：移除标题栏 `sidebar.right` 按钮（统一走对称右拉手 + 快捷键）；撤掉独立的「写入目标（`doc.badge.gearshape`）」一级按钮，收归校对下拉菜单底部 `工程与写入目标 ▸` 子菜单（或一键唤起 `ProofreadTargetsPopover`）；将 `proofreadToolbarControl` 定案为**纯单体 `Menu`**（去掉 `primaryAction` 与分体竖线，点开首项即切换单/双栏 + 快捷键直达，清除菜单与外部按钮重复项），最终收敛为翻译态 1 颗、校对态 3 颗（`筛选` / `沉浸切换` / `校对`）；Focus + `.proofreadSingleHidden` 保持筛选菜单可见并按 `(snapshotRevision, diffCacheRevision, reviewFilter)` 缓存导航队列消除按键全量重算 Diff。
+- [ ] **`[New]` 全屏自动隐藏标题栏与右上角悬浮工具胶囊**（`ContentView.swift`、`CanvasCornerHUDViews.swift`、`WorkspaceToolbar.swift`）：在 `WindowCloseGuard.Coordinator` 中通过 `window(_:willUseFullScreenPresentationOptions:)` 启用 `.autoHideToolbar`，进入原生全屏时彻底收起顶部 52pt 标题栏让画布真正顶天立地；同步将瘦身后的 1/3 颗工具栏按钮按 B4 四层闲置淡化规范接入共用画布外框**固定画布右上角**的毛玻璃胶囊（标准模式紧邻「标号 | 输入」胶囊左侧、配窄画布防重叠紧凑策略，绝不遮挡右栏顶部；沉浸模式独享右上角；胶囊内附带极轻的**未保存脏状态圆点提醒**；`⌥` 原图预览时同步淡出，退出全屏自动还原原生 Unified Toolbar）。
+
+#### 2C. 缝隙 ③：高频交互隔离与原生光标统一
+
+- [ ] **`[High][R4]` 拆离浮卡拖拽独立子视图、改 `@GestureState` 并修复起拖跳变与 `onAppear` 竞态**（`FocusProofreadWorkspace.swift`、`FocusProofreadCard.swift`）：将浮卡及其拖拽 `@State` 抽入独立子视图并用 `@GestureState` 承载 `liveDragTranslation`（彻底修复拖拽中断卡死、消除 60Hz 拖拽拖累整窗重绘，并缓存 `estimateSectionHeights`/`attributedDiff`/`reviewCompletionStats`）；底栏停靠起拖期间抑制 `syncEffectiveAnchor(..., recenterIfChanged: true)`（`onDragEnded` 再同步）防画布在鼠标下自动平移；修复 `onAppear` 异步写入 `focusEffectiveAnchor` 竞态导致首帧标号被底栏浮卡遮挡。
+- [ ] **`[Medium][R4]` 列表/搜索悬停状态行级下沉与原生光标统一**（`LabelTreePanelView*.swift`、`CanvasLeftGrabberHandle.swift`、`FocusProofreadCard.swift`）：将列表与搜索结果悬停 `@State` 下沉至行级视图、预分组减少 body 内遍历、`proofreadDualTable` 改 `@ViewBuilder` 替代 `AnyView`；边缘拉手 `dragOffset` 改 `@GestureState`；拉手与浮卡拖拽手柄统一使用原生 `resetCursorRects()`，消除 `NSCursor.push/pop` 与 `CanvasDocumentNSView` `set()` 混用串栈。
+
+> **阶段 2 验收门禁（macOS 真机 5 项手测）**：`swift test` 通过外，必须在原生 macOS 窗口真机验证：① 原生全屏进出与退出后标题栏恢复（含未保存圆点联动）；② 全屏下经典↔沉浸切换与窄窗右栏展开时胶囊不撞车；③ 按住 `⌥` 原图预览时点开右键菜单或滚轮缩放不卡死；④ 拖拽浮卡中途 `⌘Tab` 切应用不卡死；⑤ 全屏下触发自定义锚点点选不穿透 HUD/拉手。
+
+---
+
+### 阶段 3｜画布、浮卡、编辑器与设置点状精修及测试收尾
+
+#### 3A. 画布几何与 Overscroll 精度（`[R2]`）
+
+- [ ] **`[Critical][R2]` 修复 Overscroll 舞台首帧将空白页/未居中页推入右下角**（`CanvasAppKitViewport.swift`、`CanvasViewportMath.swift`）：拿到真实 `contentView.bounds.size > 1` 前禁止写入 `lastLayoutViewportSize`（消除 `600×600` 占位锁死图片左上角）；无标号居中请求时将初始 `clipOrigin` 定位至水平居中 + 顶部留白（或整页居中）。
+- [ ] **`[High][R2]` `CanvasViewportAnchor.clamped` 与 `clampScale` 防 `NaN`/非有限值**（`CanvasViewportMath.swift`、`AppSettingsStore.swift`）：对 `!isFinite` 值先回退 `.center` / `0.8`，杜绝 `AppSettingsStore` `didSet` 因 `.nan != .nan` 无限递归栈溢出及 `docView.frame` 污染。
+- [ ] **`[Medium][R2]` 修复 `handleViewportResize` 漂移与 `syncFromSwiftUI` 未取消在途动画**（`CanvasAppKitViewport.swift`）：缓存 resize 前 `lastKnownClipOrigin` 传入 `viewportResizeAnchoredOrigin`；`syncFromSwiftUI` 应用 `targetOrigin` 前先调用 `cancelOngoingClipAnimation()`。
+- [ ] **`[Medium][R2][R4]` 修复经典双栏校对下右键删除矩阵回归**（`CanvasAppKitViewport+Interactions.swift`）：统一条件为 `cmdPressed || (workMode == .label && !reviewMode.showsDualReviewUI && !isFocusProofreadActive)`，同时修复 Round 2 禁用 `⌘+右键` 与 Round 4 经典双栏普通右键误直接删标两处偏差。
+
+#### 3B. 浮卡布局契约与编辑器 / IME（`[R4]`）
+
+- [ ] **`[High][R4]` 修复浮卡最小高度裁剪（`235pt > 184pt`）与 `260pt` 窄画布横向溢出**（`FocusProofreadLayout.swift`、`FocusProofreadCard.swift`）：保证 `estimateSectionHeights` 在任意 `maxCardHeight >= minCardHeight` 下严格满足 `totalCardHeight <= maxCardHeight`（编辑区弹性填充、空间不足按比例压缩，消除双栏 51pt 裁切与单栏 10pt 死白）；`computeLayout` 用真实 `viewportSize.width` 夹紧（消除 260pt 中栏下 42pt 溢出）。
+- [ ] **`[High][R4]` 修复 `MacTextEditor` 首次挂载丢焦点与中文 IME 组合态撤销覆盖**（`MacTextEditor.swift`、`WorkspaceViewModel+Proofread.swift`、`WorkspaceViewModel+Editing.swift`）：挂载时按请求异步 `makeFirstResponder`（修复切入 Focus 或离开完成卡/幽灵卡后无法直接打字）；显式 Undo/Revert/`⌘↩` 时同步提交或清理 `hasMarkedText()` 防止模型变更被旧输入法缓冲区覆盖。
+- [ ] **`[High][R4]` 修复 `confirmAndJumpToNextUnreviewed()` 完成态误报与 `⌘⌥L` 真实宽度镜像**（`WorkspaceViewModel+Proofread.swift`、`FocusProofreadCard.swift`、`AppMenuCommands.swift`）：区分全项目真完成、筛选队列末尾与 `!focusAutoConfirmOnNext` 到达末尾三种状态，修正状态栏文案与关闭自动确认时的按钮 Tooltip；`⌘⌥L` 菜单镜像读取真实卡片宽度并处理非对称锚点夹紧重叠。
+
+#### 3C. 搜索、跨页导航与列表滚动同步（`[R4]`）
+
+- [ ] **`[High][R4]` 修复 `⌘F` 抽屉折叠误关、搜索栏 `Esc` 回归与 Focus 搜索结果 Tab 细节**（`AppMenuCommands.swift`、`SearchReplaceBarView.swift`、`LabelTreePanelView.swift`）：搜索已开但宿主面板/抽屉折叠时按 `⌘F` 改为展开聚焦而非关闭；Find/Replace 文本框补 `.onExitCommand` 恢复 `Esc` 关闭；修复重开 `⌘F` 停留在旧 Tab 及 `ForEach` `.id(idx)` 与 `match.id` 身份冲突。
+- [ ] **`[Medium][R4]` 修复 Focus 跨页导航与列表/校对表选中同步及自动滚动缺陷**（`WorkspaceViewModel+Navigation.swift`、`WorkspaceViewModel+Proofread.swift`、`LabelTreePanelView+StandardList.swift`、`LabelTreePanelView+ProofreadTable.swift`）：跨页 `selectPreviousLabel`/`selectNextLabel` 清空 `focusPreFilterAnchor`；`selectProofreadRow` 点击软删行清空 `isFocusQueueCompleted`；列表行点击传 `focusEditor: isFocusProofreadActive || workMode == .input`；观察 `(selectedPageIndex, selectedLabelIndex)` 组合键修复切页同索引不滚动，为 `groupModeTree` 补 `ScrollViewReader`，将 `isStackedPageExpanded` 改为按页独立状态。
+
+#### 3D. 设置页、本地化与回归测试收尾（`[R2][R4]`）
+
+- [ ] **`[Medium][R2]` 修复设置窗口同步注册/宽高夹紧、`\star` 迁移、快捷键录制/冲突自愈与 `560pt` 窄窗换行**（`SettingsView.swift`、`AppDelegate.swift`、`AppSettingsStore.swift`、`ShortcutSettingsTab.swift`、`ExportAndModeSettingsTabs.swift`）：自定义 `NSView` 覆写 `viewDidMoveToWindow()` 仅首次同步注册（消除 800pt 闪屏），改用 `frameRect(forContentRect:)` 同时夹紧宽高并约束在 `screen.visibleFrame` 内；为默认 `\star`（`⭐` → `☆`）补一次性老用户迁移并修孤立 `("", "⭐")`；修复 `9e99f81` 启动冲突自愈误杀无关两键合法互换（swap）的问题，以及 `ShortcutSettingsTab` 录制监听器在切回主窗时仍拦截按键的问题；优化 `ModeSettingsTab` 在 `560pt` 宽度下的按钮排布。
+- [ ] **`[Low][R2][R4]` 补齐三语本地化、清理死代码与跨函数串联回归单测**（`L10n+*.swift`、`FocusProofreadLayout.swift`、`CanvasCustomAnchorAndNavigationTests.swift`、`FocusProofreadPhase1Tests.swift`）：清理 5 处视图硬编码中文并接入三语 `L10n`；移除 `FocusProofreadLayout` 未使用 `leftDrawerWidth`/`rightDrawerWidth` 死代码；补齐 `WorkspaceSplitMath` + `estimateSectionHeights` + `computeLayout` 极端尺寸串联测试、`NaN`/无标号首帧/`LabelNavigationQueue.step` 空态边界、及 `holdDelay > 0` 异步 `⌥` 预览回归单测。
+
+---
+
+## 远期专题与架构优化（按需 / 实测驱动）
 
 - [ ] **性能与体积**：Release 实测大图、长条图、多话工程、密集标号、长时间内存与文件增长；按采样结果决定优化对象。
 - [ ] **备份策略**：评估 `.bak` 格式、跨工程总占用、重复快照和保留周期。现有实现要求文件路径与脏状态，按源目录保留最近 20 份普通备份或校对备份组；先核实实际清理与孤立文件，再评估替代方案。工程当前状态不能替代历史恢复点。
 - [ ] **校对增强（按需）**：跨层分组与删页同步、更新译稿重新挂基、SDK 工程显示名、分组颜色持久化。先收集真实阻塞案例再排期。
-
-### 架构与工程优化（按需 / 实测驱动）
-
 - [ ] **编辑/拖拽热路径单页增量快照 patch**：将 `DocumentSession::page_snapshot(page_index)` 扩展支持 `Proofread` 后端并附带轻量元状态，使 `WorkspaceViewModel.perform()` 在打字/60fps 拖拽时仅局部 patch 当前页，将 FFI 流量从 O(全工程) 降至 O(单页)（待 Release 大工程实测采样后按数据落地）。
 - [ ] **拆分 `engine/src/session.rs` 标准后端**：将 `StandardBackend` 抽离至独立 `engine/src/standard_state.rs`（与 `proofread_state.rs` 对称），让 `session.rs` 收敛为纯锁控、双后端路由与 UniFFI 门面。
 - [ ] **跨平台小边界收口（Windows 迁移前置）**：为 `DocumentSession` 补齐 `find_newer_different*Backup` 免整份 `ProjectSnapshot` 回传接口；将 `safeImageURL` 中的纯路径规整与越界校验规则抽入 Engine，确保 macOS / Windows 行为一致。
 - [ ] **macOS 热点文件与统计缓存精简**：将 `WorkspaceViewModel+FileIO.swift`（938 行）按普通文档与校对工程拆分；为 `reviewCompletionStats` 增加按页增量统计缓存，减少大工程高频重算。
-
----
-
-## 已完成归档
-
-### 沉浸校对模式（阶段一–三）与标签栏体验升级（`feat/macos-focus-proofreading` / `775be91`）
-
-- [x] **沉浸校对工作空间与严格单编辑器闭环**：新增 `ProofreadPresentation`（`.classic` / `.focus`）与 `Views/FocusProofread/`（`FocusProofreadWorkspace`、`FocusProofreadCard`、`FocusProofreadLayout`、`FocusOptionPreviewController`）；复用 `ProportionalWorkspaceSplitView` 实现默认全幅画布、左右侧栏按比例平滑推挤与对称外沿隐藏收起手柄（`CanvasLeftCollapseHandle` / `CanvasRightCollapseHandle`），右侧栏通过 `showsEditorSection: false` 彻底卸载底部 `MacTextEditor` 保障单编辑器约束。
-- [x] **自由拖动悬浮校对卡、镜像翻转与长按 `⌥` 预览原图**：浮窗顶边集成磨砂拖动手柄（持久化相对标号锚点偏移 `focusCardCustomOffset`，支持下半区停靠、顶边锁定防跳动与双击/一键复位），新增可配置 `⌘⌥L` 快捷镜像翻转与窄窗三级降级链；长按纯 `⌥`（230ms，IME 组合态与任意组合键防误触，失焦自动复位）同步淡出浮窗与标号圆点预览原图。
-- [x] **标签栏自动换行、「上下堆叠」样式与加载默认模式**：标准列表与双栏校对表全量改为多行自动换行不截断；「设置 → 通用 → 列表密度」下方与「显示」菜单新增全局标签栏样式（`DSLabelListStyle`：左右分栏 / 上下堆叠）；打开任意已有 `.txt`/`.json` 文件默认进入输入模式 + 顺序浏览；对齐经典校对标号模式右键直接软删，抑制沉浸模式下已选标号的重复悬停预览。
-- [x] **跨页搜索结果与筛选回选闭环**：`⌘F` 支持再次按下双向开关、关闭自动归还浮窗焦点与智能收回自动拉开的右侧栏；沉浸模式搜索栏下方提供「当前页标号 | 搜索结果 (N)」全高切换与 UTF-16 精确高亮、跨页原子跳转定位；筛选切换自动跳至队列首项且支持误点切回自动恢复原标号；设置页补齐经典/沉浸双锚点点选与三语本地化（双端测试 Swift `151/151`、Rust `75/75` 全量通过）。
-
-### 自定义画布定位锚点（阶段零）与设置体验精修（`feat/macos-canvas-custom-anchor` / `cc699e2`）
-
-- [x] **非对称动态舞台留白与自定义锚点点选**：升级 `CanvasViewportMath` 支持四边非对称 `CanvasStageInsets`、`anchoredClipOrigin` 与视口变化锚定；落地 `CanvasAnchorPickerOverlay` Excel 式交互点选（含 `[15%, 85%]²` 安全区、虚线模拟气泡与全屏安全窗口切换恢复），独立持久化经典/沉浸双套锚点。
-- [x] **统一跨页导航队列与编辑态快捷操作**：新增 `LabelNavigationQueue` 统一处理跨空页/全软删页及校对四态筛选遍历，`⌘↓`/`⌘↑` 默认跨页；补齐编辑态 `⌘ + 右键` 直接删标与 `⌘ + 1~9` 快捷切组（不冲突 `⌘9` 适配窗口）。
-- [x] **设置窗口收窄与转义/快捷输入统一表**：合并「转义」与「快捷输入」为单表 `LigatureRuleItem(showInQuickInput:)`（无损迁移旧 `quickInputItems`，`\star` 默认改 `☆`）；设置窗口收窄并封顶至 `560–640pt`（纵排标号外观预览），快捷键页启用原生交替行背景。
-- [x] **v2 校对 Diff 引擎下沉（`90750fc`）**：将 `diff_v2_proofread_project`、`diff_v2_proofread_page` 与 `compute_inline_text_diff` 迁入 Rust `engine/src/diff.rs` 并在 `DocumentSession` 补齐单页增量 Diff 热路径，精简 `ProofreadTableRow.swift` ~230 行。
-
-### 引擎审查二轮精修与校对交互修复
-
-- [x] **未完成筛选下撤销确认自动回选**：在 `WorkspaceViewModel+Editing.swift` 的 `undo()` 中识别单条校对确认状态 `true -> false` 变更并按目标 `runtimeId` 恢复同页/跨页选区与画布居中定位（保留批量确认撤销的原有选区锚定），补齐 `RecentInteractionRegressionTests` 回归用例。
-- [x] **引擎审查二轮修复（`fix/engine-review-round2` / `ea6711e`）**：修复 `multi_merge.rs` 子目录同名未消费页面被静默丢弃与 `is_deleted` 计数口径；将 `backup.rs` 后缀匹配改为 UTF-8 安全零分配实现并忽略同名 `.bak` 目录；完善 `search_replace.rs` ICU 模板 `${...}` 校验、单条失效匹配返回 `None` 与全部替换实际改动计数；macOS 端 `resolvePreferredImagesDirectory` 复用 `safeImageURL`，`LigatureEngine.matchReplacement` 恢复 17 字符窗口与 `\` 快路径。
-
-### 核心业务服务下沉 Rust 引擎（`refactor/engine-core-services-batch1` / `bb729f8`）
-
-- [x] **Batch 1（格式检查、连字/导出模板、图片匹配与 Windows 原子写加固）**：新增 `format_checker.rs`、`text_tools.rs`、`picture_match.rs`（含跨平台一致的 `natural_compare` / `natural_sort_strings`）；在 `format.rs` 补齐 Windows 原子替换瞬态锁退避重试与 FAT32/exFAT/SMB 硬链接错误码识别；Swift 侧收敛为薄 Facade。
-- [x] **Batch 2（全项目搜索与替换）**：引入 `regex = "1"` 并新增 `search_replace.rs`，将字面量/正则查找、UTF-16 范围映射、单条/批量替换迁入引擎。
-- [x] **Batch 3（多译文合并引擎）**：新增 `multi_merge.rs`，将多译稿相对路径/基名对齐、冲突检测、分组统一重映射与合并 `DocumentSession` 构建迁入引擎。
-- [x] **Batch 4（备份管理与伴生校对工程探测）**：新增 `backup.rs`（备份目录布局、按桶留存清理、语义指纹比对）与 `proofread_meta.rs` 中的 `detect_companion_proofread_project`；同步修复 `11d3b9a` 3 处校对回归。
-
-### 校对双轨状态机收敛与画布交互收窄（`refactor/proofread-single-track-and-canvas-delegate`）
-
-- [x] **校对模式单轨收敛（v2 `.proofread.json` 统一）**：下线旧双文件在线编辑模式（`.txt` + `.review.json`），将校对会话统一收敛至 v2 `.proofread.json` 工程；保留基于坐标距离 + 文本相似度算法从双 `.txt` 匹配生成 `.proofread.json` 工程的兼容迁移路径（含只读 `.review.json` 进度导入）与独立 `.txt` 导出，精简 `WorkspaceViewModel+Proofread.swift`（1,256 → ~520 行）及 16 个相关源码文件并清理 6 条孤立三语文案（三语 577 键 100% 对齐）。
-- [x] **画布交互委托边界收窄（`CanvasInteractionDelegate`）**：抽象 `@MainActor protocol CanvasInteractionDelegate: AnyObject` 并由 `WorkspaceViewModel` 遵循，保留 FFI `ProjectSnapshot` / `PageSnapshot` / `PageDiffSnapshot` 直读不做全量 DTO 拷贝，将 `InteractiveCanvasRepresentable.Coordinator` 与 `CanvasAppKitViewport+Interactions.swift` 彻底与 `WorkspaceViewModel` 解耦，新增轻量 stub 单元测试 `CanvasInteractionDelegateTests`。
-
-### 架构解耦与可测试性重构（`bd05771`）
-
-- [x] **状态广播隔离（`refactor/workspace-state-isolation`）**：抽出 `UpdateCheckState`、`ExportPreviewContextState`、`SettingsActions` 解除设置页对 `WorkspaceViewModel` 的直接依赖；将 `statusMessage` 迁入 `WorkspaceHUDState`；抽出 `CanvasViewportState`（`scale`、`viewportSize`、`centerRequest`）由画布与角落 HUD 直接观察；新增 `WorkspaceStateIsolationTests` 以 Combine 断言隔离边界。
-- [x] **系统弹窗依赖注入与数据安全回归（`refactor/workspace-dialog-injection`）**：抽象 `@MainActor protocol WorkspaceDialogPresenting`（以独立 `present*` 需求 + 协议扩展默认参数消除同名转发风险），将 `WorkspaceDialogService` 转为无状态结构体并注入 `WorkspaceViewModel`；全量替换 ViewModel 与 Sheet 中的弹窗调用点；新增可脚本化替身 `StubWorkspaceDialogs`（默认拦截未预期信息弹窗）及 `WorkspaceDialogWorkflowTests` 覆盖未保存确认与写盘失败等核心数据安全流程。
-- [x] **重量级向导 Sheet 业务下沉（`refactor/sheet-workflow-models`）**：为两个重型向导抽出临时 `@StateObject` 工作流模型——`MultiTranslationMergeSheetModel`（解耦 `MultiTranslationMergeService` 磁盘扫描并缓存 `diskImages`，`updatingSelection` 建下标映射实现 O(1) 定点更新，补齐刷新目录按钮）与 `EnterProofreadSheetModel`（消除 `canConfirm` 等视图求值期的 `FileManager.default.fileExists` 同步 I/O，清零残留原生 `NSSavePanel`）；同步补齐两个向导全部弹窗/错误文案的三语本地化（三语 583 键 100% 对齐），新增 `MultiTranslationMergeSheetModelTests` 与 `EnterProofreadSheetModelTests`。
-- [x] **应用入口拆分与 Rust 引擎测试外迁（`refactor/app-entry-and-engine-tests`）**：从 `LabelPlusApp.swift` 拆出 `AppDelegate.swift` 与 `Views/AppMenuCommands.swift`；将 `engine/src/lib.rs` 中近两千行集成测试迁移至 `engine/tests/proofread_v2.rs` 与 `engine/tests/session_and_format.rs`（单元测试归位至 `format.rs` / `proofread_meta.rs`）。
-- [x] **工作区历史存储解耦（`refactor/workspace-history-store`）**：从 `AppSettingsStore` 抽出独立 `WorkspaceHistoryStore` 管理最近文件与历史记录，隔离高频历史写入对全局设置观察者的广播，并补齐隔离单元测试。
-
-### 原生 UI 精修与合并验收（`macos-native-ui-v1`）
-
-- [x] **A1 / A2 标号对焦与复杂背景可读性**：为当前选中标号引入相机取景器风格四角圆弧取景框（`LabelSelectionCornerBracketsShape`，上下左右开口不遮挡竖排漫画文字，白底描边 + 阴影 + `0.80` 透明度下限）配合一次性 `0.85s` 锁定波纹（`sampleOneShot`，减弱动态效果时关闭、播完零空跑），未选标号保持用户设定的透明度不额外削弱。
-- [x] **B1 / B2 校对上下文与进度条精修**：将原译文只读区改为轻底色上下文条 + 2pt 左侧色条，并新增可拖拽竖向分隔条（`ProofreadEditorVerticalSplitView`，默认 30%/70%、双击重置、高度比例夹紧 `0.16...0.65` 并持久化）；校对统计栏改用中性 `panelBackground` + 2pt 顶部进度细线，并补齐 16 条三语文案。
-- [x] **B3 标号徽章对比评估**：完成选中态浅底对比实测，确认原实底徽章在列表扫描时辨识度更高，保留原设计。
-- [x] **B4 角落 HUD 四层闲置透明度解耦**：将背景材质、主读数/激活模式、次级控件与禁用状态四层解耦，移除工作模式胶囊外层叠加透明，并补齐缩放边界禁用态。
-- [x] **C1 / C2 / C3 / C4 / C5 体验细节打磨**：统一“绿色 = 完成/确认、紫色 = 进行中校对、灰色 = 未开始”语义，为「完成并下一条」补充动态快捷键提示；状态栏保留唯一坐标读数并支持成功提示 5s 自动淡出（错误/冲突不自动消失）；优化页面缩略图选中高亮、校对页进度副标题（`已完成` / 紫色 `已校 X/Y` / 灰色 `已校 0/Y` / 空页 `0/0`，排除软删）与左侧抽屉手柄热区及原生 `resetCursorRects()` 手型光标。
-- [x] **多文件合并落盘闭环与三语补齐**：为「合并并进入编辑…」补齐原生保存面板（支持选目录、改名与 `.txt` / `.json` 格式切换）、只读参考稿覆盖拦截、写盘失败会话保护、跨目录保存后重开自动恢复原图片目录，以及 11 条三语 `merge.*` 词条（三语总计 563 键 100% 对齐）。
-- [x] **R1–R5 代码审查修复与回归测试补齐**：修复缩略图缓存未感知同名文件修改时间、`MacTextEditor` 异步高亮弹跳竞态与分栏拖拽中断清理；新增 `RecentInteractionRegressionTests` 覆盖 7 项核心回归场景并通过全量构建与测试。
-
-### 校对工程 P1 / P2 补齐
-
-- [x] **校对工程批量改写支持（`batch_set_translations`）**：在 Rust 引擎 `ProofreadState` 中补齐事务化 `batch_set_translations`（预校验重复/越界、自动跳过软删标号、单步 `⌘Z` 撤销/重做）；在 macOS 端 `WorkspaceCapabilities` 与 `WorkspaceViewModel+Tools` 全面开放 v2 校对工程的查找「全部替换」、格式检查「一键修复」与全项目「繁简转换」。
-- [x] **旧双文件校对升级为 v2 校对工程**：新增 Rust `DocumentSession::migrate_dual_file_to_proofread_project` 与 macOS 端多处升级入口（菜单栏「校对 → 升级为 v2 校对工程…」、旧双文件校对表顶栏按钮、以及 `EnterProofreadSheet` 旧双 `.txt` 槽位页），将既有「原翻译 `.txt` + 校对 `.txt` + `.review.json`」迁移生成 `.proofread.json`，保留改动、软删虚影、新增标号与确认勾选状态。
-- [x] **打开 `.txt` 配套校对工程自动探测**：打开 `.txt` 文件时通过 `detectCompanionProofreadProject(forTextURL:)` 自动扫描同目录 `.proofread.json` 及其 `.meta.json` 绑定（优先匹配自定义配套校对稿，其次未绑定同 stem 工程，严格排除只读原翻译稿 `reference_lp_path`），弹出对话框供选择直接打开 v2 校对工程或仅按纯文本打开。
-- [x] **校对 UI 与新增面板三语文案补齐**：在 `L10n+{ZhHans,ZhHant,English}.swift` 补齐 148 组三语词条，覆盖 `LabelTreePanelView+ProofreadTable`（两列对照表、右键菜单、筛选提示、已删恢复）、`CanvasHoverPreviewOverlay`、`ReconcileSheet`、`MultiTranslationMergeSheet` 与 `EnterProofreadSheet`，并通过三语键一致性单元测试。
-
-### 性能优化、架构解耦与日常体验修复
-
-- [x] **滑动窗口图片预加载（±3 页）**：升级 `PageImageLoader` 支持当前页前后各 3 页按邻近度（`+1/-1/+2/-2/+3/-3`）后台异步预解码与 `384 MB` `NSCache` 预算；支持并发上限节流（2 路 `.utility`）、滑出窗口自动取消陈旧任务、以及前景切页与在途预解码任务复用（In-flight Coalescing），消除大图（如 `macos/Tests/42`）切页空白期。
-- [x] **主 ViewModel 状态收敛与视图重绘减负**：从 `WorkspaceViewModel` 抽出独立 `SearchReplaceState` 与 `WorkspaceSheetRouter`（`ViewModels/WorkspaceSubStates.swift`），将主 ViewModel 的 `@Published` 属性从 51 个压降至 30 个；在 `ContentView` 挂载独立 `SearchReplaceBarHost` 与 `WorkspaceSheetsHostModifier`，消除输入查找词或开关弹窗时的无关画布/列表重绘。
-- [x] **超长热点文件模块化拆分**：将 `AppLocalization.swift`（1,565 → 360 行）按语种拆入 `Models/Localization/L10n+{ZhHans,ZhHant,English}.swift`；将 `AppSettingsStore.swift`（1,423 → 862 行）中的纯工具拆入 `LigatureAndTemplateEngines.swift` 与 `ShortcutSystem.swift`；将 `CanvasAppKitViewport.swift`（1,170 → 800 行）中的点击/右键菜单/悬停逻辑拆入 `CanvasAppKitViewport+Interactions.swift`。
-- [x] **删除标号与撤回/重做的选区身份保持**：在 `removeLabel`、`undo`、`redo` 后基于引擎稳定 `runtimeId` 锚定 `selectedLabelIndex`，修复删除非当前标号后再按 `⌘Z` 导致高亮错位回已有译文标号的问题。
-- [x] **画布悬停浮窗防闪烁与交互后抑制**：为 `CanvasHoverState` 引入 280ms 悬停停留延迟（快速划过标号不闪窗、已展开热态无缝切换）及离开前抑制机制（`suppressUntilExit`）；新增标号、点选/拖拽标号及点击/恢复已删虚影后均抑制至指针离开热区再恢复，右键前主动清窗。
-- [x] **常驻高频快捷键速查（`ⓘ`）与空白画布快捷启动台**：在右侧「翻译编辑区」标题栏最右侧放置常驻 `ⓘ` 按钮（悬停自动弹出、点击固定展开，动态读取自定义快捷键，校对模式置顶高亮）；将空白画布升级为可交互启动台（`CanvasBlankStartView`），提供「新建翻译 / 打开文件 / 开始校对」3 张快捷入口与内置最多 10 条记录的「最近打开」卡片框，补齐简/繁/英三语词条。
-- [x] **项目图片选择器单击选行与双击穿梭修复**：移除 `ProjectPicturesSheet` 左右两栏列表行内截获鼠标事件的 `TapGesture(count: 2)`，改用 macOS 原生 `List(selection:)` + `.contextMenu(forSelectionType:menu:primaryAction:)` 直连 `NSTableView.doubleAction`；抽出 `ProjectPicturesShuttleState` 补齐筛选可见选区校验与 O(1) 页码映射，彻底恢复单击选行、`⌘`/`⇧` 多选、双击移入移出与右键操作。
-
-### 画布护眼、校对 P1 闭环与多文件工作流
-
-- [x] **深色模式画布柔光遮罩**：在深色模式下为画布图片层（`Views/Canvas/CanvasVisualLayer.swift`，同时覆盖普通图片与 `CATiledLayer` 条漫）叠加不拦截点击且位于标号下方的半透明中性暗遮罩；支持设置页开关、5%–50% 强度滑块、重置与主题/标号预览联动。
-- [x] **校对工程成对自动备份与恢复（P1）**：启用校对工程每 3 分钟自动备份（`.proofread.json.bak` + `.txt.bak` 原子成对写入）；打开工程时自动检测更新且有差异的有效备份并提示按对恢复，仅有 JSON 备份时自动重建压平 LP。
-- [x] **校对工程自定义校对文件名**：解除 `.proofread.json` 与配套 `.txt` 强制同名的限制，支持创建工程时自定义校对稿名（可一键套用导出模板）及独立工程名，支持导出菜单「更改配套校对稿路径 (.txt)…」及独立副本导出，自定义绑定关系持久化留存。
-- [x] **外部 LP 回流与对账（P1，`reconcile`）**：按 4 位小数规范化 LP 文本比对漂移、按名对齐分组、按页序校验结构性变更；小改动自动回流并合并为单步 `⌘Z` 可撤销命令（不自动写盘），大改动/模糊匹配（`cost ≥ 0.70`）弹出 `ReconcileSheet` 逐条勾选同步，结构性变更拒绝自动回流并提供「以校对工程为准」/「按纯文本打开外部 LP」双出口。
-- [x] **自动合并多个翻译文件**：支持 `⌘O` 多选、「文件 → 打开多个翻译文件…（`⇧⌘O`）」及窗口多文件拖放；在 `MultiTranslationMergeSheet` 中先确定图片目录再载入多份翻译稿，清晰展示每张图的匹配状态/来源文件/重叠冲突选择（自动优先有标号页面、统一重映射分组），合并后可一键进入普通编辑或直接创建 v2 校对工程。
-- [x] **画布标号悬停预览浮窗（含校对双层对照）**：独立 `CanvasHoverState` 驱动的深色低透明半透明浮窗（固定宽度自适应高度、靠近边缘自动翻转防裁切）；校对模式下上下分栏显示原翻译与当前校对内容，并对校对新增标号与已删虚影标号做明确状态提示。
-- [x] **跨文件系统原子写入与校对交互稳定性加固**：macOS `write_new_atomic` 优先 `renamex_np(..., RENAME_EXCL)` 并兼容 exFAT/FAT32/SMB 回退、`AlreadyExists` 错误映射及二段失败孤儿 JSON 回滚；统一 v2 软删选中与 `⌘⌥↑/⌘⌥↓` 跳差异定位；切页/跨页/打开工程默认跳过软删槽位 0；校对表列宽分割线收敛为单全高热区并消除拖拽写 `UserDefaults`；恢复 4 态校对筛选菜单；补齐格式检查/查找替换有效序号展示与 `confirm_all_pages` 全项目单步撤销。
-
-### 核心架构与工程化
-
-- [x] **macOS 端模块化重构与热点优化**：抽象 `WorkspaceCapabilities` 与 `WorkspaceDialogService`，将 `WorkspaceViewModel` 按领域拆分为 7 个模块，`LabelTreePanelView` / `CanvasView` / `SettingsView` 按功能拆入子目录；缓存 `sessionKind`、分组颜色/名称表、O(1) `currentPageDiff`、增量 v2 页面 Diff 与记忆化 `proofreadTableRows`。
-- [x] **统一 LP 导出 UTF-8 BOM 契约 & 原子保存**：内存导出统一无 BOM 规范 UTF-8，磁盘写入单份 UTF-8 BOM + 原子发布；支持 Windows 子目录反斜杠路径兼容（`safeImageURL`）与页面名/备注分隔符安全校验。
-- [x] **完整 `.app` Bundle 本地化与单窗口模型**：补齐 `zh-Hans`/`zh-Hant`/`en` 三语 `.lproj` 与菜单本地化；收敛为单实例主窗口、零空跑启动空白态与防抖设置持久化。
-
-### 审阅与校对模式（P0 + 两列表格）
-
-- [x] **v2 双层校对工程（`.proofread.json` + 压平 `.txt`）**：基于 `labelplus-sdk` COM ABI 在 `DocumentSession` 中落地 `Backend::Proofread`，支持创建、加载校验、编辑/移动/改分组、派生标签软删与恢复、新增标签物理删、确认状态持久化、双文件安全落盘与独立 LP 副本导出。
-- [x] **统一两列校对对照表（`翻译 | 校对`）**：统一适配 v2 校对工程与旧双文件校对（100% 保留 `.txt` + `.review.json` 兼容）；支持可拖动中间竖线调整列宽、顺序/分组折叠浏览、已删标号删除线与校对栏留空、有效校对序号在表格/画布/编辑区/导出全链路连续顺延、跨软删移序与整行右键菜单。
-- [x] **单页校对入口**：收敛为单页双槽位入口（支持角色切换、直接导入 `.proofread.json` 工程、由翻译稿一键创建工程，或兼容打开旧双 `.txt` 文件对），已移除旧 SDK JSON v1。
-
-### 画布、核心工作流与设置系统
-
-- [x] **自由画布与超长条漫瓦片渲染**：原生 AppKit `NSScrollView` 360° 无轴锁平移、光标锚点缩放、自动居中开关与 `CATiledLayer`（`>8192pt/px`）无感切换瓦片渲染。
-- [x] **项目图片管理、拖放与全项目查找替换**：两步原子新建翻译向导、双框穿梭图片选择、外部图片缩略图冲突对比、缺失图片智能重映射、主窗口文件/文件夹拖放、全项目正则查找替换（单步 `⌘Z` 撤销）。
-- [x] **完整 9 分页偏好设置与工具集**：通用（三语、自动更新、最近打开、自动备份与格式检查、默认保存格式 LP `.txt` / MEO `.json`）、预设分组、转义规则（含前缀遮蔽提示）、快捷输入、自定义快捷键（含冲突检测与全套导航/移序/切组/单页导出）、导出命名模板、模式与缩放策略、标号外观预览、繁简转换工具（本地 ICU / 繁化姬 / 百度 API + Keychain 凭据）。
