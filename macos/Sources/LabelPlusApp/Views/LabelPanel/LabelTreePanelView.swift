@@ -19,8 +19,24 @@ struct LabelTreePanelView: View {
         case searchMatches
     }
 
+    struct LabelScrollSelectionKey: Equatable {
+        let pageIndex: Int?
+        let labelIndex: Int?
+    }
+
+    var labelScrollSelectionKey: LabelScrollSelectionKey {
+        LabelScrollSelectionKey(
+            pageIndex: viewModel.selectedPageIndex,
+            labelIndex: viewModel.selectedLabelIndex
+        )
+    }
+
+    var shouldFocusEditorOnRowTap: Bool {
+        viewModel.isFocusProofreadActive || viewModel.workMode == .input
+    }
+
     @State var expandedGroups: Set<UInt32> = Set(0..<32)
-    @State var isStackedPageExpanded: Bool = true
+    @State var collapsedStackedPages: Set<String> = []
     @State var focusRightPanelTab: FocusRightPanelTab = .labels
     @AppStorage("LabelPlus.proofreadTableSplitRatio") var proofreadSplitRatio: Double = 0.45
     @State var liveProofreadSplitRatio: Double?
@@ -91,7 +107,9 @@ struct LabelTreePanelView: View {
                     }
                 }
                 .onChange(of: searchState.isShowing) { isShowing in
-                    if !isShowing {
+                    if isShowing {
+                        focusRightPanelTab = searchState.searchQuery.isEmpty ? .labels : .searchMatches
+                    } else {
                         focusRightPanelTab = .labels
                     }
                 }
@@ -356,14 +374,15 @@ struct LabelTreePanelView: View {
                                         DSSeparator(.horizontal, weight: .subtle)
                                     }
                                 }
-                                .id(idx)
+                                .id(match.id)
                             }
                         }
                     }
                     .onChange(of: searchState.currentMatchIndex) { newIdx in
-                        if let newIdx {
+                        if let newIdx, searchState.matches.indices.contains(newIdx) {
+                            let targetID = searchState.matches[newIdx].id
                             withAnimation(ds.fastAnimation) {
-                                proxy.scrollTo(newIdx, anchor: .center)
+                                proxy.scrollTo(targetID, anchor: .center)
                             }
                         }
                     }
@@ -404,15 +423,24 @@ struct LabelTreePanelView: View {
         return result
     }
 
-    /// Collapsible page header row (`▾ 01.jpg`) used in `.stacked` index view mode.
+    func isStackedPageExpanded(for page: PageSnapshot) -> Bool {
+        !collapsedStackedPages.contains(page.name)
+    }
+
+    /// Collapsible page header row (`▾ 01.jpg`) used in `.stacked` index view mode (per-page state).
     func stackedPageHeader(page: PageSnapshot, count: Int) -> some View {
-        Button {
+        let isExpanded = isStackedPageExpanded(for: page)
+        return Button {
             withAnimation(ds.standardAnimation) {
-                isStackedPageExpanded.toggle()
+                if collapsedStackedPages.contains(page.name) {
+                    collapsedStackedPages.remove(page.name)
+                } else {
+                    collapsedStackedPages.insert(page.name)
+                }
             }
         } label: {
             HStack(spacing: DS.Spacing.xs + 2) {
-                Image(systemName: isStackedPageExpanded ? "chevron.down" : "chevron.right")
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(DS.Colors.textSecondary)
                     .frame(width: 12)

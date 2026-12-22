@@ -93,9 +93,11 @@ extension LabelTreePanelView {
                             }
                         }
                         .background(ds.panelBackground)
-                        .onChange(of: viewModel.selectedLabelIndex) { newIdx in
-                            guard let newIdx else { return }
-                            let targetRow = rows.first { row in
+                        .onChange(of: labelScrollSelectionKey) { key in
+                            guard let newIdx = key.labelIndex,
+                                  let currentPage = viewModel.currentPage else { return }
+                            let currentRows = viewModel.proofreadTableRows(for: currentPage)
+                            let targetRow = currentRows.first { row in
                                 if row.proofreadRawIndex == newIdx { return true }
                                 if case .v2SoftDeleted(let rawIdx) = row.restoreAction, rawIdx == newIdx {
                                     return true
@@ -132,7 +134,7 @@ extension LabelTreePanelView {
                         )
                         DSSeparator(.horizontal, weight: .subtle)
 
-                        if isStackedPageExpanded {
+                        if isStackedPageExpanded(for: page) {
                             if rows.isEmpty {
                                 Text(settingsStore.t("proofread.table.empty_filtered"))
                                     .font(DS.Typography.caption)
@@ -152,9 +154,11 @@ extension LabelTreePanelView {
                 }
             }
             .background(ds.panelBackground)
-            .onChange(of: viewModel.selectedLabelIndex) { newIdx in
-                guard let newIdx else { return }
-                let targetRow = rows.first { row in
+            .onChange(of: labelScrollSelectionKey) { key in
+                guard let newIdx = key.labelIndex,
+                      let currentPage = viewModel.currentPage else { return }
+                let currentRows = viewModel.proofreadTableRows(for: currentPage)
+                let targetRow = currentRows.first { row in
                     if row.proofreadRawIndex == newIdx { return true }
                     if case .v2SoftDeleted(let rawIdx) = row.restoreAction, rawIdx == newIdx {
                         return true
@@ -424,7 +428,7 @@ extension LabelTreePanelView {
                 }
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    viewModel.selectProofreadRow(row, focusEditor: viewModel.workMode == .input)
+                    viewModel.selectProofreadRow(row, focusEditor: shouldFocusEditorOnRowTap)
                 }
                 .contextMenu {
                     proofreadRowContextMenu(for: row)
@@ -649,7 +653,7 @@ extension LabelTreePanelView {
                 }
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    viewModel.selectProofreadRow(row, focusEditor: viewModel.workMode == .input)
+                    viewModel.selectProofreadRow(row, focusEditor: shouldFocusEditorOnRowTap)
                 }
                 .contextMenu {
                     proofreadRowContextMenu(for: row)

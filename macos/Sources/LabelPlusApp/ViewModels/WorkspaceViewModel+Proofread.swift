@@ -71,6 +71,8 @@ extension WorkspaceViewModel {
             return
         }
         if case .v2SoftDeleted(let rawIdx) = row.restoreAction {
+            isFocusQueueCompleted = false
+            focusPreFilterAnchor = nil
             selectedLabelIndex = rawIdx
             isEditorExpanded = true
             requestAutoCenterOnCurrentLabel(animated: true)

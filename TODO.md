@@ -73,8 +73,8 @@
 
 #### 3C. 搜索、跨页导航与列表滚动同步（`[R4]`）
 
-- [ ] **`[High][R4]` 修复 `⌘F` 抽屉折叠误关、搜索栏 `Esc` 回归与 Focus 搜索结果 Tab 细节**（`AppMenuCommands.swift`、`SearchReplaceBarView.swift`、`LabelTreePanelView.swift`）：搜索已开但宿主面板/抽屉折叠时按 `⌘F` 改为展开聚焦而非关闭；Find/Replace 文本框补 `.onExitCommand` 恢复 `Esc` 关闭；修复重开 `⌘F` 停留在旧 Tab 及 `ForEach` `.id(idx)` 与 `match.id` 身份冲突。
-- [ ] **`[Medium][R4]` 修复 Focus 跨页导航与列表/校对表选中同步及自动滚动缺陷**（`WorkspaceViewModel+Navigation.swift`、`WorkspaceViewModel+Proofread.swift`、`LabelTreePanelView+StandardList.swift`、`LabelTreePanelView+ProofreadTable.swift`）：跨页 `selectPreviousLabel`/`selectNextLabel` 清空 `focusPreFilterAnchor`；`selectProofreadRow` 点击软删行清空 `isFocusQueueCompleted`；列表行点击传 `focusEditor: isFocusProofreadActive || workMode == .input`；观察 `(selectedPageIndex, selectedLabelIndex)` 组合键修复切页同索引不滚动，为 `groupModeTree` 补 `ScrollViewReader`，将 `isStackedPageExpanded` 改为按页独立状态。
+- [x] **`[High][R4]` 修复 `⌘F` 抽屉折叠误关、搜索栏 `Esc` 回归与 Focus 搜索结果 Tab 细节**（`AppMenuCommands.swift`、`SearchReplaceBarView.swift`、`LabelTreePanelView.swift`）：搜索已开但宿主面板/抽屉折叠时按 `⌘F` 改为展开聚焦而非关闭；Find/Replace 文本框补 `.onExitCommand` 恢复 `Esc` 关闭；修复重开 `⌘F` 停留在旧 Tab 及 `ForEach` `.id(idx)` 与 `match.id` 身份冲突。
+- [x] **`[Medium][R4]` 修复 Focus 跨页导航与列表/校对表选中同步及自动滚动缺陷**（`WorkspaceViewModel+Navigation.swift`、`WorkspaceViewModel+Proofread.swift`、`LabelTreePanelView+StandardList.swift`、`LabelTreePanelView+ProofreadTable.swift`）：跨页 `selectPreviousLabel`/`selectNextLabel` 清空 `focusPreFilterAnchor`；`selectProofreadRow` 点击软删行清空 `isFocusQueueCompleted`；列表行点击传 `focusEditor: isFocusProofreadActive || workMode == .input`；观察 `(selectedPageIndex, selectedLabelIndex)` 组合键修复切页同索引不滚动，为 `groupModeTree` 补 `ScrollViewReader`，将 `isStackedPageExpanded` 改为按页独立状态。
 
 #### 3D. 设置页、本地化与回归测试收尾（`[R2][R4]`）
 

@@ -360,7 +360,7 @@ extension WorkspaceViewModel {
             ) else { return }
             isFocusQueueCompleted = false
             if selectedPageIndex != dest.pageIndex {
-                selectPage(dest.pageIndex, selection: .exact(dest.labelIndex))
+                selectPage(dest.pageIndex, selectingLabel: dest.labelIndex)
                 if isFocusProofreadActive {
                     focusEditorTrigger &+= 1
                 }
@@ -411,7 +411,7 @@ extension WorkspaceViewModel {
             }
             isFocusQueueCompleted = false
             if selectedPageIndex != dest.pageIndex {
-                selectPage(dest.pageIndex, selection: .exact(dest.labelIndex))
+                selectPage(dest.pageIndex, selectingLabel: dest.labelIndex)
                 if isFocusProofreadActive {
                     focusEditorTrigger &+= 1
                 }

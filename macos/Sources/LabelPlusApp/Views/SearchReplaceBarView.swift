@@ -132,6 +132,9 @@ struct SearchReplaceBarView: View {
                         .controlSize(.small)
                         .frame(minWidth: 96, maxWidth: .infinity)
                         .focused($focusedField, equals: .find)
+                        .onExitCommand {
+                            viewModel.closeSearchReplaceBar()
+                        }
                         .onSubmit {
                             viewModel.findNextSearchMatch()
                         }
@@ -202,6 +205,9 @@ struct SearchReplaceBarView: View {
                         .controlSize(.small)
                         .frame(minWidth: 96, maxWidth: .infinity)
                         .focused($focusedField, equals: .replace)
+                        .onExitCommand {
+                            viewModel.closeSearchReplaceBar()
+                        }
                         .onSubmit {
                             viewModel.replaceCurrentSearchMatch()
                         }
@@ -341,6 +347,9 @@ struct SearchReplaceBarView: View {
                 .frame(maxHeight: 124)
                 .background(ds.panelBackground)
             }
+        }
+        .onExitCommand {
+            viewModel.closeSearchReplaceBar()
         }
         .onAppear {
             if searchState.isShowing {

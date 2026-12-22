@@ -810,5 +810,30 @@ final class FocusProofreadPhase1Tests: XCTestCase {
             anchor: asymAnchor
         )
         XCTAssertEqual(layoutState.focusCardSide, .trailing)
+
+        // 9. ⌘F when search is open but host drawer is collapsed re-reveals & focuses instead of closing (3C)
+        vm.openSearchReplaceBar()
+        XCTAssertTrue(vm.isShowingSearchReplace)
+        let focusBeforeCollapsedCmdF = vm.searchFocusTrigger
+        vm.toggleSearchReplaceBar(isHostVisible: false)
+        XCTAssertTrue(vm.isShowingSearchReplace)
+        XCTAssertGreaterThan(vm.searchFocusTrigger, focusBeforeCollapsedCmdF)
+        vm.toggleSearchReplaceBar(isHostVisible: true)
+        XCTAssertFalse(vm.isShowingSearchReplace)
+
+        // 10. Cross-page navigation clears focusPreFilterAnchor & clicking soft-deleted row clears completion state (3C)
+        vm.reviewFilter = .all
+        vm.selectPage(0, selectingLabel: 0)
+        vm.reviewFilter = .changedOnly // jumps to Page 1, remembers Page 0 Label 0
+        XCTAssertEqual(vm.selectedPageIndex, 1)
+        // Cross-page navigation to Page 0 clears pre-filter anchor
+        vm.reviewFilter = .all
+        vm.selectPage(0, selectingLabel: 0)
+        vm.removeSelectedLabel()
+        vm.isFocusQueueCompleted = true
+        let deletedRow = try XCTUnwrap(vm.proofreadTableRows(for: vm.snapshot.pages[0]).first(where: \.isDeleted))
+        vm.selectProofreadRow(deletedRow, focusEditor: true)
+        XCTAssertFalse(vm.isFocusQueueCompleted)
+        XCTAssertTrue(vm.currentLabel?.isDeleted == true)
     }
 }

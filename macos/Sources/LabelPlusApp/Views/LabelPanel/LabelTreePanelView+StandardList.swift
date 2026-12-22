@@ -17,7 +17,7 @@ extension LabelTreePanelView {
                         DSSeparator(.horizontal, weight: .subtle)
                     }
 
-                    if !isStacked || isStackedPageExpanded {
+                    if !isStacked || isStackedPageExpanded(for: page) {
                         ForEach(Array(page.labels.enumerated()), id: \.element.runtimeId) { idx, label in
                             let isSelected = viewModel.selectedLabelIndex == idx
                             let isSearchMatch = !label.isDeleted && searchState.containsMatch(runtimeId: label.runtimeId)
@@ -55,7 +55,7 @@ extension LabelTreePanelView {
                                         }
                                         .contentShape(Rectangle())
                                         .onTapGesture {
-                                            viewModel.selectLabel(idx, focusEditor: viewModel.workMode == .input)
+                                            viewModel.selectLabel(idx, focusEditor: shouldFocusEditorOnRowTap)
                                         }
                                         .contextMenu {
                                             standardLabelContextMenu(index: idx, displayNumber: displayNum, label: label)
@@ -85,7 +85,7 @@ extension LabelTreePanelView {
                                         }
                                         .contentShape(Rectangle())
                                         .onTapGesture {
-                                            viewModel.selectLabel(idx, focusEditor: viewModel.workMode == .input)
+                                            viewModel.selectLabel(idx, focusEditor: shouldFocusEditorOnRowTap)
                                         }
                                         .contextMenu {
                                             standardLabelContextMenu(index: idx, displayNumber: displayNum, label: label)
@@ -100,10 +100,12 @@ extension LabelTreePanelView {
                 .padding(.vertical, isStacked ? 0 : DS.Spacing.xs + 2)
             }
             .background(ds.panelBackground)
-            .onChange(of: viewModel.selectedLabelIndex) { newIdx in
-                if let newIdx, page.labels.indices.contains(newIdx) {
+            .onChange(of: labelScrollSelectionKey) { key in
+                if let newIdx = key.labelIndex,
+                   let current = viewModel.currentPage,
+                   current.labels.indices.contains(newIdx) {
                     withAnimation(ds.fastAnimation) {
-                        proxy.scrollTo(page.labels[newIdx].runtimeId, anchor: .center)
+                        proxy.scrollTo(current.labels[newIdx].runtimeId, anchor: .center)
                     }
                 }
             }
@@ -117,7 +119,8 @@ extension LabelTreePanelView {
             grouping: Array(page.labels.enumerated()),
             by: { $0.element.categoryIndex }
         )
-        return ScrollView {
+        return ScrollViewReader { proxy in
+            ScrollView {
             LazyVStack(alignment: .leading, spacing: isStacked ? 0 : DS.Spacing.sm) {
                 ForEach(viewModel.snapshot.categories, id: \.index) { cat in
                     let matching = groupedByCategory[cat.index] ?? []
@@ -221,7 +224,7 @@ extension LabelTreePanelView {
                                                 }
                                                 .contentShape(Rectangle())
                                                 .onTapGesture {
-                                                    viewModel.selectLabel(idx, focusEditor: viewModel.workMode == .input)
+                                                    viewModel.selectLabel(idx, focusEditor: shouldFocusEditorOnRowTap)
                                                 }
                                                 .contextMenu {
                                                     standardLabelContextMenu(index: idx, displayNumber: displayNum, label: label)
@@ -252,7 +255,7 @@ extension LabelTreePanelView {
                                                 }
                                                 .contentShape(Rectangle())
                                                 .onTapGesture {
-                                                    viewModel.selectLabel(idx, focusEditor: viewModel.workMode == .input)
+                                                    viewModel.selectLabel(idx, focusEditor: shouldFocusEditorOnRowTap)
                                                 }
                                                 .contextMenu {
                                                     standardLabelContextMenu(index: idx, displayNumber: displayNum, label: label)
@@ -268,8 +271,18 @@ extension LabelTreePanelView {
             }
             .padding(.horizontal, isStacked ? 0 : DS.Spacing.sm)
             .padding(.vertical, isStacked ? 0 : DS.Spacing.xs + 2)
+            }
+            .background(ds.panelBackground)
+            .onChange(of: labelScrollSelectionKey) { key in
+                if let newIdx = key.labelIndex,
+                   let current = viewModel.currentPage,
+                   current.labels.indices.contains(newIdx) {
+                    withAnimation(ds.fastAnimation) {
+                        proxy.scrollTo(current.labels[newIdx].runtimeId, anchor: .center)
+                    }
+                }
+            }
         }
-        .background(ds.panelBackground)
     }
 
     private func labelRow(
