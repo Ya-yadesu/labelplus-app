@@ -1,3 +1,4 @@
+import AppKit
 import LabelPlusEngine
 import SwiftUI
 
@@ -15,9 +16,19 @@ struct AppMenuCommands: Commands {
     @ObservedObject var viewModel: WorkspaceViewModel
     @ObservedObject var layoutState: WorkspaceLayoutState
     @ObservedObject var searchState: SearchReplaceState
+    @ObservedObject var auxWindowState: AuxiliaryWindowState
     @Binding var isEditingComment: Bool
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
+        // 应用菜单「关于 LabelPlus」
+        CommandGroup(replacing: .appInfo) {
+            Button(settingsStore.t("menu.about")) {
+                auxWindowState.selectedAboutTab = .overview
+                openWindow(id: "about-labelplus")
+            }
+        }
+
         // 应用菜单「检查更新…」
         CommandGroup(after: .appInfo) {
             CheckForUpdatesMenuButton(
@@ -461,6 +472,42 @@ struct AppMenuCommands: Commands {
             Divider()
 
             Toggle(settingsStore.t("menu.tools.stats_bar"), isOn: $settingsStore.showStatsBar)
+        }
+
+        // 原生「帮助 (Help)」菜单
+        CommandGroup(replacing: .help) {
+            Button(settingsStore.t("menu.help.guide")) {
+                auxWindowState.helpSearchQuery = ""
+                openWindow(id: "help-guide")
+            }
+            .keyboardShortcut("?", modifiers: .command)
+
+            Button(settingsStore.t("menu.help.shortcuts")) {
+                auxWindowState.helpSearchQuery = ""
+                auxWindowState.selectedHelpChapterID = .shortcuts
+                openWindow(id: "help-guide")
+            }
+
+            Divider()
+
+            Button(settingsStore.t("menu.help.licenses")) {
+                auxWindowState.selectedAboutTab = .credits
+                openWindow(id: "about-labelplus")
+            }
+
+            Divider()
+
+            Button(settingsStore.t("menu.help.github")) {
+                NSWorkspace.shared.open(AppLegalCatalog.repositoryURL)
+            }
+
+            Button(settingsStore.t("menu.help.report_issue")) {
+                NSWorkspace.shared.open(AppLegalCatalog.issuesURL)
+            }
+
+            Button(settingsStore.t("menu.help.releases")) {
+                NSWorkspace.shared.open(AppLegalCatalog.releasesURL)
+            }
         }
     }
 }
