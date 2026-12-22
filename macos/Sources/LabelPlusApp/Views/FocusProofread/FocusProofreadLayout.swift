@@ -209,9 +209,68 @@ enum FocusProofreadLayout {
         )
     }
 
+    private struct SectionHeightsCacheKey: Equatable {
+        let referenceText: String?
+        let showsReferencePane: Bool
+        let isAddedLabel: Bool
+        let proofreadText: String
+        let roundedCardWidth: Int
+        let editorFontSizeBits: UInt64
+        let roundedMaxCardHeight: Int
+    }
+
+    private final class SectionHeightsMemoCache {
+        let lock = NSLock()
+        var lastKey: SectionHeightsCacheKey?
+        var lastValue: FocusCardSectionHeights?
+    }
+
+    private static let sectionHeightsCache = SectionHeightsMemoCache()
+
     /// Estimates reference + editor + total card heights from wrapped text content so the card
     /// expands smoothly up to `maxCardHeight` and switches each region to internal scrolling beyond its cap.
     static func estimateSectionHeights(
+        referenceText: String?,
+        showsReferencePane: Bool,
+        isAddedLabel: Bool,
+        proofreadText: String,
+        cardWidth: CGFloat,
+        editorFontSize: Double,
+        maxCardHeight: CGFloat
+    ) -> FocusCardSectionHeights {
+        let key = SectionHeightsCacheKey(
+            referenceText: referenceText,
+            showsReferencePane: showsReferencePane,
+            isAddedLabel: isAddedLabel,
+            proofreadText: proofreadText,
+            roundedCardWidth: Int(cardWidth.rounded()),
+            editorFontSizeBits: editorFontSize.bitPattern,
+            roundedMaxCardHeight: Int(maxCardHeight.rounded())
+        )
+        sectionHeightsCache.lock.lock()
+        if sectionHeightsCache.lastKey == key, let cached = sectionHeightsCache.lastValue {
+            sectionHeightsCache.lock.unlock()
+            return cached
+        }
+        sectionHeightsCache.lock.unlock()
+
+        let computed = computeSectionHeightsUncached(
+            referenceText: referenceText,
+            showsReferencePane: showsReferencePane,
+            isAddedLabel: isAddedLabel,
+            proofreadText: proofreadText,
+            cardWidth: cardWidth,
+            editorFontSize: editorFontSize,
+            maxCardHeight: maxCardHeight
+        )
+        sectionHeightsCache.lock.lock()
+        sectionHeightsCache.lastKey = key
+        sectionHeightsCache.lastValue = computed
+        sectionHeightsCache.lock.unlock()
+        return computed
+    }
+
+    private static func computeSectionHeightsUncached(
         referenceText: String?,
         showsReferencePane: Bool,
         isAddedLabel: Bool,

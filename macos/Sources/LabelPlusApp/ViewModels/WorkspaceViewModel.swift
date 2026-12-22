@@ -327,6 +327,11 @@ final class WorkspaceViewModel: ObservableObject {
     }
     var cachedFocusNavQueueKey: FocusNavQueueCacheKey?
     var cachedFocusNavQueue: [LabelNavigationQueue.Position] = []
+    var cachedReviewStatsGeneration: Int = -1
+    var cachedReviewStatsRevision: UInt64 = 0
+    var cachedReviewStatsPages: [PageSnapshot] = []
+    var cachedReviewPageStats: [(completed: Int, total: Int)] = []
+    var cachedReviewTotalStats: (completed: Int, total: Int) = (0, 0)
     var remainingImageConflicts: [PendingImageConflict] = []
     var lastCheckedPageNamesForMissingCount: [String] = []
     var lastCheckedImagesDirForMissingCount: URL?
@@ -619,6 +624,11 @@ final class WorkspaceViewModel: ObservableObject {
         cachedProofreadTableRows = []
         cachedFocusNavQueueKey = nil
         cachedFocusNavQueue = []
+        cachedReviewStatsGeneration = -1
+        cachedReviewStatsRevision = 0
+        cachedReviewStatsPages = []
+        cachedReviewPageStats = []
+        cachedReviewTotalStats = (0, 0)
         sessionGeneration &+= 1
         currentFileURL = fileURL
         fetchAndApplySnapshot(force: true)

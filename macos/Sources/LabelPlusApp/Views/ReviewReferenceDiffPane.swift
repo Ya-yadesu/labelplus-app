@@ -147,7 +147,22 @@ struct ReviewReferenceDiffPane: View {
         }
     }
 
+    private final class AttributedDiffCache {
+        let lock = NSLock()
+        var lastSegments: [DiffSegment]?
+        var lastResult: AttributedString?
+    }
+
+    private static let attributedDiffCache = AttributedDiffCache()
+
     static func attributedDiff(from segments: [DiffSegment]) -> AttributedString {
+        attributedDiffCache.lock.lock()
+        if attributedDiffCache.lastSegments == segments, let cached = attributedDiffCache.lastResult {
+            attributedDiffCache.lock.unlock()
+            return cached
+        }
+        attributedDiffCache.lock.unlock()
+
         var result = AttributedString()
         for seg in segments {
             var chunk = AttributedString(seg.text)
@@ -165,6 +180,11 @@ struct ReviewReferenceDiffPane: View {
             }
             result.append(chunk)
         }
+
+        attributedDiffCache.lock.lock()
+        attributedDiffCache.lastSegments = segments
+        attributedDiffCache.lastResult = result
+        attributedDiffCache.lock.unlock()
         return result
     }
 }

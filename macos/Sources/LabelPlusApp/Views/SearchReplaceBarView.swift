@@ -99,7 +99,6 @@ struct SearchReplaceBarView: View {
     }
 
     @State private var showMatchList: Bool = false
-    @State private var hoveredMatchIndex: Int?
     @FocusState private var focusedField: SearchInputField?
 
     private var settingsStore: AppSettingsStore {
@@ -299,42 +298,40 @@ struct SearchReplaceBarView: View {
                     LazyVStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                         ForEach(Array(searchState.matches.enumerated()), id: \.element.id) { idx, match in
                             let isCurrent = searchState.currentMatchIndex == idx
-                            let isHovered = hoveredMatchIndex == idx
-                            HStack(spacing: DS.Spacing.xs + 2) {
-                                Text("\(match.pageName) · #\(match.labelIndex + 1)")
-                                    .font(DS.Typography.microDigits)
-                                    .foregroundStyle(isCurrent ? DS.Colors.textPrimary : DS.Colors.textSecondary)
-                                    .frame(maxWidth: 112, alignment: .leading)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Text(match.previewSnippet)
-                                    .font(DS.Typography.caption)
-                                    .foregroundStyle(DS.Colors.textPrimary)
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, DS.Spacing.sm)
-                            .padding(.vertical, DS.Spacing.xs)
-                            .background(
-                                RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
-                                    .fill(
-                                        isCurrent
-                                            ? ds.searchActiveMatchRowOverlay
-                                            : (isHovered ? ds.hoverFill : Color.clear)
-                                    )
-                            )
-                            .overlay {
-                                if isCurrent {
-                                    RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
-                                        .strokeBorder(ds.searchMatchRowBorder, lineWidth: 0.75)
+                            HoverableRowContainer { isHovered in
+                                HStack(spacing: DS.Spacing.xs + 2) {
+                                    Text("\(match.pageName) · #\(match.labelIndex + 1)")
+                                        .font(DS.Typography.microDigits)
+                                        .foregroundStyle(isCurrent ? DS.Colors.textPrimary : DS.Colors.textSecondary)
+                                        .frame(maxWidth: 112, alignment: .leading)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Text(match.previewSnippet)
+                                        .font(DS.Typography.caption)
+                                        .foregroundStyle(DS.Colors.textPrimary)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 0)
                                 }
-                            }
-                            .contentShape(Rectangle())
-                            .onHover { hovering in
-                                hoveredMatchIndex = hovering ? idx : (hoveredMatchIndex == idx ? nil : hoveredMatchIndex)
-                            }
-                            .onTapGesture {
-                                viewModel.jumpToSearchMatch(at: idx)
+                                .padding(.horizontal, DS.Spacing.sm)
+                                .padding(.vertical, DS.Spacing.xs)
+                                .background(
+                                    RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
+                                        .fill(
+                                            isCurrent
+                                                ? ds.searchActiveMatchRowOverlay
+                                                : (isHovered ? ds.hoverFill : Color.clear)
+                                        )
+                                )
+                                .overlay {
+                                    if isCurrent {
+                                        RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
+                                            .strokeBorder(ds.searchMatchRowBorder, lineWidth: 0.75)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    viewModel.jumpToSearchMatch(at: idx)
+                                }
                             }
                         }
                     }

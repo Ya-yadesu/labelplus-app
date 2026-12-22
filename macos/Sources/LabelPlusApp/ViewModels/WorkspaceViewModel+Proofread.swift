@@ -97,23 +97,7 @@ extension WorkspaceViewModel {
         isProofreadSession && completedReviewLabelIDs.contains(runtimeID)
     }
 
-    var reviewCompletionStats: (completed: Int, total: Int) {
-        var total = 0
-        var completed = 0
-        for page in snapshot.pages {
-            for label in page.labels where !label.isDeleted {
-                total += 1
-                if label.proofreadConfirmed {
-                    completed += 1
-                }
-            }
-        }
-        return (completed, total)
-    }
-
-    /// Per-page proofread completion counts shared by both `reviewStatsStrip` and thumbnail subtitles (C4).
-    /// Soft-deleted labels are excluded from both `completed` and `total`; empty pages yield `(0, 0)`.
-    func reviewStats(for page: PageSnapshot) -> (completed: Int, total: Int) {
+    private static func computePageReviewStats(_ page: PageSnapshot) -> (completed: Int, total: Int) {
         var total = 0
         var completed = 0
         for label in page.labels where !label.isDeleted {
@@ -123,6 +107,71 @@ extension WorkspaceViewModel {
             }
         }
         return (completed, total)
+    }
+
+    /// Incrementally maintains per-page and project-wide review completion stats keyed by
+    /// `(sessionGeneration, snapshot.revision)`. Reads within the same revision are O(1),
+    /// and edits on a single page only re-scan that page rather than the entire project.
+    private func ensureReviewStatsCacheFresh() {
+        let rev = snapshot.revision
+        if cachedReviewStatsGeneration == sessionGeneration && cachedReviewStatsRevision == rev {
+            return
+        }
+
+        if cachedReviewStatsGeneration == sessionGeneration
+            && cachedReviewStatsPages.count == snapshot.pages.count
+            && cachedReviewPageStats.count == snapshot.pages.count {
+            var totalCompleted = cachedReviewTotalStats.completed
+            var totalCount = cachedReviewTotalStats.total
+            for idx in snapshot.pages.indices {
+                let currentPage = snapshot.pages[idx]
+                if currentPage != cachedReviewStatsPages[idx] {
+                    let oldStats = cachedReviewPageStats[idx]
+                    let newStats = Self.computePageReviewStats(currentPage)
+                    totalCompleted += newStats.completed - oldStats.completed
+                    totalCount += newStats.total - oldStats.total
+                    cachedReviewPageStats[idx] = newStats
+                    cachedReviewStatsPages[idx] = currentPage
+                }
+            }
+            cachedReviewTotalStats = (totalCompleted, totalCount)
+            cachedReviewStatsRevision = rev
+            return
+        }
+
+        var pageStats: [(completed: Int, total: Int)] = []
+        pageStats.reserveCapacity(snapshot.pages.count)
+        var totalCompleted = 0
+        var totalCount = 0
+        for page in snapshot.pages {
+            let stats = Self.computePageReviewStats(page)
+            pageStats.append(stats)
+            totalCompleted += stats.completed
+            totalCount += stats.total
+        }
+        cachedReviewStatsGeneration = sessionGeneration
+        cachedReviewStatsRevision = rev
+        cachedReviewStatsPages = snapshot.pages
+        cachedReviewPageStats = pageStats
+        cachedReviewTotalStats = (totalCompleted, totalCount)
+    }
+
+    var reviewCompletionStats: (completed: Int, total: Int) {
+        ensureReviewStatsCacheFresh()
+        return cachedReviewTotalStats
+    }
+
+    /// Per-page proofread completion counts shared by both `reviewStatsStrip` and thumbnail subtitles (C4).
+    /// Soft-deleted labels are excluded from both `completed` and `total`; empty pages yield `(0, 0)`.
+    func reviewStats(for page: PageSnapshot) -> (completed: Int, total: Int) {
+        ensureReviewStatsCacheFresh()
+        let idx = Int(page.index)
+        if cachedReviewPageStats.indices.contains(idx),
+           cachedReviewStatsPages.indices.contains(idx),
+           cachedReviewStatsPages[idx] == page {
+            return cachedReviewPageStats[idx]
+        }
+        return Self.computePageReviewStats(page)
     }
 
     var currentPageReviewStats: (completed: Int, total: Int) {

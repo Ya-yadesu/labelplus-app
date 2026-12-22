@@ -1,6 +1,45 @@
 import AppKit
 import SwiftUI
 
+/// Native AppKit cursor-rect overlay using `resetCursorRects()` without touching the global
+/// `NSCursor` push/pop stack, preventing cursor corruption when interacting alongside `CanvasDocumentNSView`.
+struct NativeCursorRectView: NSViewRepresentable {
+    let cursor: NSCursor
+
+    func makeNSView(context: Context) -> CursorRectNSView {
+        CursorRectNSView(cursor: cursor)
+    }
+
+    func updateNSView(_ nsView: CursorRectNSView, context: Context) {
+        if nsView.cursor !== cursor {
+            nsView.cursor = cursor
+            nsView.window?.invalidateCursorRects(for: nsView)
+        }
+    }
+
+    final class CursorRectNSView: NSView {
+        var cursor: NSCursor
+
+        init(cursor: NSCursor) {
+            self.cursor = cursor
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: cursor)
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            nil
+        }
+    }
+}
+
 /// Subtle Apple-style frosted-glass vertical grabber placed at the far-left edge of the canvas
 /// when the page thumbnail sidebar is collapsed. Signals that thumbnails can be pulled out by
 /// dragging rightward or clicking, while staying unobtrusive over manga artwork.
@@ -10,7 +49,7 @@ struct CanvasLeftGrabberHandle: View {
 
     @Environment(\.dsAppearance) private var ds
     @State private var isHovered: Bool = false
-    @State private var dragOffset: CGFloat = 0
+    @GestureState private var dragOffset: CGFloat = 0
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -57,23 +96,11 @@ struct CanvasLeftGrabberHandle: View {
             .offset(x: min(max(dragOffset * 0.35, 0), 12))
         }
         .frame(width: isHovered ? 42 : max(DS.Metrics.grabberHitWidth, 24), height: DS.Metrics.grabberHeight + 48, alignment: .leading)
+        .background(NativeCursorRectView(cursor: .pointingHand))
         .contentShape(Rectangle())
         .onHover { hovering in
-            if hovering != isHovered {
-                if hovering {
-                    NSCursor.pointingHand.push()
-                } else {
-                    NSCursor.pop()
-                }
-            }
             withAnimation(ds.fastAnimation) {
                 isHovered = hovering
-            }
-        }
-        .onDisappear {
-            if isHovered {
-                isHovered = false
-                NSCursor.pop()
             }
         }
         .onTapGesture {
@@ -81,11 +108,10 @@ struct CanvasLeftGrabberHandle: View {
         }
         .gesture(
             DragGesture(minimumDistance: 8)
-                .onChanged { value in
-                    dragOffset = value.translation.width
+                .updating($dragOffset) { value, state, _ in
+                    state = value.translation.width
                 }
                 .onEnded { value in
-                    dragOffset = 0
                     if value.translation.width >= 20 {
                         onExpand()
                     }
@@ -118,7 +144,7 @@ struct CanvasLeftCollapseHandle: View {
 
     @Environment(\.dsAppearance) private var ds
     @State private var isHovered: Bool = false
-    @State private var dragOffset: CGFloat = 0
+    @GestureState private var dragOffset: CGFloat = 0
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -160,23 +186,11 @@ struct CanvasLeftCollapseHandle: View {
             }
         }
         .frame(width: isHovered ? 44 : 20, height: DS.Metrics.grabberHeight + 48, alignment: .leading)
+        .background(NativeCursorRectView(cursor: .pointingHand))
         .contentShape(Rectangle())
         .onHover { hovering in
-            if hovering != isHovered {
-                if hovering {
-                    NSCursor.pointingHand.push()
-                } else {
-                    NSCursor.pop()
-                }
-            }
             withAnimation(ds.fastAnimation) {
                 isHovered = hovering
-            }
-        }
-        .onDisappear {
-            if isHovered {
-                isHovered = false
-                NSCursor.pop()
             }
         }
         .onTapGesture {
@@ -184,11 +198,10 @@ struct CanvasLeftCollapseHandle: View {
         }
         .gesture(
             DragGesture(minimumDistance: 8)
-                .onChanged { value in
-                    dragOffset = value.translation.width
+                .updating($dragOffset) { value, state, _ in
+                    state = value.translation.width
                 }
                 .onEnded { value in
-                    dragOffset = 0
                     if value.translation.width <= -20 {
                         onCollapse()
                     }
@@ -202,14 +215,14 @@ struct CanvasLeftCollapseHandle: View {
 }
 
 /// Symmetric Apple-style frosted-glass vertical grabber placed at the far-right edge of the canvas
-/// in Focus Proofreading Mode when the right overlay drawer is collapsed.
+/// when the right workspace panel or Focus drawer is collapsed.
 struct CanvasRightGrabberHandle: View {
     let helpText: String
     let onExpand: () -> Void
 
     @Environment(\.dsAppearance) private var ds
     @State private var isHovered: Bool = false
-    @State private var dragOffset: CGFloat = 0
+    @GestureState private var dragOffset: CGFloat = 0
 
     var body: some View {
         ZStack(alignment: .trailing) {
@@ -255,23 +268,11 @@ struct CanvasRightGrabberHandle: View {
             .offset(x: max(min(dragOffset * 0.35, 0), -12))
         }
         .frame(width: isHovered ? 42 : max(DS.Metrics.grabberHitWidth, 24), height: DS.Metrics.grabberHeight + 48, alignment: .trailing)
+        .background(NativeCursorRectView(cursor: .pointingHand))
         .contentShape(Rectangle())
         .onHover { hovering in
-            if hovering != isHovered {
-                if hovering {
-                    NSCursor.pointingHand.push()
-                } else {
-                    NSCursor.pop()
-                }
-            }
             withAnimation(ds.fastAnimation) {
                 isHovered = hovering
-            }
-        }
-        .onDisappear {
-            if isHovered {
-                isHovered = false
-                NSCursor.pop()
             }
         }
         .onTapGesture {
@@ -279,11 +280,10 @@ struct CanvasRightGrabberHandle: View {
         }
         .gesture(
             DragGesture(minimumDistance: 8)
-                .onChanged { value in
-                    dragOffset = value.translation.width
+                .updating($dragOffset) { value, state, _ in
+                    state = value.translation.width
                 }
                 .onEnded { value in
-                    dragOffset = 0
                     if value.translation.width <= -20 {
                         onExpand()
                     }
@@ -307,16 +307,15 @@ struct CanvasRightGrabberHandle: View {
     }
 }
 
-/// Hover-revealed collapse handle placed along the outer-left seam of the open right overlay drawer
-/// in Focus Proofreading Mode. Exact mirror of `CanvasLeftCollapseHandle`: invisible at rest so it
-/// never occludes manga art or overlaps drawer scrollbars; hover reveals a frosted pill + chevron.right.
+/// Hover-revealed collapse handle placed along the right edge of the canvas when the right
+/// workspace panel or Focus drawer is expanded. Exact mirror of `CanvasLeftCollapseHandle`.
 struct CanvasRightCollapseHandle: View {
     let helpText: String
     let onCollapse: () -> Void
 
     @Environment(\.dsAppearance) private var ds
     @State private var isHovered: Bool = false
-    @State private var dragOffset: CGFloat = 0
+    @GestureState private var dragOffset: CGFloat = 0
 
     var body: some View {
         ZStack(alignment: .trailing) {
@@ -358,23 +357,11 @@ struct CanvasRightCollapseHandle: View {
             }
         }
         .frame(width: isHovered ? 46 : 24, height: DS.Metrics.grabberHeight + 48, alignment: .trailing)
+        .background(NativeCursorRectView(cursor: .pointingHand))
         .contentShape(Rectangle())
         .onHover { hovering in
-            if hovering != isHovered {
-                if hovering {
-                    NSCursor.pointingHand.push()
-                } else {
-                    NSCursor.pop()
-                }
-            }
             withAnimation(ds.fastAnimation) {
                 isHovered = hovering
-            }
-        }
-        .onDisappear {
-            if isHovered {
-                isHovered = false
-                NSCursor.pop()
             }
         }
         .onTapGesture {
@@ -382,11 +369,10 @@ struct CanvasRightCollapseHandle: View {
         }
         .gesture(
             DragGesture(minimumDistance: 8)
-                .onChanged { value in
-                    dragOffset = value.translation.width
+                .updating($dragOffset) { value, state, _ in
+                    state = value.translation.width
                 }
                 .onEnded { value in
-                    dragOffset = 0
                     if value.translation.width >= 20 {
                         onCollapse()
                     }

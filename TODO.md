@@ -49,8 +49,8 @@
 
 #### 2C. 缝隙 ③：高频交互隔离与原生光标统一
 
-- [ ] **`[High][R4]` 拆离浮卡拖拽独立子视图、改 `@GestureState` 并修复起拖跳变与 `onAppear` 竞态**（`FocusProofreadWorkspace.swift`、`FocusProofreadCard.swift`、`WorkspaceViewModel+Proofread.swift`）：将浮卡及其拖拽 `@State` 抽入独立子视图并用 `@GestureState` 承载 `liveDragTranslation`（彻底修复拖拽中断卡死、消除 60Hz 拖拽拖累整窗重绘，并缓存 `estimateSectionHeights` / `attributedDiff` 且为 `reviewCompletionStats` 建立按页/修订号增量缓存）；底栏停靠起拖期间抑制 `syncEffectiveAnchor(..., recenterIfChanged: true)`（`onDragEnded` 再同步）防画布在鼠标下自动平移；修复 `onAppear` 异步写入 `focusEffectiveAnchor` 竞态导致首帧标号被底栏浮卡遮挡。
-- [ ] **`[Medium][R4]` 列表/搜索悬停状态行级下沉与原生光标统一**（`LabelTreePanelView*.swift`、`CanvasLeftGrabberHandle.swift`、`FocusProofreadCard.swift`）：将列表与搜索结果悬停 `@State` 下沉至行级视图、预分组减少 body 内遍历、`proofreadDualTable` 改 `@ViewBuilder` 替代 `AnyView`；边缘拉手 `dragOffset` 改 `@GestureState`；拉手与浮卡拖拽手柄统一使用原生 `resetCursorRects()`，消除 `NSCursor.push/pop` 与 `CanvasDocumentNSView` `set()` 混用串栈。
+- [x] **`[High][R4]` 拆离浮卡拖拽独立子视图、改 `@GestureState` 并修复起拖跳变与 `onAppear` 竞态**（`FocusProofreadWorkspace.swift`、`FocusProofreadCard.swift`、`WorkspaceViewModel+Proofread.swift`）：将浮卡及其拖拽 `@State` 抽入独立子视图并用 `@GestureState` 承载 `liveDragTranslation`（彻底修复拖拽中断卡死、消除 60Hz 拖拽拖累整窗重绘，并缓存 `estimateSectionHeights` / `attributedDiff` 且为 `reviewCompletionStats` 建立按页/修订号增量缓存）；底栏停靠起拖期间抑制 `syncEffectiveAnchor(..., recenterIfChanged: true)`（`onDragEnded` 再同步）防画布在鼠标下自动平移；修复 `onAppear` 异步写入 `focusEffectiveAnchor` 竞态导致首帧标号被底栏浮卡遮挡。
+- [x] **`[Medium][R4]` 列表/搜索悬停状态行级下沉与原生光标统一**（`LabelTreePanelView*.swift`、`CanvasLeftGrabberHandle.swift`、`FocusProofreadCard.swift`）：将列表与搜索结果悬停 `@State` 下沉至行级视图、预分组减少 body 内遍历、`proofreadDualTable` 改 `@ViewBuilder` 替代 `AnyView`；边缘拉手 `dragOffset` 改 `@GestureState`；拉手与浮卡拖拽手柄统一使用原生 `resetCursorRects()`，消除 `NSCursor.push/pop` 与 `CanvasDocumentNSView` `set()` 混用串栈。
 
 > **阶段 2 验收门禁（macOS 真机 5 项手测）**：`swift test` 通过外，必须在原生 macOS 窗口真机验证：① 原生全屏进出与退出后标题栏恢复（含未保存圆点联动）；② 全屏下经典↔沉浸切换与窄窗右栏展开时胶囊不撞车；③ 按住 `⌥` 原图预览时点开右键菜单或滚轮缩放不卡死；④ 拖拽浮卡中途 `⌘Tab` 切应用不卡死；⑤ 全屏下触发自定义锚点点选不穿透 HUD/拉手。
 

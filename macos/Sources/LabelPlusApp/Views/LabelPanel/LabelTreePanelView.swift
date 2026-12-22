@@ -21,9 +21,6 @@ struct LabelTreePanelView: View {
 
     @State var expandedGroups: Set<UInt32> = Set(0..<32)
     @State var isStackedPageExpanded: Bool = true
-    @State var hoveredLabelIndex: Int?
-    @State var hoveredProofreadRowID: String?
-    @State var hoveredFocusSearchMatchIdx: Int?
     @State var focusRightPanelTab: FocusRightPanelTab = .labels
     @AppStorage("LabelPlus.proofreadTableSplitRatio") var proofreadSplitRatio: Double = 0.45
     @State var liveProofreadSplitRatio: Double?
@@ -302,7 +299,6 @@ struct LabelTreePanelView: View {
                         LazyVStack(spacing: 0) {
                             ForEach(Array(searchState.matches.enumerated()), id: \.element.id) { idx, match in
                                 let isCurrent = searchState.currentMatchIndex == idx
-                                let isHovered = hoveredFocusSearchMatchIdx == idx
                                 let displayNum: Int = {
                                     let pIdx = Int(match.pageIndex)
                                     let lIdx = Int(match.labelIndex)
@@ -315,51 +311,50 @@ struct LabelTreePanelView: View {
                                     return lIdx + 1
                                 }()
 
-                                VStack(spacing: 0) {
-                                    VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-                                        HStack(spacing: DS.Spacing.xs) {
-                                            Text(match.pageName)
-                                                .font(DS.Typography.microDigits)
-                                                .foregroundStyle(isCurrent ? DS.Colors.textPrimary : DS.Colors.textSecondary)
-                                                .lineLimit(1)
-                                                .truncationMode(.middle)
-                                            Text("· #\(displayNum)")
-                                                .font(DS.Typography.microDigits)
-                                                .foregroundStyle(isCurrent ? DS.Colors.accent : DS.Colors.textSecondary)
-                                                .fixedSize()
-                                            Spacer(minLength: 0)
+                                HoverableRowContainer { isHovered in
+                                    VStack(spacing: 0) {
+                                        VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+                                            HStack(spacing: DS.Spacing.xs) {
+                                                Text(match.pageName)
+                                                    .font(DS.Typography.microDigits)
+                                                    .foregroundStyle(isCurrent ? DS.Colors.textPrimary : DS.Colors.textSecondary)
+                                                    .lineLimit(1)
+                                                    .truncationMode(.middle)
+                                                Text("· #\(displayNum)")
+                                                    .font(DS.Typography.microDigits)
+                                                    .foregroundStyle(isCurrent ? DS.Colors.accent : DS.Colors.textSecondary)
+                                                    .fixedSize()
+                                                Spacer(minLength: 0)
+                                            }
+
+                                            Text(highlightedMatchSnippet(for: match))
+                                                .font(ds.rowFont)
+                                                .lineLimit(nil)
+                                                .lineSpacing(2)
+                                                .multilineTextAlignment(.leading)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                        }
+                                        .padding(.horizontal, DS.Spacing.md)
+                                        .padding(.vertical, ds.rowVerticalInset + 1)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(
+                                            isCurrent
+                                                ? ds.searchActiveMatchRowOverlay
+                                                : (isHovered ? ds.hoverFill : (idx % 2 == 1 ? ds.subHeaderFill : Color.clear))
+                                        )
+                                        .overlay {
+                                            if isCurrent {
+                                                Rectangle().strokeBorder(ds.searchMatchRowBorder, lineWidth: 1)
+                                            }
+                                        }
+                                        .contentShape(Rectangle())
+                                        .onTapGesture {
+                                            viewModel.jumpToSearchMatch(at: idx)
                                         }
 
-                                        Text(highlightedMatchSnippet(for: match))
-                                            .font(ds.rowFont)
-                                            .lineLimit(nil)
-                                            .lineSpacing(2)
-                                            .multilineTextAlignment(.leading)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        DSSeparator(.horizontal, weight: .subtle)
                                     }
-                                    .padding(.horizontal, DS.Spacing.md)
-                                    .padding(.vertical, ds.rowVerticalInset + 1)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(
-                                        isCurrent
-                                            ? ds.searchActiveMatchRowOverlay
-                                            : (isHovered ? ds.hoverFill : (idx % 2 == 1 ? ds.subHeaderFill : Color.clear))
-                                    )
-                                    .overlay {
-                                        if isCurrent {
-                                            Rectangle().strokeBorder(ds.searchMatchRowBorder, lineWidth: 1)
-                                        }
-                                    }
-                                    .contentShape(Rectangle())
-                                    .onHover { hovering in
-                                        hoveredFocusSearchMatchIdx = hovering ? idx : (hoveredFocusSearchMatchIdx == idx ? nil : hoveredFocusSearchMatchIdx)
-                                    }
-                                    .onTapGesture {
-                                        viewModel.jumpToSearchMatch(at: idx)
-                                    }
-
-                                    DSSeparator(.horizontal, weight: .subtle)
                                 }
                                 .id(idx)
                             }
@@ -440,5 +435,21 @@ struct LabelTreePanelView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Row-local hover wrapper keeping `@State isHovered` scoped to a single row so pointer movement
+/// across large label/proofread/search lists never triggers parent-level list invalidations.
+struct HoverableRowContainer<Content: View>: View {
+    @State private var isHovered: Bool = false
+    @ViewBuilder let content: (Bool) -> Content
+
+    var body: some View {
+        content(isHovered)
+            .onHover { hovering in
+                if isHovered != hovering {
+                    isHovered = hovering
+                }
+            }
     }
 }
