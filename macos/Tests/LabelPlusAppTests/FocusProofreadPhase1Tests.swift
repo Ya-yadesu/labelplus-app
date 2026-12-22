@@ -836,4 +836,124 @@ final class FocusProofreadPhase1Tests: XCTestCase {
         XCTAssertFalse(vm.isFocusQueueCompleted)
         XCTAssertTrue(vm.currentLabel?.isDeleted == true)
     }
+
+    // MARK: - 6. Chained Split + Card Layout Extremes & Async Hold-Delay Option Preview (3D)
+
+    @MainActor
+    func testChainedWorkspaceSplitAndFocusCardLayoutAcrossExtremeWindowSizes() {
+        let windowSizes = [
+            CGSize(width: 760, height: 420),
+            CGSize(width: 900, height: 520),
+            CGSize(width: 1280, height: 800),
+            CGSize(width: 1440, height: 900),
+        ]
+        let drawerConfigs: [(CGFloat, CGFloat)] = [(0, 0), (1, 0), (0, 1), (1, 1)]
+        let anchors: [CanvasViewportAnchor] = [
+            .center,
+            CanvasViewportAnchor(x: 0.15, y: 0.15),
+            CanvasViewportAnchor(x: 0.85, y: 0.85),
+        ]
+
+        for win in windowSizes {
+            for (leftProg, rightProg) in drawerConfigs {
+                let split = WorkspaceSplitMath.computeHorizontalLayout(
+                    totalWidth: win.width,
+                    sidebarProgress: leftProg,
+                    rightPanelProgress: rightProg,
+                    rightRatio: WorkspaceLayoutState.defaultFocusRightRatio
+                )
+                let canvasSize = CGSize(width: split.canvasWidth, height: win.height)
+
+                for anchor in anchors {
+                    for showsRef in [true, false] {
+                        let probe = FocusProofreadLayout.computeLayout(
+                            FocusCardLayoutInput(
+                                viewportSize: canvasSize,
+                                preferredAnchor: anchor,
+                                preferredSide: .trailing,
+                                desiredCardHeight: FocusProofreadLayout.defaultMinCardHeight
+                            )
+                        )
+                        let sections = FocusProofreadLayout.estimateSectionHeights(
+                            referenceText: "这是一段较长的原翻译稿参考文本\n包含多行换行用于测试极限视口压缩",
+                            showsReferencePane: showsRef,
+                            isAddedLabel: false,
+                            proofreadText: "这是一段较长的校对译文\n第二行\n第三行",
+                            cardWidth: probe.cardFrame.width,
+                            editorFontSize: 16,
+                            maxCardHeight: probe.maxCardHeight
+                        )
+                        XCTAssertLessThanOrEqual(
+                            sections.totalCardHeight,
+                            probe.maxCardHeight + 0.5,
+                            "Section heights exceeded maxCardHeight at win=\(win) canvas=\(canvasSize)"
+                        )
+
+                        let finalLayout = FocusProofreadLayout.computeLayout(
+                            FocusCardLayoutInput(
+                                viewportSize: canvasSize,
+                                preferredAnchor: anchor,
+                                preferredSide: .trailing,
+                                desiredCardHeight: sections.totalCardHeight
+                            )
+                        )
+                        XCTAssertGreaterThanOrEqual(finalLayout.cardFrame.minX, 0)
+                        XCTAssertLessThanOrEqual(finalLayout.cardFrame.maxX, canvasSize.width + 0.5)
+                        XCTAssertGreaterThanOrEqual(finalLayout.cardFrame.minY, 0)
+                        XCTAssertLessThanOrEqual(finalLayout.cardFrame.maxY, canvasSize.height + 0.5)
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testAsyncHoldDelayOptionPreviewReChecksLiveEligibilityAndModifiers() {
+        var liveEligible = true
+        var liveMods: NSEvent.ModifierFlags = [.option]
+        var states: [Bool] = []
+
+        let expActivated = expectation(description: "Option preview activates after holdDelay when still eligible")
+        let controller = FocusOptionPreviewController(
+            holdDelay: 0.04,
+            eligibilityProvider: { liveEligible },
+            modifierFlagsProvider: { liveMods },
+            onPreviewStateChanged: { active in
+                states.append(active)
+                if active {
+                    expActivated.fulfill()
+                }
+            }
+        )
+
+        // 1. Arm timer; must not activate synchronously
+        controller.handleFlagsChanged(modifierFlags: [.option], isEligible: true, hasActiveMarkedText: false)
+        XCTAssertTrue(controller.isTimerPending)
+        XCTAssertFalse(controller.isPreviewActive)
+
+        wait(for: [expActivated], timeout: 1.0)
+        XCTAssertTrue(controller.isPreviewActive)
+        XCTAssertEqual(states, [true])
+
+        // Deactivate cleanly
+        liveMods = []
+        controller.handleFlagsChanged(modifierFlags: [], isEligible: true, hasActiveMarkedText: false)
+        XCTAssertFalse(controller.isPreviewActive)
+        XCTAssertEqual(states, [true, false])
+
+        // 2. Arm timer, then flip eligibility false before timer fires -> callback must NOT activate
+        liveMods = [.option]
+        liveEligible = true
+        controller.handleFlagsChanged(modifierFlags: [.option], isEligible: true, hasActiveMarkedText: false)
+        XCTAssertTrue(controller.isTimerPending)
+        liveEligible = false
+
+        let expGuarded = expectation(description: "Timer elapses without activating when ineligible")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            expGuarded.fulfill()
+        }
+        wait(for: [expGuarded], timeout: 1.0)
+        XCTAssertFalse(controller.isPreviewActive)
+        XCTAssertEqual(states, [true, false])
+    }
 }

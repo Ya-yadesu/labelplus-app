@@ -176,7 +176,7 @@ extension LabelTreePanelView {
 
                         if isExpanded {
                             if matching.isEmpty {
-                                Text("（无标号）")
+                                Text(settingsStore.t("proofread.table.group_empty"))
                                     .font(DS.Typography.caption)
                                     .foregroundStyle(DS.Colors.textTertiary)
                                     .padding(.leading, DS.Spacing.xxl)
@@ -295,7 +295,7 @@ extension LabelTreePanelView {
         let categoryHex = categoryHexString(forIndex: label.categoryIndex)
         let badgeText: String = {
             if let displayNumber { return "\(displayNumber)" }
-            if let origin = label.originIndex { return "原\(Int(origin) + 1)" }
+            if let origin = label.originIndex { return settingsStore.f("proofread.origin_short_fmt", Int(origin) + 1) }
             return "—"
         }()
 
@@ -312,10 +312,10 @@ extension LabelTreePanelView {
                     .font(.system(size: 10))
                     .foregroundStyle(DS.Colors.bookmark)
                     .padding(.top, 3)
-                    .help("已标记标号")
+                    .help(settingsStore.t("proofread.table.marked_help"))
             }
 
-            Text(label.effectiveText.isEmpty ? "（空文本）" : Self.singleLinePreview(label.effectiveText))
+            Text(label.effectiveText.isEmpty ? settingsStore.t("proofread.table.empty_text") : Self.singleLinePreview(label.effectiveText))
                 .strikethrough(label.isDeleted)
                 .font(label.effectiveText.isEmpty ? ds.rowItalicFont : ds.rowFont)
                 .lineLimit(nil)
@@ -343,7 +343,7 @@ extension LabelTreePanelView {
         let categoryHex = categoryHexString(forIndex: label.categoryIndex)
         let numberPrefix: String = {
             if let displayNumber { return Self.stackedNumberPrefix(displayNumber) }
-            if let origin = label.originIndex { return "原\(Self.stackedNumberPrefix(Int(origin) + 1))" }
+            if let origin = label.originIndex { return settingsStore.f("proofread.origin_stacked_fmt", Self.stackedNumberPrefix(Int(origin) + 1)) }
             return "--:"
         }()
 
@@ -366,7 +366,7 @@ extension LabelTreePanelView {
                 .foregroundStyle(label.isDeleted ? DS.Colors.destructive : DS.Colors.textSecondary)
                 .fixedSize()
 
-            Text(label.effectiveText.isEmpty ? "（空文本）" : Self.singleLinePreview(label.effectiveText))
+            Text(label.effectiveText.isEmpty ? settingsStore.t("proofread.table.empty_text") : Self.singleLinePreview(label.effectiveText))
                 .strikethrough(label.isDeleted)
                 .font(label.effectiveText.isEmpty ? ds.rowItalicFont : ds.rowFont)
                 .lineLimit(nil)
@@ -385,7 +385,7 @@ extension LabelTreePanelView {
                     .font(.system(size: 10))
                     .foregroundStyle(DS.Colors.bookmark)
                     .padding(.top, 3)
-                    .help("已标记标号")
+                    .help(settingsStore.t("proofread.table.marked_help"))
             }
         }
     }

@@ -154,7 +154,7 @@ struct FocusProofreadCard: View {
                 if showsReferencePane,
                    let origIdx = label.originIndex,
                    Int(origIdx) + 1 != displayNum {
-                    Text("原 #\(Int(origIdx) + 1)")
+                    Text(settingsStore.f("proofread.origin_badge_fmt", Int(origIdx) + 1))
                         .font(DS.Typography.microDigits)
                         .foregroundStyle(DS.Colors.textSecondary)
                         .padding(.horizontal, DS.Metrics.badgeHorizontalInset)

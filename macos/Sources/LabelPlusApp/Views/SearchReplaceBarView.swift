@@ -189,8 +189,8 @@ struct SearchReplaceBarView: View {
 
                     DSIconButton(
                         systemImage: "xmark",
-                        accessibilityLabel: "关闭查找与替换",
-                        helpText: "关闭查找与替换 (⌘F)",
+                        accessibilityLabel: settingsStore.t("snr.close"),
+                        helpText: settingsStore.t("snr.close_help"),
                         size: 22,
                         iconSize: 10
                     ) {
@@ -236,8 +236,8 @@ struct SearchReplaceBarView: View {
                         isActive: !searchState.ignoreCase,
                         accessibilityLabel: settingsStore.t("snr.ignore_case"),
                         helpText: searchState.ignoreCase
-                            ? "当前：忽略大小写（点击切换为区分大小写）"
-                            : "当前：区分大小写（点击切换为忽略大小写）"
+                            ? settingsStore.t("snr.case_ignore_help")
+                            : settingsStore.t("snr.case_sensitive_help")
                     ) {
                         searchState.ignoreCase.toggle()
                     }
@@ -278,7 +278,7 @@ struct SearchReplaceBarView: View {
                             HStack(spacing: DS.Spacing.xs) {
                                 Image(systemName: showMatchList ? "list.bullet.indent" : "list.bullet")
                                     .font(.system(size: 10, weight: .medium))
-                                Text(showMatchList ? "收起结果" : "结果列表")
+                                Text(showMatchList ? settingsStore.t("snr.collapse_results") : settingsStore.t("snr.show_results"))
                                     .font(DS.Typography.micro)
                             }
                             .foregroundStyle(showMatchList ? DS.Colors.accent : DS.Colors.textSecondary)

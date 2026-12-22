@@ -410,5 +410,90 @@ final class CanvasCustomAnchorAndNavigationTests: XCTestCase {
         XCTAssertFalse(Coord.shouldDirectDeleteOnSecondaryClick(cmdPressed: false, workMode: .label, reviewMode: .proofreadDual, isFocusProofreadActive: false))
         XCTAssertFalse(Coord.shouldDirectDeleteOnSecondaryClick(cmdPressed: false, workMode: .label, reviewMode: .proofreadDual, isFocusProofreadActive: true))
         XCTAssertFalse(Coord.shouldDirectDeleteOnSecondaryClick(cmdPressed: false, workMode: .label, reviewMode: .proofreadSingleHidden, isFocusProofreadActive: true))
+
+        // 4. LabelNavigationQueue.step empty-queue and nil-anchor boundaries (3D)
+        let emptyQueue: [LabelNavigationQueue.Position] = []
+        XCTAssertEqual(
+            LabelNavigationQueue.step(in: emptyQueue, from: nil, currentLabelIndex: nil, direction: .forward, wrapAround: true),
+            .reachedBoundary
+        )
+        XCTAssertEqual(
+            LabelNavigationQueue.step(in: emptyQueue, from: 0, currentLabelIndex: 0, direction: .backward, wrapAround: false),
+            .reachedBoundary
+        )
+        let singleQueue = [LabelNavigationQueue.Position(pageIndex: 2, labelIndex: 1, runtimeId: 42)]
+        XCTAssertEqual(
+            LabelNavigationQueue.step(in: singleQueue, from: nil, currentLabelIndex: nil, direction: .forward, wrapAround: false),
+            .target(singleQueue[0])
+        )
+        XCTAssertEqual(
+            LabelNavigationQueue.step(in: singleQueue, from: nil, currentLabelIndex: nil, direction: .backward, wrapAround: false),
+            .target(singleQueue[0])
+        )
+        XCTAssertEqual(
+            LabelNavigationQueue.step(in: singleQueue, from: 2, currentLabelIndex: 1, direction: .forward, wrapAround: false),
+            .reachedBoundary
+        )
+    }
+
+    // MARK: - 6. One-Time \star Migration & Swap-Preserving Shortcut Self-Healing (3D)
+
+    @MainActor
+    func testStarLigatureOneTimeMigrationAndSwapPreservingShortcutSelfHealing() throws {
+        let suiteName = "com.labelplus.migration3d.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { cleanupDefaults(suiteName) }
+
+        // 1. Legacy payload (without `didMigrateStarLigature`) with `\star -> ⭐`, orphan `("", "⭐")`,
+        //    valid Q<->W swap, AND one colliding custom shortcut (⌘S reserved for Save).
+        let legacyRules: [LigatureRuleItem] = [
+            LigatureRuleItem(trigger: "star", replacement: "⭐", showInQuickInput: true),
+            LigatureRuleItem(trigger: "", replacement: "⭐", showInQuickInput: true),
+            LigatureRuleItem(trigger: "heart", replacement: "♡", showInQuickInput: true),
+        ]
+        let legacyShortcuts: [String: KeyBinding] = [
+            ShortcutActionID.picPrevCanvas.rawValue: KeyBinding(key: .character("w")),
+            ShortcutActionID.picNextCanvas.rawValue: KeyBinding(key: .character("q")),
+            ShortcutActionID.labelMarkToggle.rawValue: KeyBinding(key: .character("s"), command: true),
+        ]
+        struct LegacySeedPayload: Encodable {
+            let ligatureRules: [LigatureRuleItem]
+            let shortcuts: [String: KeyBinding]
+        }
+        let encoded = try JSONEncoder().encode(
+            LegacySeedPayload(ligatureRules: legacyRules, shortcuts: legacyShortcuts)
+        )
+        defaults.set(encoded, forKey: "settings")
+
+        let store = AppSettingsStore(
+            userDefaults: defaults,
+            storageKey: "settings",
+            secretStore: InMemorySecretStore(),
+            persistDebounceInterval: 0
+        )
+
+        // `\star` migrated to `☆` and orphan `("", "⭐")` removed
+        XCTAssertEqual(store.ligatureRules.first(where: { $0.trigger == "star" })?.replacement, "☆")
+        XCTAssertFalse(store.ligatureRules.contains(where: { $0.trigger.isEmpty && $0.replacement == "⭐" }))
+
+        // Valid unrelated 2-key swap (Q ↔ W) MUST survive startup self-healing while colliding ⌘S reverts
+        XCTAssertEqual(store.binding(for: .picPrevCanvas), KeyBinding(key: .character("w")))
+        XCTAssertEqual(store.binding(for: .picNextCanvas), KeyBinding(key: .character("q")))
+        XCTAssertEqual(store.binding(for: .labelMarkToggle), ShortcutActionID.labelMarkToggle.defaultBinding)
+        XCTAssertTrue(ShortcutConflictDetector.detectConflicts(in: store.shortcuts).isEmpty)
+
+        // After migration persists, if user explicitly edits `\star` back to `⭐`, reload MUST respect it
+        if let idx = store.ligatureRules.firstIndex(where: { $0.trigger == "star" }) {
+            store.ligatureRules[idx].replacement = "⭐"
+        }
+        store.flushPendingPersistence()
+
+        let reloaded = AppSettingsStore(
+            userDefaults: defaults,
+            storageKey: "settings",
+            secretStore: InMemorySecretStore(),
+            persistDebounceInterval: 0
+        )
+        XCTAssertEqual(reloaded.ligatureRules.first(where: { $0.trigger == "star" })?.replacement, "⭐")
     }
 }

@@ -113,48 +113,55 @@ struct ModeSettingsTab: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(settingsStore.t("settings.mode.custom_anchor"))
-                        Text(anchorSummaryText(for: settingsStore.classicCanvasAnchor))
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button(settingsStore.t("settings.mode.pick_anchor")) {
-                        beginCanvasAnchorPicking(.classic)
-                    }
-                    .controlSize(.small)
+                anchorSettingRow(
+                    title: settingsStore.t("settings.mode.custom_anchor"),
+                    anchor: settingsStore.classicCanvasAnchor,
+                    onPick: { beginCanvasAnchorPicking(.classic) },
+                    onReset: { settingsStore.resetClassicCanvasAnchor() }
+                )
 
-                    Button(settingsStore.t("settings.mode.reset_anchor")) {
-                        settingsStore.resetClassicCanvasAnchor()
-                    }
-                    .controlSize(.small)
-                    .disabled(settingsStore.classicCanvasAnchor.isCenter)
-                }
-
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(settingsStore.t("settings.mode.focus_custom_anchor"))
-                        Text(anchorSummaryText(for: settingsStore.focusCanvasAnchor))
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button(settingsStore.t("settings.mode.pick_anchor")) {
-                        beginCanvasAnchorPicking(.focus)
-                    }
-                    .controlSize(.small)
-
-                    Button(settingsStore.t("settings.mode.reset_anchor")) {
-                        settingsStore.resetFocusCanvasAnchor()
-                    }
-                    .controlSize(.small)
-                    .disabled(settingsStore.focusCanvasAnchor.isCenter)
-                }
+                anchorSettingRow(
+                    title: settingsStore.t("settings.mode.focus_custom_anchor"),
+                    anchor: settingsStore.focusCanvasAnchor,
+                    onPick: { beginCanvasAnchorPicking(.focus) },
+                    onReset: { settingsStore.resetFocusCanvasAnchor() }
+                )
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func anchorSettingRow(
+        title: String,
+        anchor: CanvasViewportAnchor,
+        onPick: @escaping () -> Void,
+        onReset: @escaping () -> Void
+    ) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(anchorSummaryText(for: anchor))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .layoutPriority(1)
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 6) {
+                Button(settingsStore.t("settings.mode.pick_anchor"), action: onPick)
+                    .controlSize(.small)
+                    .lineLimit(1)
+
+                Button(settingsStore.t("settings.mode.reset_anchor"), action: onReset)
+                    .controlSize(.small)
+                    .lineLimit(1)
+                    .disabled(anchor.isCenter)
+            }
+            .fixedSize()
+        }
     }
 
     private func anchorSummaryText(for a: CanvasViewportAnchor) -> String {

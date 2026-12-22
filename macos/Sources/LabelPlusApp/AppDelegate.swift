@@ -71,23 +71,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !settingsWindows.contains(window) {
             settingsWindows.add(window)
         }
-        let minSize = NSSize(width: 560, height: 500)
-        let maxSize = NSSize(width: 640, height: 820)
-        window.contentMinSize = minSize
-        window.contentMaxSize = maxSize
+        let minContentSize = NSSize(width: 560, height: 500)
+        let maxContentSize = NSSize(width: 640, height: 820)
+        window.contentMinSize = minContentSize
+        window.contentMaxSize = maxContentSize
 
-        // Override any oversized autosaved Settings frame (e.g. legacy 800pt width)
-        if window.contentLayoutRect.width > maxSize.width + 1 {
-            let targetWidth: CGFloat = 580
-            let currentFrame = window.frame
-            let deltaW = currentFrame.width - targetWidth
-            let newFrame = NSRect(
-                x: currentFrame.origin.x + deltaW * 0.5,
-                y: currentFrame.origin.y,
-                width: targetWidth,
-                height: max(currentFrame.height, minSize.height)
-            )
-            window.setFrame(newFrame, display: true, animate: false)
+        // Synchronously clamp both width & height (converting content -> frame via frameRect)
+        // and keep the window inside the visible screen area so legacy oversized autosaved
+        // frames (e.g. 800pt width) never flash or clip off-screen.
+        let currentFrame = window.frame
+        let currentContentSize = window.contentRect(forFrameRect: currentFrame).size
+        let clampedContentSize = NSSize(
+            width: min(max(currentContentSize.width, minContentSize.width), maxContentSize.width),
+            height: min(max(currentContentSize.height, minContentSize.height), maxContentSize.height)
+        )
+        let targetFrameSize = window.frameRect(
+            forContentRect: NSRect(origin: .zero, size: clampedContentSize)
+        ).size
+
+        var targetFrame = NSRect(
+            x: currentFrame.origin.x + (currentFrame.width - targetFrameSize.width) * 0.5,
+            y: currentFrame.maxY - targetFrameSize.height,
+            width: targetFrameSize.width,
+            height: targetFrameSize.height
+        )
+
+        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+            if targetFrame.width > visible.width {
+                targetFrame.size.width = visible.width
+            }
+            if targetFrame.height > visible.height {
+                targetFrame.size.height = visible.height
+            }
+            targetFrame.origin.x = min(max(targetFrame.origin.x, visible.minX), visible.maxX - targetFrame.width)
+            targetFrame.origin.y = min(max(targetFrame.origin.y, visible.minY), visible.maxY - targetFrame.height)
+        }
+
+        let needsResize = abs(targetFrame.width - currentFrame.width) > 0.5
+            || abs(targetFrame.height - currentFrame.height) > 0.5
+            || abs(targetFrame.origin.x - currentFrame.origin.x) > 0.5
+            || abs(targetFrame.origin.y - currentFrame.origin.y) > 0.5
+        if needsResize {
+            window.setFrame(targetFrame, display: true, animate: false)
         }
     }
 

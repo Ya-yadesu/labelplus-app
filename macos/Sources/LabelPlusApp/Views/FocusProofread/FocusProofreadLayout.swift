@@ -397,12 +397,4 @@ enum FocusProofreadLayout {
     static func mirroredRelativeOffset(_ offset: CGSize, cardWidth: CGFloat) -> CGSize {
         CGSize(width: -(offset.width + cardWidth), height: offset.height)
     }
-
-    static func leftDrawerWidth(for viewportWidth: CGFloat) -> CGFloat {
-        min(DS.Metrics.sidebarIdealWidth, max(DS.Metrics.sidebarMinWidth, floor(viewportWidth * 0.22)))
-    }
-
-    static func rightDrawerWidth(for viewportWidth: CGFloat) -> CGFloat {
-        min(420, max(300, floor(viewportWidth * 0.34)))
-    }
 }

@@ -309,7 +309,7 @@ extension LabelTreePanelView {
                                 return Self.stackedNumberPrefix(displayNum)
                             }
                             if let transNum = row.translationNumber {
-                                return "原\(Self.stackedNumberPrefix(transNum))"
+                                return settingsStore.f("proofread.origin_stacked_fmt", Self.stackedNumberPrefix(transNum))
                             }
                             return "--:"
                         }()

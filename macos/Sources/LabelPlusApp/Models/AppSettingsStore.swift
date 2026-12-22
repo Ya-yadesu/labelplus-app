@@ -148,6 +148,7 @@ private struct PersistedSettingsPayload: Codable {
 
     var presetGroups: [PresetGroupItem]
     var ligatureRules: [LigatureRuleItem]
+    var didMigrateStarLigature: Bool
     var shortcuts: [String: KeyBinding]
     var useExportNameTemplate: Bool
     var exportNameTemplate: String
@@ -192,6 +193,7 @@ private struct PersistedSettingsPayload: Codable {
         showStatsBar: Bool = true,
         presetGroups: [PresetGroupItem] = PresetGroupItem.defaultItems,
         ligatureRules: [LigatureRuleItem] = LigatureRuleItem.defaultItems,
+        didMigrateStarLigature: Bool = true,
         shortcuts: [String: KeyBinding] = Self.defaultShortcutsDict(),
         useExportNameTemplate: Bool = false,
         exportNameTemplate: String = ExportTemplateFormatter.defaultTemplate,
@@ -235,6 +237,7 @@ private struct PersistedSettingsPayload: Codable {
         self.showStatsBar = showStatsBar
         self.presetGroups = presetGroups
         self.ligatureRules = ligatureRules
+        self.didMigrateStarLigature = didMigrateStarLigature
         self.shortcuts = shortcuts
         self.useExportNameTemplate = useExportNameTemplate
         self.exportNameTemplate = exportNameTemplate
@@ -327,7 +330,22 @@ private struct PersistedSettingsPayload: Codable {
                 )
             }
         }
+        // One-time migration for legacy default `\star` (`⭐` -> `☆`) and orphan quick-input `("", "⭐")`.
+        let alreadyMigratedStar = try c.decodeIfPresent(Bool.self, forKey: .didMigrateStarLigature) ?? false
+        if !alreadyMigratedStar {
+            for idx in decodedRules.indices where decodedRules[idx].trigger == "star" && decodedRules[idx].replacement == "⭐" {
+                decodedRules[idx].replacement = "☆"
+            }
+            let hasHollowStar = decodedRules.contains(where: { $0.replacement == "☆" })
+            decodedRules.removeAll(where: { $0.trigger.isEmpty && $0.replacement == "⭐" && hasHollowStar })
+            if !hasHollowStar {
+                for idx in decodedRules.indices where decodedRules[idx].trigger.isEmpty && decodedRules[idx].replacement == "⭐" {
+                    decodedRules[idx].replacement = "☆"
+                }
+            }
+        }
         self.ligatureRules = decodedRules
+        self.didMigrateStarLigature = true
         self.shortcuts = try c.decodeIfPresent([String: KeyBinding].self, forKey: .shortcuts) ?? defaults.shortcuts
         self.useExportNameTemplate = try c.decodeIfPresent(Bool.self, forKey: .useExportNameTemplate) ?? defaults.useExportNameTemplate
         self.exportNameTemplate = ExportTemplateFormatter.sanitizeTemplate(
@@ -589,20 +607,13 @@ final class AppSettingsStore: ObservableObject {
             }
         }
         // If legacy persisted bindings collide with newly introduced default/reserved bindings
-        // (e.g. a user previously bound ⌃⌘S or ⌥⌘F), revert only conflicting custom entries so
-        // the shortcut table always boots in a conflict-free state while preserving valid swaps.
+        // (e.g. a user previously bound ⌃⌘S or ⌥⌘F), minimally evict ONLY the conflicting custom
+        // entries so valid unrelated custom bindings and 2-key swaps are never destroyed.
         if !ShortcutConflictDetector.detectConflicts(in: normalizedShortcuts).isEmpty {
-            var resolved: [ShortcutActionID: KeyBinding] = Dictionary(
-                uniqueKeysWithValues: ShortcutActionID.allCases.map { ($0, $0.defaultBinding) }
+            normalizedShortcuts = Self.resolveConflictingCustomShortcuts(
+                in: normalizedShortcuts,
+                customActions: Set(loadedCustomActions)
             )
-            for action in loadedCustomActions {
-                var probe = resolved
-                probe[action] = normalizedShortcuts[action]
-                if ShortcutConflictDetector.detectConflicts(in: probe).isEmpty {
-                    resolved = probe
-                }
-            }
-            normalizedShortcuts = resolved
         }
         self.shortcuts = normalizedShortcuts
 
@@ -887,6 +898,7 @@ final class AppSettingsStore: ObservableObject {
             showStatsBar: showStatsBar,
             presetGroups: presetGroups,
             ligatureRules: ligatureRules,
+            didMigrateStarLigature: true,
             shortcuts: rawShortcuts,
             useExportNameTemplate: useExportNameTemplate,
             exportNameTemplate: exportNameTemplate,
@@ -913,6 +925,118 @@ final class AppSettingsStore: ObservableObject {
             userDefaults.set(encoded, forKey: storageKey)
             settingsDiskWriteCount += 1
         }
+    }
+
+    /// Minimally resolves startup shortcut conflicts by reverting ONLY custom bindings involved in
+    /// an actual conflict, preserving unrelated custom bindings and valid 2-key swaps (e.g. Q ↔ W).
+    nonisolated static func resolveConflictingCustomShortcuts(
+        in candidate: [ShortcutActionID: KeyBinding],
+        customActions: Set<ShortcutActionID>
+    ) -> [ShortcutActionID: KeyBinding] {
+        var resolved = candidate
+        let allActions = ShortcutActionID.allCases
+
+        // Pass 1: Evict any custom action that violates a single-action rule (unsafe modifier,
+        // bare digit, reserved ⌘1-8, or reserved system shortcut).
+        for action in allActions where customActions.contains(action) {
+            var singleCheck = Dictionary(uniqueKeysWithValues: allActions.map { ($0, $0.defaultBinding) })
+            singleCheck[action] = resolved[action] ?? action.defaultBinding
+            // Check only non-pairwise conflicts by testing against defaults excluding pairwise matches
+            let binding = resolved[action] ?? action.defaultBinding
+            let violatesUnary = (action.requiresGlobalMenuModifier && !binding.isSafeForGlobalMenu)
+                || binding.isBareDigit
+                || binding.isReservedQuickGroupCommandDigit
+            if violatesUnary {
+                resolved[action] = action.defaultBinding
+                continue
+            }
+            // Also check reserved system shortcuts & modeToggle fallback collision by isolating action
+            var isolated: [ShortcutActionID: KeyBinding] = [:]
+            for other in allActions {
+                if other == action {
+                    isolated[other] = binding
+                } else {
+                    // Use non-colliding dummy only if needed; check if conflict exists solely with reserved
+                    isolated[other] = other.defaultBinding
+                }
+            }
+            let conflictsWithOnlyAction = ShortcutConflictDetector.detectConflicts(in: isolated)
+            if !conflictsWithOnlyAction.isEmpty {
+                // Only evict in Pass 1 if it wasn't simply colliding with another action's default that is swapped
+                let collidesWithOtherDefault = allActions.contains { other in
+                    other != action
+                        && action.scope.overlaps(with: other.scope)
+                        && other.defaultBinding == binding
+                }
+                if !collidesWithOtherDefault {
+                    resolved[action] = action.defaultBinding
+                }
+            }
+        }
+
+        // Pass 2: Iteratively resolve remaining pairwise collisions (and modeToggle fallback collisions)
+        // by reverting ONLY the colliding custom action(s), leaving valid unrelated swaps untouched.
+        let maxIterations = allActions.count * 2
+        for _ in 0..<maxIterations {
+            if ShortcutConflictDetector.detectConflicts(in: resolved).isEmpty {
+                return resolved
+            }
+
+            var evicted = false
+            // Check modeToggle fallback (⇧⌘M) conflict
+            let modeBinding = resolved[.modeToggle] ?? ShortcutActionID.modeToggle.defaultBinding
+            if !modeBinding.isSafeForGlobalMenu {
+                for action in allActions where action != .modeToggle {
+                    if resolved[action] == ShortcutActionID.modeToggleFallbackBinding && customActions.contains(action) {
+                        resolved[action] = action.defaultBinding
+                        evicted = true
+                        break
+                    }
+                }
+                if evicted { continue }
+            }
+
+            // Check pairwise collisions between overlapping scopes
+            outer: for i in allActions.indices {
+                let left = allActions[i]
+                let leftBinding = resolved[left] ?? left.defaultBinding
+                for j in (i + 1)..<allActions.count {
+                    let right = allActions[j]
+                    guard left.scope.overlaps(with: right.scope) else { continue }
+                    let rightBinding = resolved[right] ?? right.defaultBinding
+                    guard leftBinding == rightBinding else { continue }
+
+                    let leftIsCustom = customActions.contains(left) && leftBinding != left.defaultBinding
+                    let rightIsCustom = customActions.contains(right) && rightBinding != right.defaultBinding
+                    if leftIsCustom && !rightIsCustom {
+                        resolved[left] = left.defaultBinding
+                        evicted = true
+                        break outer
+                    } else if rightIsCustom && !leftIsCustom {
+                        resolved[right] = right.defaultBinding
+                        evicted = true
+                        break outer
+                    } else if rightIsCustom {
+                        resolved[right] = right.defaultBinding
+                        evicted = true
+                        break outer
+                    } else if leftIsCustom {
+                        resolved[left] = left.defaultBinding
+                        evicted = true
+                        break outer
+                    }
+                }
+            }
+
+            if !evicted {
+                break
+            }
+        }
+
+        if ShortcutConflictDetector.detectConflicts(in: resolved).isEmpty {
+            return resolved
+        }
+        return Dictionary(uniqueKeysWithValues: allActions.map { ($0, $0.defaultBinding) })
     }
 
 }

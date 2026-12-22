@@ -78,8 +78,8 @@
 
 #### 3D. 设置页、本地化与回归测试收尾（`[R2][R4]`）
 
-- [ ] **`[Medium][R2]` 修复设置窗口同步注册/宽高夹紧、`\star` 迁移、快捷键录制/冲突自愈与 `560pt` 窄窗换行**（`SettingsView.swift`、`AppDelegate.swift`、`AppSettingsStore.swift`、`ShortcutSettingsTab.swift`、`ExportAndModeSettingsTabs.swift`）：自定义 `NSView` 覆写 `viewDidMoveToWindow()` 仅首次同步注册（消除 800pt 闪屏），改用 `frameRect(forContentRect:)` 同时夹紧宽高并约束在 `screen.visibleFrame` 内；为默认 `\star`（`⭐` → `☆`）补一次性老用户迁移并修孤立 `("", "⭐")`；修复 `9e99f81` 启动冲突自愈误杀无关两键合法互换（swap）的问题，以及 `ShortcutSettingsTab` 录制监听器在切回主窗时仍拦截按键的问题；优化 `ModeSettingsTab` 在 `560pt` 宽度下的按钮排布。
-- [ ] **`[Low][R2][R4]` 补齐三语本地化、清理死代码与跨函数串联回归单测**（`L10n+*.swift`、`FocusProofreadLayout.swift`、`CanvasCustomAnchorAndNavigationTests.swift`、`FocusProofreadPhase1Tests.swift`）：清理 5 处视图硬编码中文并接入三语 `L10n`；移除 `FocusProofreadLayout` 未使用 `leftDrawerWidth`/`rightDrawerWidth` 死代码；补齐 `WorkspaceSplitMath` + `estimateSectionHeights` + `computeLayout` 极端尺寸串联测试、`NaN`/无标号首帧/`LabelNavigationQueue.step` 空态边界、及 `holdDelay > 0` 异步 `⌥` 预览回归单测。
+- [x] **`[Medium][R2]` 修复设置窗口同步注册/宽高夹紧、`\star` 迁移、快捷键录制/冲突自愈与 `560pt` 窄窗换行**（`SettingsView.swift`、`AppDelegate.swift`、`AppSettingsStore.swift`、`ShortcutSettingsTab.swift`、`ExportAndModeSettingsTabs.swift`）：自定义 `NSView` 覆写 `viewDidMoveToWindow()` 仅首次同步注册（消除 800pt 闪屏），改用 `frameRect(forContentRect:)` 同时夹紧宽高并约束在 `screen.visibleFrame` 内；为默认 `\star`（`⭐` → `☆`）补一次性老用户迁移并修孤立 `("", "⭐")`；修复 `9e99f81` 启动冲突自愈误杀无关两键合法互换（swap）的问题，以及 `ShortcutSettingsTab` 录制监听器在切回主窗时仍拦截按键的问题；优化 `ModeSettingsTab` 在 `560pt` 宽度下的按钮排布。
+- [x] **`[Low][R2][R4]` 补齐三语本地化、清理死代码与跨函数串联回归单测**（`L10n+*.swift`、`FocusProofreadLayout.swift`、`CanvasCustomAnchorAndNavigationTests.swift`、`FocusProofreadPhase1Tests.swift`）：清理 5 处视图硬编码中文并接入三语 `L10n`；移除 `FocusProofreadLayout` 未使用 `leftDrawerWidth`/`rightDrawerWidth` 死代码；补齐 `WorkspaceSplitMath` + `estimateSectionHeights` + `computeLayout` 极端尺寸串联测试、`NaN`/无标号首帧/`LabelNavigationQueue.step` 空态边界、及 `holdDelay > 0` 异步 `⌥` 预览回归单测。
 
 ---
 
