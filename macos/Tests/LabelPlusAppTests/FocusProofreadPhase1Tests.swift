@@ -729,5 +729,86 @@ final class FocusProofreadPhase1Tests: XCTestCase {
             KeyBinding(key: .character("l"), command: true, option: true)
         )
         XCTAssertTrue(ShortcutConflictDetector.detectConflicts(in: store.shortcuts).isEmpty)
+
+        // 6. Focus card layout invariants (3B): tight 184pt height never clips & 260pt viewport never overflows
+        for maxH in [CGFloat(184), 210, 260, 420] {
+            let dualSections = FocusProofreadLayout.estimateSectionHeights(
+                referenceText: "第一行\n第二行\n第三行",
+                showsReferencePane: true,
+                isAddedLabel: false,
+                proofreadText: "校对文本\n第二行",
+                cardWidth: 320,
+                editorFontSize: 16,
+                maxCardHeight: maxH
+            )
+            XCTAssertLessThanOrEqual(dualSections.totalCardHeight, maxH, "Dual card must never exceed maxCardHeight \(maxH)")
+
+            let singleSections = FocusProofreadLayout.estimateSectionHeights(
+                referenceText: nil,
+                showsReferencePane: false,
+                isAddedLabel: false,
+                proofreadText: "短句",
+                cardWidth: 320,
+                editorFontSize: 16,
+                maxCardHeight: maxH
+            )
+            XCTAssertLessThanOrEqual(singleSections.totalCardHeight, maxH)
+            XCTAssertGreaterThanOrEqual(singleSections.totalCardHeight, FocusProofreadLayout.defaultMinCardHeight)
+        }
+
+        let narrow260 = FocusProofreadLayout.computeLayout(
+            FocusCardLayoutInput(
+                viewportSize: CGSize(width: 260, height: 600),
+                preferredAnchor: .center,
+                preferredSide: .trailing,
+                desiredCardHeight: 240
+            )
+        )
+        XCTAssertGreaterThanOrEqual(narrow260.cardFrame.minX, 0)
+        XCTAssertLessThanOrEqual(narrow260.cardFrame.maxX, 260)
+
+        let narrowCustom = FocusProofreadLayout.computeLayout(
+            FocusCardLayoutInput(
+                viewportSize: CGSize(width: 260, height: 600),
+                preferredAnchor: .center,
+                preferredSide: .trailing,
+                desiredCardHeight: 240,
+                customRelativeOffset: CGSize(width: 80, height: 20)
+            )
+        )
+        XCTAssertGreaterThanOrEqual(narrowCustom.cardFrame.minX, 0)
+        XCTAssertLessThanOrEqual(narrowCustom.cardFrame.maxX, 260)
+
+        // 7. confirmAndJumpToNextUnreviewed distinguishes reached-queue-end vs filter-done vs project-all-done
+        vm.reviewFilter = .all
+        vm.selectPage(1, selectingLabel: 0)
+        store.focusAutoConfirmOnNext = false
+        vm.confirmAndJumpToNextUnreviewed()
+        XCTAssertEqual(vm.statusMessage, store.t("focus.status.reached_queue_end"))
+
+        store.focusAutoConfirmOnNext = true
+        vm.reviewFilter = .changedOnly
+        vm.selectPage(1, selectingLabel: 0)
+        vm.confirmAndJumpToNextUnreviewed()
+        // Label 0 on page 0 is still unconfirmed, so project is NOT all done -> reports filter-done
+        XCTAssertEqual(
+            vm.statusMessage,
+            store.f("focus.status.filter_done_fmt", ReviewFilterMode.changedOnly.localizedName(for: store.appLanguage))
+        )
+
+        // 8. Mirror with asymmetric anchor handles clamping overlap by cleanly flipping side
+        let layoutSuite = "com.labelplus.focus.mirror3b.\(UUID().uuidString)"
+        let layoutDefaults = try XCTUnwrap(UserDefaults(suiteName: layoutSuite))
+        defer { cleanupDefaults(layoutSuite) }
+        let layoutState = WorkspaceLayoutState(userDefaults: layoutDefaults)
+        layoutState.lastFocusCardWidth = 310
+        layoutState.focusCardSide = .leading
+        layoutState.focusCardCustomOffset = CGSize(width: -420, height: -50)
+        let asymAnchor = CanvasViewportAnchor(x: 0.85, y: 0.5)
+        layoutState.toggleFocusCardSide(
+            viewportSize: CGSize(width: 1000, height: 800),
+            anchor: asymAnchor
+        )
+        XCTAssertEqual(layoutState.focusCardSide, .trailing)
     }
 }

@@ -224,12 +224,16 @@ private struct FocusFloatingCardOverlay: View {
             }
         }
         .onAppear {
+            layoutState.lastFocusCardWidth = layout.cardFrame.width
             // Set effective anchor synchronously BEFORE requesting first-frame auto-center so
             // narrow bottom-dock never centers at y = 0.50 behind the floating card on frame 1.
             viewportState.focusEffectiveAnchor = layout.effectiveCanvasAnchor
             if viewModel.currentLabel != nil {
                 viewModel.requestAutoCenterOnCurrentLabel(animated: false)
             }
+        }
+        .onChange(of: layout.cardFrame.width) { newWidth in
+            layoutState.lastFocusCardWidth = newWidth
         }
         .onChange(of: layout.effectiveCanvasAnchor) { newAnchor in
             guard !isDraggingCard else { return }

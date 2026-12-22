@@ -41,6 +41,9 @@ final class WorkspaceLayoutState: ObservableObject {
     @Published var isFocusRightDrawerVisible: Bool = false
     /// Tracks whether `isFocusRightDrawerVisible` was auto-opened by `⌘F` so toggling `⌘F` off collapses it cleanly.
     var focusRightDrawerOpenedBySearch: Bool = false
+    /// Tracks the latest rendered Focus card width (non-`@Published` to avoid layout feedback loops)
+    /// so global `⌘⌥L` menu mirroring uses the actual width instead of hardcoded `368pt`.
+    var lastFocusCardWidth: CGFloat = FocusProofreadLayout.defaultCardWidth
 
     /// Preferred horizontal side of the floating Focus card relative to the canvas anchor.
     @Published var focusCardSide: FocusCardSide {
@@ -232,11 +235,55 @@ final class WorkspaceLayoutState: ObservableObject {
         isFocusMode ? isFocusRightDrawerVisible : isRightPanelVisible
     }
 
-    func toggleFocusCardSide(cardWidth: CGFloat = FocusProofreadLayout.defaultCardWidth) {
+    func toggleFocusCardSide(
+        cardWidth: CGFloat? = nil,
+        viewportSize: CGSize? = nil,
+        anchor: CanvasViewportAnchor? = nil
+    ) {
+        let effectiveWidth = cardWidth ?? lastFocusCardWidth
         if let customOffset = focusCardCustomOffset {
-            let mirrored = FocusProofreadLayout.mirroredRelativeOffset(customOffset, cardWidth: cardWidth)
+            let mirrored = FocusProofreadLayout.mirroredRelativeOffset(customOffset, cardWidth: effectiveWidth)
+            if let vp = viewportSize, vp.width > 1, vp.height > 1, let anchor {
+                let currentLayout = FocusProofreadLayout.computeLayout(
+                    FocusCardLayoutInput(
+                        viewportSize: vp,
+                        preferredAnchor: anchor,
+                        preferredSide: focusCardSide,
+                        desiredCardHeight: FocusProofreadLayout.defaultMinCardHeight,
+                        customRelativeOffset: customOffset
+                    )
+                )
+                let mirroredLayout = FocusProofreadLayout.computeLayout(
+                    FocusCardLayoutInput(
+                        viewportSize: vp,
+                        preferredAnchor: anchor,
+                        preferredSide: focusCardSide.mirrored,
+                        desiredCardHeight: FocusProofreadLayout.defaultMinCardHeight,
+                        customRelativeOffset: mirrored
+                    )
+                )
+                let overlapRect = currentLayout.cardFrame.intersection(mirroredLayout.cardFrame)
+                let overlapRatio = overlapRect.isNull
+                    ? 0
+                    : (overlapRect.width / max(min(currentLayout.cardFrame.width, mirroredLayout.cardFrame.width), 1))
+                if mirroredLayout.placement == currentLayout.placement || overlapRatio > 0.6 {
+                    // Asymmetric anchor clamping caused the mirrored custom offset to stay stuck on
+                    // the same side or heavily overlap -> drop custom offset and cleanly flip dock side.
+                    focusCardCustomOffset = nil
+                    focusCardSide = focusCardSide.mirrored
+                    return
+                }
+                let persisted = FocusProofreadLayout.relativeOffset(
+                    forCardOrigin: mirroredLayout.cardFrame.origin,
+                    anchor: anchor,
+                    viewportSize: vp
+                )
+                focusCardCustomOffset = persisted
+                focusCardSide = (mirroredLayout.placement == .leading) ? .leading : .trailing
+                return
+            }
             focusCardCustomOffset = mirrored
-            focusCardSide = (mirrored.width + cardWidth * 0.5 >= 0) ? .trailing : .leading
+            focusCardSide = (mirrored.width + effectiveWidth * 0.5 >= 0) ? .trailing : .leading
         } else {
             focusCardSide = focusCardSide.mirrored
         }

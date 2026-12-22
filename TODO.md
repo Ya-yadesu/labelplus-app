@@ -67,9 +67,9 @@
 
 #### 3B. 浮卡布局契约与编辑器 / IME（`[R4]`）
 
-- [ ] **`[High][R4]` 修复浮卡最小高度裁剪（`235pt > 184pt`）与 `260pt` 窄画布横向溢出**（`FocusProofreadLayout.swift`、`FocusProofreadCard.swift`）：保证 `estimateSectionHeights` 在任意 `maxCardHeight >= minCardHeight` 下严格满足 `totalCardHeight <= maxCardHeight`（编辑区弹性填充、空间不足按比例压缩，消除双栏 51pt 裁切与单栏 10pt 死白）；`computeLayout` 用真实 `viewportSize.width` 夹紧（消除 260pt 中栏下 42pt 溢出）。
-- [ ] **`[High][R4]` 修复 `MacTextEditor` 首次挂载丢焦点与中文 IME 组合态撤销覆盖**（`MacTextEditor.swift`、`WorkspaceViewModel+Proofread.swift`、`WorkspaceViewModel+Editing.swift`）：挂载时按请求异步 `makeFirstResponder`（修复切入 Focus 或离开完成卡/幽灵卡后无法直接打字）；显式 Undo/Revert/`⌘↩` 时同步提交或清理 `hasMarkedText()` 防止模型变更被旧输入法缓冲区覆盖。
-- [ ] **`[High][R4]` 修复 `confirmAndJumpToNextUnreviewed()` 完成态误报与 `⌘⌥L` 真实宽度镜像**（`WorkspaceViewModel+Proofread.swift`、`FocusProofreadCard.swift`、`AppMenuCommands.swift`）：区分全项目真完成、筛选队列末尾与 `!focusAutoConfirmOnNext` 到达末尾三种状态，修正状态栏文案与关闭自动确认时的按钮 Tooltip；`⌘⌥L` 菜单镜像读取真实卡片宽度并处理非对称锚点夹紧重叠。
+- [x] **`[High][R4]` 修复浮卡最小高度裁剪（`235pt > 184pt`）与 `260pt` 窄画布横向溢出**（`FocusProofreadLayout.swift`、`FocusProofreadCard.swift`）：保证 `estimateSectionHeights` 在任意 `maxCardHeight >= minCardHeight` 下严格满足 `totalCardHeight <= maxCardHeight`（编辑区弹性填充、空间不足按比例压缩，消除双栏 51pt 裁切与单栏 10pt 死白）；`computeLayout` 用真实 `viewportSize.width` 夹紧（消除 260pt 中栏下 42pt 溢出）。
+- [x] **`[High][R4]` 修复 `MacTextEditor` 首次挂载丢焦点与中文 IME 组合态撤销覆盖**（`MacTextEditor.swift`、`WorkspaceViewModel+Proofread.swift`、`WorkspaceViewModel+Editing.swift`）：挂载时按请求异步 `makeFirstResponder`（修复切入 Focus 或离开完成卡/幽灵卡后无法直接打字）；显式 Undo/Revert/`⌘↩` 时同步提交或清理 `hasMarkedText()` 防止模型变更被旧输入法缓冲区覆盖。
+- [x] **`[High][R4]` 修复 `confirmAndJumpToNextUnreviewed()` 完成态误报与 `⌘⌥L` 真实宽度镜像**（`WorkspaceViewModel+Proofread.swift`、`FocusProofreadCard.swift`、`AppMenuCommands.swift`）：区分全项目真完成、筛选队列末尾与 `!focusAutoConfirmOnNext` 到达末尾三种状态，修正状态栏文案与关闭自动确认时的按钮 Tooltip；`⌘⌥L` 菜单镜像读取真实卡片宽度并处理非对称锚点夹紧重叠。
 
 #### 3C. 搜索、跨页导航与列表滚动同步（`[R4]`）
 

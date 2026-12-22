@@ -485,6 +485,7 @@ extension WorkspaceViewModel {
             selectNextLabel(crossPage: true)
             return
         }
+        resolveActiveEditorMarkedText(commitFirst: true)
         let shouldAutoConfirm = settingsStore.focusAutoConfirmOnNext
         if shouldAutoConfirm,
            let label = currentLabel,
@@ -545,7 +546,18 @@ extension WorkspaceViewModel {
             if isFocusProofreadActive {
                 isFocusQueueCompleted = true
             }
-            statusMessage = "全项目标号均已校对完成 ✓"
+            let stats = reviewCompletionStats
+            let isProjectAllDone = stats.total > 0 && stats.completed == stats.total
+            if isProjectAllDone {
+                statusMessage = settingsStore.t("focus.status.all_done")
+            } else if !shouldAutoConfirm {
+                statusMessage = settingsStore.t("focus.status.reached_queue_end")
+            } else {
+                statusMessage = settingsStore.f(
+                    "focus.status.filter_done_fmt",
+                    reviewFilter.localizedName(for: settingsStore.appLanguage)
+                )
+            }
             return
         }
         isFocusQueueCompleted = false
@@ -688,6 +700,7 @@ extension WorkspaceViewModel {
             return
         }
         let displayNum = displayNumber(forRawLabelIndex: labelIndex, in: page) ?? (labelIndex + 1)
+        resolveActiveEditorMarkedText(commitFirst: false)
         perform {
             try session.setLabelTranslation(
                 pageIndex: UInt32(pageIndex),
@@ -695,6 +708,7 @@ extension WorkspaceViewModel {
                 translation: originText,
                 coalesce: false
             )
+            editorForceSyncTrigger &+= 1
             statusMessage = "已还原标号 #\(displayNum) 为原翻译稿文本（支持 ⌘Z 撤销）"
         }
     }

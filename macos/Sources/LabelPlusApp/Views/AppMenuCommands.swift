@@ -378,7 +378,10 @@ struct AppMenuCommands: Commands {
                 .configuredShortcut(settingsStore.binding(for: .proofreadTogglePresentation))
 
                 Button(settingsStore.t("shortcut.action.focus_mirror_card")) {
-                    layoutState.toggleFocusCardSide()
+                    layoutState.toggleFocusCardSide(
+                        viewportSize: viewModel.canvasViewportSize,
+                        anchor: settingsStore.focusCanvasAnchor
+                    )
                 }
                 .configuredShortcut(settingsStore.binding(for: .focusMirrorCard))
                 .disabled(!viewModel.isFocusProofreadActive)

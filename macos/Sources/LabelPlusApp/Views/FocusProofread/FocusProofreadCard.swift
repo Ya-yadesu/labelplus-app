@@ -213,7 +213,11 @@ struct FocusProofreadCard: View {
                     iconSize: 10.5
                 ) {
                     withAnimation(ds.fastAnimation) {
-                        layoutState.toggleFocusCardSide(cardWidth: cardWidth)
+                        layoutState.toggleFocusCardSide(
+                            cardWidth: cardWidth,
+                            viewportSize: viewModel.canvasViewportSize,
+                            anchor: settingsStore.focusCanvasAnchor
+                        )
                     }
                 }
 
@@ -251,7 +255,7 @@ struct FocusProofreadCard: View {
                 DSSeparator(.horizontal, weight: .subtle)
             }
 
-            // Proofread Text Editor (sole active MacTextEditor in Focus Mode)
+            // Proofread Text Editor (sole active MacTextEditor in Focus Mode; elastically fills body)
             MacTextEditor(
                 text: Binding(
                     get: { viewModel.currentLabel?.effectiveText ?? "" },
@@ -260,6 +264,7 @@ struct FocusProofreadCard: View {
                 targetID: editorTargetID,
                 isEditable: true,
                 focusTrigger: viewModel.focusEditorTrigger,
+                forceSyncTrigger: viewModel.editorForceSyncTrigger,
                 selectionRequest: viewModel.editorSelectionRequest,
                 searchHighlightRanges: searchState.matchRanges(for: label.runtimeId),
                 activeSearchHighlightRange: searchState.activeMatchRange(for: label.runtimeId),
@@ -276,8 +281,7 @@ struct FocusProofreadCard: View {
                     settingsStore.adjustEditorFontSize(delta: delta)
                 }
             )
-            .frame(maxWidth: .infinity)
-            .frame(height: sectionHeights.editorHeight)
+            .frame(maxWidth: .infinity, minHeight: 24, maxHeight: .infinity)
 
             DSSeparator(.horizontal, weight: .subtle)
 
@@ -448,7 +452,11 @@ struct FocusProofreadCard: View {
             .buttonStyle(.borderedProminent)
             .tint(settingsStore.focusAutoConfirmOnNext ? DS.Colors.confirmed : DS.Colors.accent)
             .controlSize(.small)
-            .help(settingsStore.f("panel.editor.confirm_next_help_fmt", nextKey))
+            .help(
+                settingsStore.focusAutoConfirmOnNext
+                    ? settingsStore.f("panel.editor.confirm_next_help_fmt", nextKey)
+                    : settingsStore.f("focus.card.next_only_help_fmt", nextKey)
+            )
         }
         .padding(.horizontal, DS.Spacing.md)
         .frame(height: FocusProofreadLayout.footerBarHeight)

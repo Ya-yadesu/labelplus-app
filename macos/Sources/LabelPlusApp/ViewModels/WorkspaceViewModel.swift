@@ -132,6 +132,7 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var editorSelectionRequest: EditorSelectionRequest?
 
     @Published var focusEditorTrigger: Int = 0
+    @Published var editorForceSyncTrigger: Int = 0
     @Published var sessionGeneration: Int = 0
     @Published private(set) var totalCharCount: Int = 0
 
@@ -535,6 +536,31 @@ final class WorkspaceViewModel: ObservableObject {
     func resetOptionPreview() {
         onResetOptionPreview?()
         viewportState.setRawImagePreviewActive(false)
+    }
+
+    /// Resolves active CJK IME marked-text composition before programmatic Undo/Redo/Revert or `⌘↩`:
+    /// - `commitFirst == true` (`⌘↩`): commits any in-progress IME buffer to the selected label so
+    ///   typed CJK text isn't dropped or carried into the next label.
+    /// - `commitFirst == false` (Undo/Redo/Revert): discards the stale IME composition buffer and
+    ///   bumps `editorForceSyncTrigger` so `MacTextEditor` overwrites its text view with the model.
+    func resolveActiveEditorMarkedText(commitFirst: Bool) {
+        if let app = NSApp,
+           let textView = app.keyWindow?.firstResponder as? NSTextView,
+           textView.hasMarkedText() {
+            if commitFirst {
+                textView.unmarkText()
+                let committed = textView.string
+                if currentLabel?.isDeleted == false, currentLabel?.effectiveText != committed {
+                    updateSelectedTranslation(committed)
+                }
+            } else {
+                textView.inputContext?.discardMarkedText()
+                textView.unmarkText()
+            }
+        }
+        if !commitFirst {
+            editorForceSyncTrigger &+= 1
+        }
     }
 
 

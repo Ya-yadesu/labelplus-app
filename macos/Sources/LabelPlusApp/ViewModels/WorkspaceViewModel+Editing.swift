@@ -52,6 +52,9 @@ extension WorkspaceViewModel {
         perform {
             try session.restoreLabel(pageIndex: UInt32(pageIndex), labelIndex: UInt32(labelIndex))
             selectedLabelIndex = labelIndex
+            if isFocusProofreadActive {
+                focusEditorTrigger &+= 1
+            }
         }
     }
 
@@ -187,12 +190,14 @@ extension WorkspaceViewModel {
 
     func undo() {
         guard snapshot.canUndo else { return }
+        resolveActiveEditorMarkedText(commitFirst: false)
         isFocusQueueCompleted = false
         let beforeSnapshot = snapshot
         let previousSelectedRuntimeID = currentLabel?.runtimeId
         perform {
             try session.undo()
         }
+        editorForceSyncTrigger &+= 1
         if isProofreadSession,
            let target = Self.singleUnconfirmedTarget(before: beforeSnapshot, after: snapshot) {
             if selectedPageIndex != target.pageIndex {
@@ -210,12 +215,14 @@ extension WorkspaceViewModel {
 
     func redo() {
         guard snapshot.canRedo else { return }
+        resolveActiveEditorMarkedText(commitFirst: false)
         isFocusQueueCompleted = false
         let beforeSnapshot = snapshot
         let previousSelectedRuntimeID = currentLabel?.runtimeId
         perform {
             try session.redo()
         }
+        editorForceSyncTrigger &+= 1
         restoreLabelSelection(runtimeID: previousSelectedRuntimeID)
         if isProofreadSession,
            reviewFilter == .unreviewed,

@@ -138,6 +138,7 @@ extension LabelTreePanelView {
                         targetID: editorTargetID,
                         isEditable: true,
                         focusTrigger: viewModel.focusEditorTrigger,
+                        forceSyncTrigger: viewModel.editorForceSyncTrigger,
                         selectionRequest: viewModel.editorSelectionRequest,
                         searchHighlightRanges: searchState.matchRanges(for: currentLabel.runtimeId),
                         activeSearchHighlightRange: searchState.activeMatchRange(for: currentLabel.runtimeId),
