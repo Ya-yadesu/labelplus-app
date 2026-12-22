@@ -6,7 +6,8 @@ extension InteractiveCanvasRepresentable.Coordinator {
     // MARK: - Pointer & Context Menu Actions
 
     func hitTestLabel(atDocumentPoint point: CGPoint) -> Int? {
-        guard let page = delegate.currentPage else { return nil }
+        guard !delegate.isRawImagePreviewActive,
+              let page = delegate.currentPage else { return nil }
         return CanvasViewportMath.hitTestLabelIndex(
             atDocumentPoint: point,
             labels: page.labels,
@@ -16,7 +17,8 @@ extension InteractiveCanvasRepresentable.Coordinator {
     }
 
     func hitTestDeletedGhost(atDocumentPoint point: CGPoint) -> LabelDiffEntry? {
-        guard delegate.reviewMode.showsDualReviewUI,
+        guard !delegate.isRawImagePreviewActive,
+              delegate.reviewMode.showsDualReviewUI,
               let pageDiff = delegate.currentPageDiff else {
             return nil
         }
@@ -266,6 +268,7 @@ extension InteractiveCanvasRepresentable.Coordinator {
     func updateHoverPreview(atDocumentPoint point: CGPoint?) {
         guard let point,
               !isSpacePressed,
+              !delegate.isRawImagePreviewActive,
               let page = delegate.currentPage,
               let scrollView else {
             delegate.canvasHoverState.clear()

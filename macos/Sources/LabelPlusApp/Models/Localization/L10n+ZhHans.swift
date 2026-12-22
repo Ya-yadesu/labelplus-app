@@ -752,8 +752,8 @@ extension L10n {
 
         // Built-in Guide Items
         "shortcut.builtin.cmd_digit_group.title": "快速切换分组（编辑态可用）",
-        "shortcut.builtin.cmd_digit_group.detail": "无论焦点在画布还是翻译编辑框，直接将当前标号切换至第 1–9 个分组；分组少于 9 个时保留 ⌘9 给适应窗口。",
-        "shortcut.builtin.cmd_digit_group.keys": "⌘1–9",
+        "shortcut.builtin.cmd_digit_group.detail": "无论焦点在画布还是翻译编辑框，直接将当前标号切换至第 1–8 个分组；⌘9 始终保留给适应窗口。",
+        "shortcut.builtin.cmd_digit_group.keys": "⌘1–8",
         "shortcut.builtin.canvas_digit_group.detail": "画布聚焦时按 1–9 直接切换激活分组；10 及以上分组先按 0 再连续输入编号。",
         "shortcut.builtin.editor_font_zoom.title": "缩放编辑框字号",
         "shortcut.builtin.editor_font_zoom.detail": "在翻译编辑框或项目注释框内按住 ⌘ 或 ⌃ 滚动滚轮，即可实时放大或缩小字号。",
@@ -829,7 +829,7 @@ extension L10n {
         "shortcut.reserved.close": "关闭窗口 (⌘W)",
         "shortcut.conflict.unsafe_global_fmt": "「%@」属于全局菜单快捷键，必须包含 ⌘ 或 ⌃（或 ⌥ + 方向键/回车/Tab），避免劫持文本输入",
         "shortcut.conflict.bare_digit_fmt": "%@ ↔ 数字键切换分组（1-9 / 0xx）",
-        "shortcut.conflict.cmd_digit_fmt": "%@ ↔ 快捷切换分组（%@ / ⌘1–9）",
+        "shortcut.conflict.cmd_digit_fmt": "%@ ↔ 快捷切换分组（%@ / ⌘1–8）",
         "shortcut.conflict.mode_fallback_fmt": "%@ ↔ 切换工作模式菜单备用键 (⇧⌘M)",
         "shortcut.conflict.system_fmt": "%@ ↔ 系统菜单「%@」",
         "shortcut.conflict.duplicate_fmt": "%@ ↔ %@（%@）",
@@ -846,7 +846,7 @@ extension L10n {
 
         // Dynamic Tooltip & Quick-Ref Popover Extensions
         "shortcut.help.nav.cmd_digit_group": "快速切换当前标号分组（编辑框内也生效）",
-        "shortcut.help.nav.cmd_digit_group_key": "⌘1–9",
+        "shortcut.help.nav.cmd_digit_group_key": "⌘1–8",
         "shortcut.help.canvas.panels": "显示 / 隐藏左侧缩略图 / 右侧工作区",
         "shortcut.help.canvas.zoom_presets": "画布缩放到 100% / 适应窗口",
         "shortcut.help.proofread.toggle_presentation": "切换经典 / 沉浸校对模式",

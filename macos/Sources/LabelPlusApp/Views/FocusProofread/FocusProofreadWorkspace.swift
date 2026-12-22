@@ -112,6 +112,8 @@ struct FocusProofreadWorkspace: View {
                             onDragChanged: { translation in
                                 if dragStartCardOrigin == nil {
                                     dragStartCardOrigin = layout.cardFrame.origin
+                                    viewModel.resetOptionPreview()
+                                    viewModel.viewportState.setDraggingFocusCard(true)
                                 }
                                 liveDragTranslation = translation
                             },
@@ -142,12 +144,14 @@ struct FocusProofreadWorkspace: View {
                                 )
                                 dragStartCardOrigin = nil
                                 liveDragTranslation = nil
+                                viewModel.viewportState.setDraggingFocusCard(false)
                                 layoutState.focusCardCustomOffset = persistedRelative
                                 layoutState.focusCardSide = (clampedLayout.placement == .leading) ? .leading : .trailing
                             },
                             onResetPosition: {
                                 dragStartCardOrigin = nil
                                 liveDragTranslation = nil
+                                viewModel.viewportState.setDraggingFocusCard(false)
                                 withAnimation(ds.fastAnimation) {
                                     layoutState.resetFocusCardOffset()
                                 }
@@ -222,7 +226,8 @@ struct FocusProofreadWorkspace: View {
             }
             .onDisappear {
                 viewModel.viewportState.focusEffectiveAnchor = nil
-                viewModel.viewportState.isRawImagePreviewActive = false
+                viewModel.viewportState.setDraggingFocusCard(false)
+                viewModel.resetOptionPreview()
             }
         }
     }

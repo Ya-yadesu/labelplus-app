@@ -14,6 +14,8 @@ final class FocusOptionPreviewController {
     nonisolated static let defaultHoldDelay: TimeInterval = 0.23
 
     private let holdDelay: TimeInterval
+    private let eligibilityProvider: (@MainActor () -> Bool)?
+    private let modifierFlagsProvider: @MainActor () -> NSEvent.ModifierFlags
     private let onPreviewStateChanged: @MainActor (Bool) -> Void
 
     private(set) var isPreviewActive: Bool = false
@@ -23,9 +25,13 @@ final class FocusOptionPreviewController {
 
     init(
         holdDelay: TimeInterval = FocusOptionPreviewController.defaultHoldDelay,
+        eligibilityProvider: (@MainActor () -> Bool)? = nil,
+        modifierFlagsProvider: @escaping @MainActor () -> NSEvent.ModifierFlags = { NSEvent.modifierFlags },
         onPreviewStateChanged: @escaping @MainActor (Bool) -> Void
     ) {
         self.holdDelay = max(0, holdDelay)
+        self.eligibilityProvider = eligibilityProvider
+        self.modifierFlagsProvider = modifierFlagsProvider
         self.onPreviewStateChanged = onPreviewStateChanged
     }
 
@@ -67,6 +73,12 @@ final class FocusOptionPreviewController {
                 guard let self else { return }
                 self.pendingWorkItem = nil
                 self.isTimerPending = false
+                let liveMods = self.modifierFlagsProvider().intersection([.command, .option, .control, .shift])
+                let stillEligible = self.eligibilityProvider?() ?? true
+                guard liveMods == .option, stillEligible, !self.suppressedUntilOptionRelease else {
+                    self.cancelPendingAndDeactivate()
+                    return
+                }
                 self.activatePreview()
             }
         }
@@ -76,9 +88,23 @@ final class FocusOptionPreviewController {
 
     /// Cancels any pending or active preview immediately when any key is pressed while `⌥` is held,
     /// preventing flicker on editing shortcuts (`⌥⌫`, `⌥←`, `⌥→`, `⌥↑`, `⌥↓`, `⌥;`, etc.).
+    /// Only arms `suppressedUntilOptionRelease` when `.option` is actually held on the event.
     func handleKeyDown(modifierFlags: NSEvent.ModifierFlags) {
-        if modifierFlags.contains(.option) || isTimerPending || isPreviewActive {
+        if modifierFlags.contains(.option) {
             suppressedUntilOptionRelease = true
+            cancelPendingAndDeactivate()
+        } else if isTimerPending || isPreviewActive {
+            cancelPendingAndDeactivate()
+        }
+    }
+
+    /// Cancels pending/active preview on scroll wheel (e.g. `⌥ + scroll` zoom) or mouse press,
+    /// suppressing re-trigger while `⌥` stays held.
+    func handlePointerOrScrollInterruption(modifierFlags: NSEvent.ModifierFlags) {
+        if modifierFlags.contains(.option) {
+            suppressedUntilOptionRelease = true
+            cancelPendingAndDeactivate()
+        } else if isTimerPending || isPreviewActive {
             cancelPendingAndDeactivate()
         }
     }

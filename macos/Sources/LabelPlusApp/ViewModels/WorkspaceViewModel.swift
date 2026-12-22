@@ -324,6 +324,7 @@ final class WorkspaceViewModel: ObservableObject {
     var recoveredSuggestedBaseName: String?
     var focusPreFilterAnchor: LabelNavigationQueue.Position?
     var onAnchorPickingEnded: (@MainActor () -> Void)?
+    var onResetOptionPreview: (@MainActor () -> Void)?
 
     init(
         settingsStore: AppSettingsStore? = nil,
@@ -509,8 +510,17 @@ final class WorkspaceViewModel: ObservableObject {
         return settingsStore.classicCanvasAnchor.clamped
     }
 
+    var isPickingAnchor: Bool {
+        viewportState.isPickingAnchor
+    }
+
     var isRawImagePreviewActive: Bool {
         isFocusProofreadActive && viewportState.isRawImagePreviewActive
+    }
+
+    func resetOptionPreview() {
+        onResetOptionPreview?()
+        viewportState.setRawImagePreviewActive(false)
     }
 
 

@@ -163,7 +163,7 @@ extension WorkspaceViewModel {
         }
         if presentation == .classic {
             viewportState.focusEffectiveAnchor = nil
-            viewportState.isRawImagePreviewActive = false
+            resetOptionPreview()
         }
         guard reviewMode.isInProofreadSession else { return }
         if presentation == .focus {
@@ -678,7 +678,8 @@ extension WorkspaceViewModel {
         isFocusQueueCompleted = false
         focusPreFilterAnchor = nil
         viewportState.focusEffectiveAnchor = nil
-        viewportState.isRawImagePreviewActive = false
+        resetOptionPreview()
+        viewportState.resetInteractionMode()
         referenceTranslationURL = nil
         projectDiff = nil
         diffCacheCandidateSnapshot = nil

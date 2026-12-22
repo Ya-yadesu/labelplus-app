@@ -594,6 +594,24 @@ final class FocusProofreadPhase1Tests: XCTestCase {
         // 5. Window resign / app switch reset unconditionally restores visibility
         controller.reset()
         XCTAssertFalse(controller.isPreviewActive)
+
+        // 6. Scroll wheel with Option held cancels and suppresses until Option release; non-Option keyDown does NOT stick suppression
+        controller.handleFlagsChanged(modifierFlags: [.option], isEligible: true, hasActiveMarkedText: false)
+        XCTAssertTrue(controller.isPreviewActive)
+        controller.handlePointerOrScrollInterruption(modifierFlags: [.option])
+        XCTAssertFalse(controller.isPreviewActive)
+        controller.handleFlagsChanged(modifierFlags: [.option], isEligible: true, hasActiveMarkedText: false)
+        XCTAssertFalse(controller.isPreviewActive)
+        controller.handleFlagsChanged(modifierFlags: [], isEligible: true, hasActiveMarkedText: false)
+
+        controller.handleFlagsChanged(modifierFlags: [.option], isEligible: true, hasActiveMarkedText: false)
+        XCTAssertTrue(controller.isPreviewActive)
+        controller.handleKeyDown(modifierFlags: [])
+        XCTAssertFalse(controller.isPreviewActive)
+        // Because keyDown had no .option flag, next Option hold activates immediately without requiring release
+        controller.handleFlagsChanged(modifierFlags: [.option], isEligible: true, hasActiveMarkedText: false)
+        XCTAssertTrue(controller.isPreviewActive)
+        controller.reset()
     }
 
     @MainActor
@@ -662,17 +680,31 @@ final class FocusProofreadPhase1Tests: XCTestCase {
         XCTAssertEqual(vm.selectedLabelIndex, 0)
 
         // 3. Targeted anchor picking writes independently to classic vs focus anchor slots
+        //    and committing a .focus anchor must NOT flip classic `autoCenterLabel` on.
+        store.autoCenterLabel = false
+        vm.beginCanvasAnchorPicking(target: .focus)
+        XCTAssertEqual(vm.viewportState.interactionMode, .pickingAnchor(.focus))
+        // Mutual exclusion: raw preview cannot override active anchor picking
+        vm.viewportState.setRawImagePreviewActive(true)
+        XCTAssertEqual(vm.viewportState.interactionMode, .pickingAnchor(.focus))
+        vm.commitPickedCanvasAnchor(CanvasViewportAnchor(x: 0.42, y: 0.36))
+        XCTAssertEqual(vm.viewportState.interactionMode, .idle)
+        XCTAssertEqual(store.focusCanvasAnchor, CanvasViewportAnchor(x: 0.42, y: 0.36))
+        XCTAssertEqual(store.classicCanvasAnchor, .center)
+        XCTAssertFalse(store.autoCenterLabel, "Committing .focus anchor must not mutate classic autoCenterLabel")
+
         vm.beginCanvasAnchorPicking(target: .classic)
         vm.commitPickedCanvasAnchor(CanvasViewportAnchor(x: 0.30, y: 0.40))
         XCTAssertEqual(store.classicCanvasAnchor, CanvasViewportAnchor(x: 0.30, y: 0.40))
-        XCTAssertEqual(store.focusCanvasAnchor, .center)
-
-        vm.beginCanvasAnchorPicking(target: .focus)
-        vm.commitPickedCanvasAnchor(CanvasViewportAnchor(x: 0.42, y: 0.36))
         XCTAssertEqual(store.focusCanvasAnchor, CanvasViewportAnchor(x: 0.42, y: 0.36))
-        XCTAssertEqual(store.classicCanvasAnchor, CanvasViewportAnchor(x: 0.30, y: 0.40))
+        XCTAssertTrue(store.autoCenterLabel)
 
-        // 4. ⌘⌥L focusMirrorCard default shortcut has zero conflicts
+        // 4. Focus mode blocks toggleWorkMode() so hidden HUD never mutates workMode
+        let modeBeforeToggle = vm.workMode
+        vm.toggleWorkMode()
+        XCTAssertEqual(vm.workMode, modeBeforeToggle)
+
+        // 5. ⌘⌥L focusMirrorCard default shortcut has zero conflicts
         XCTAssertEqual(
             store.binding(for: .focusMirrorCard),
             KeyBinding(key: .character("l"), command: true, option: true)

@@ -201,6 +201,10 @@ struct InteractiveCanvasRepresentable: NSViewRepresentable {
                 currentScale = newScale
             }
 
+            if delegate.isRawImagePreviewActive {
+                delegate.canvasHoverState.clear()
+            }
+
             updateDocumentLayout(preservingOrigin: targetOrigin)
 
             if let req = delegate.canvasCenterRequest,
@@ -586,9 +590,10 @@ final class CanvasDocumentNSView: NSView {
                 return event
             }
 
-            // Ignore modified Space shortcuts (⌃Space / ⌘Space / ⌥Space / ⇧Space)
+            // Ignore modified Space shortcuts (⌃Space / ⌘Space / ⌥Space / ⇧Space) and anchor picking mode
             let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
             guard mods.isEmpty,
+                  !coordinator.delegate.isPickingAnchor,
                   let window = self.window,
                   event.window === window,
                   window === NSApp.keyWindow,

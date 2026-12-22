@@ -93,9 +93,14 @@ struct SearchReplaceBarView: View {
     @ObservedObject var searchState: SearchReplaceState
     var showsInlineMatchListToggle: Bool = true
     @Environment(\.dsAppearance) private var ds
+    private enum SearchInputField: Hashable {
+        case find
+        case replace
+    }
+
     @State private var showMatchList: Bool = false
     @State private var hoveredMatchIndex: Int?
-    @FocusState private var isSearchFieldFocused: Bool
+    @FocusState private var focusedField: SearchInputField?
 
     private var settingsStore: AppSettingsStore {
         viewModel.settingsStore
@@ -127,7 +132,7 @@ struct SearchReplaceBarView: View {
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.small)
                         .frame(minWidth: 96, maxWidth: .infinity)
-                        .focused($isSearchFieldFocused)
+                        .focused($focusedField, equals: .find)
                         .onSubmit {
                             viewModel.findNextSearchMatch()
                         }
@@ -197,6 +202,7 @@ struct SearchReplaceBarView: View {
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.small)
                         .frame(minWidth: 96, maxWidth: .infinity)
+                        .focused($focusedField, equals: .replace)
                         .onSubmit {
                             viewModel.replaceCurrentSearchMatch()
                         }
@@ -342,24 +348,31 @@ struct SearchReplaceBarView: View {
         .onAppear {
             if searchState.isShowing {
                 DispatchQueue.main.async {
-                    isSearchFieldFocused = true
+                    focusedField = .find
                 }
             }
+        }
+        .onChange(of: focusedField) { field in
+            searchState.isInputFocused = (field != nil)
+        }
+        .onDisappear {
+            searchState.isInputFocused = false
         }
         .onChange(of: searchState.focusTrigger) { _ in
             if searchState.isShowing {
                 DispatchQueue.main.async {
-                    isSearchFieldFocused = true
+                    focusedField = .find
                 }
             }
         }
         .onChange(of: searchState.isShowing) { isShowing in
             if isShowing {
                 DispatchQueue.main.async {
-                    isSearchFieldFocused = true
+                    focusedField = .find
                 }
             } else {
-                isSearchFieldFocused = false
+                focusedField = nil
+                searchState.isInputFocused = false
             }
         }
         .onChange(of: searchState.searchQuery) { _ in

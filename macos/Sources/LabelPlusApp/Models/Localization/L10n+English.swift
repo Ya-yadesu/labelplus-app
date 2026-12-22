@@ -752,8 +752,8 @@ extension L10n {
 
         // Built-in Guide Items
         "shortcut.builtin.cmd_digit_group.title": "Quick Switch Group (Works While Typing)",
-        "shortcut.builtin.cmd_digit_group.detail": "Assigns the current label to group 1–9 from either canvas or editor; keeps ⌘9 for Zoom to Fit when fewer than 9 groups exist.",
-        "shortcut.builtin.cmd_digit_group.keys": "⌘1–9",
+        "shortcut.builtin.cmd_digit_group.detail": "Assigns the current label to group 1–8 from either canvas or editor; ⌘9 always remains reserved for Zoom to Fit.",
+        "shortcut.builtin.cmd_digit_group.keys": "⌘1–8",
         "shortcut.builtin.canvas_digit_group.detail": "Press 1–9 on a focused canvas to pick the active brush group; prefix 0 for groups 10+.",
         "shortcut.builtin.editor_font_zoom.title": "Zoom Editor Font Size",
         "shortcut.builtin.editor_font_zoom.detail": "Hold ⌘ or ⌃ and scroll inside the translation or comment editor to resize text immediately.",
@@ -829,7 +829,7 @@ extension L10n {
         "shortcut.reserved.close": "Close Window (⌘W)",
         "shortcut.conflict.unsafe_global_fmt": "\"%@\" is a global menu shortcut and requires ⌘ or ⌃ (or ⌥ + Arrow/Return/Tab) so it won't hijack typing",
         "shortcut.conflict.bare_digit_fmt": "%@ ↔ Digit group switching (1-9 / 0xx)",
-        "shortcut.conflict.cmd_digit_fmt": "%@ ↔ Quick group switching (%@ / ⌘1–9)",
+        "shortcut.conflict.cmd_digit_fmt": "%@ ↔ Quick group switching (%@ / ⌘1–8)",
         "shortcut.conflict.mode_fallback_fmt": "%@ ↔ Work Mode menu fallback (⇧⌘M)",
         "shortcut.conflict.system_fmt": "%@ ↔ System menu \"%@\"",
         "shortcut.conflict.duplicate_fmt": "%@ ↔ %@ (%@)",
@@ -846,7 +846,7 @@ extension L10n {
 
         // Dynamic Tooltip & Quick-Ref Popover Extensions
         "shortcut.help.nav.cmd_digit_group": "Quick switch selected label group (works while typing)",
-        "shortcut.help.nav.cmd_digit_group_key": "⌘1–9",
+        "shortcut.help.nav.cmd_digit_group_key": "⌘1–8",
         "shortcut.help.canvas.panels": "Toggle left thumbnails / right workspace panel",
         "shortcut.help.canvas.zoom_presets": "Zoom canvas to 100% / Fit window",
         "shortcut.help.proofread.toggle_presentation": "Switch Classic / Focus proofread layout",

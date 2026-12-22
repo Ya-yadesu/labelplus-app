@@ -316,11 +316,13 @@ struct AppMenuCommands: Commands {
                     viewModel.toggleWorkMode()
                 }
                 .configuredShortcut(settingsStore.binding(for: .modeToggle))
+                .disabled(viewModel.isFocusProofreadActive)
             } else {
                 Button(workModeTitle) {
                     viewModel.toggleWorkMode()
                 }
                 .configuredShortcut(ShortcutActionID.modeToggleFallbackBinding)
+                .disabled(viewModel.isFocusProofreadActive)
             }
 
             Button(viewModeTitle) {
